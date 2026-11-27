@@ -77,7 +77,7 @@ class BrowserSmokeTests(unittest.TestCase):
     def test_setup_opens_on_an_unconfigured_device(self):
         self.completed_setup = False
         self.page.goto(self.origin)
-        expect(self.page.get_by_role("heading", name="PrepperCache Setup")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="PipBoy-Cache Setup")).to_be_visible()
         expect(self.page.locator("#dashboard-view")).to_be_hidden()
         self.page.locator("#next-step-button").click()
         expect(self.page.locator(".step-panel.active")).to_contain_text("Wikipedia")
@@ -155,12 +155,12 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_settings_links_back_refresh_and_download_review(self):
         self.page.goto(self.origin + "/admin/#about")
-        expect(self.page.get_by_role("heading", name="About PrepperCache")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="About PipBoy-Cache")).to_be_visible()
         self.page.get_by_role("button", name="Menu").click()
         self.page.locator('.section-tabs a[href="#content"]').click()
         expect(self.page).to_have_url(self.origin + "/admin/#content")
         self.page.go_back()
-        expect(self.page.get_by_role("heading", name="About PrepperCache")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="About PipBoy-Cache")).to_be_visible()
         self.page.get_by_role("button", name="Menu").click()
         self.page.locator('.section-tabs a[href="#content"]').click()
         self.page.reload()
@@ -310,7 +310,7 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_settings_opens_dashboard_and_phone_menu_navigates(self):
         self.page.goto(self.origin + "/admin/")
-        expect(self.page.get_by_role("heading", name="Welcome to PrepperCache")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="Welcome to PipBoy-Cache")).to_be_visible()
         expect(self.page.locator("#dashboard-library")).to_have_text("4")
         expect(self.page.get_by_label("Settings Layout")).to_have_count(0)
         navigation = self.page.get_by_role("navigation", name="Settings sections")
@@ -318,7 +318,7 @@ class BrowserSmokeTests(unittest.TestCase):
         self.page.get_by_role("button", name="Menu").click()
         navigation.get_by_role("link", name="About").click()
         expect(navigation).to_be_hidden()
-        expect(self.page.get_by_role("heading", name="About PrepperCache")).to_be_visible()
+        expect(self.page.get_by_role("heading", name="About PipBoy-Cache")).to_be_visible()
 
     def test_download_progress_survives_navigation_and_clears(self):
         self.jobs = {

@@ -10,6 +10,10 @@ import os
 import re
 import tempfile
 import subprocess
+from html.parser import HTMLParser
+from urllib.error import URLError
+from urllib.parse import urlsplit, urlunsplit
+from urllib.request import urlopen
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -32,43 +36,89 @@ def response_details(log_path: Path) -> tuple[int, str]:
     return int(size[1]) if size else 0, status
 
 
+def latest_dated_url(url: str, listing_html: str) -> str | None:
+    parts = urlsplit(url)
+    directory, _, name = parts.path.rpartition("/")
+    dated = re.fullmatch(r"(.+)_([0-9]{4}-[0-9]{2})\.zim", name)
+    if not dated:
+        return None
+    pattern = re.compile(re.escape(dated[1]) + r"_([0-9]{4}-[0-9]{2})\.zim")
+    candidates = []
+
+    class ListingParser(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag != "a":
+                return
+            for key, value in attrs:
+                if key != "href" or not value:
+                    continue
+                link = urlsplit(value)
+                candidate = link.path.rsplit("/", 1)[-1]
+                match = pattern.fullmatch(candidate)
+                if match:
+                    candidates.append((match[1], candidate))
+
+    ListingParser().feed(listing_html)
+    if not candidates:
+        return None
+    newest = max(candidates)[1]
+    return urlunsplit((parts.scheme, parts.netloc, directory + "/" + newest, "", ""))
+
+
 def download(url: str, target: Path, index: int, total: int) -> bool:
     print(f"PROGRESS_DOWNLOAD_FILE|{index}|{total}|{target.name}", flush=True)
     print(f"Downloading {target.name}", flush=True)
     staging_dir = target.parent / ".preppercache-download-tmp"
-    staged_file = staging_dir / target.name
-    try:
-        with tempfile.NamedTemporaryFile(dir=staging_dir) as response_log:
-            response_path = Path(response_log.name)
-            with subprocess.Popen(
-                ["wget", "--server-response", "--no-verbose", "--timeout=45", "--tries=3", "--waitretry=5", "-N", "-c", "--", url],
-                stdout=response_log, stderr=subprocess.STDOUT,
-                cwd=staging_dir,
-                env={**os.environ, "TMPDIR": str(staging_dir)},
-            ) as process:
-                while True:
-                    try:
-                        return_code = process.wait(timeout=5)
-                        break
-                    except subprocess.TimeoutExpired:
+    for attempt in range(2):
+        staged_file = staging_dir / target.name
+        try:
+            with tempfile.NamedTemporaryFile(dir=staging_dir) as response_log:
+                response_path = Path(response_log.name)
+                with subprocess.Popen(
+                    ["wget", "--server-response", "--no-verbose", "--timeout=45", "--tries=3", "--waitretry=5", "-N", "-c", "--", url],
+                    stdout=response_log, stderr=subprocess.STDOUT,
+                    cwd=staging_dir,
+                    env={**os.environ, "TMPDIR": str(staging_dir)},
+                ) as process:
+                    while True:
                         try:
-                            downloaded_bytes = staged_file.stat().st_size
-                        except FileNotFoundError:
-                            downloaded_bytes = 0
-                        total_bytes, _ = response_details(response_path)
-                        print(f"PROGRESS_DOWNLOAD_BYTES|{downloaded_bytes}|{total_bytes}|{target.name}", flush=True)
-            _, status = response_details(response_path)
-        if return_code == 0 and staged_file.is_file():
-            staged_file.replace(target)
-            print(f"Ready: {target.name}", flush=True)
-            return True
-        reason = f"wget exited with code {return_code}"
-        if return_code != 4 and status and not status.startswith(("200", "206")):
-            reason = status
-        print(f"Failed: {target.name} ({reason})", flush=True)
-    except OSError as exc:
-        print(f"{target.name}: {exc}", flush=True)
-    return False
+                            return_code = process.wait(timeout=5)
+                            break
+                        except subprocess.TimeoutExpired:
+                            try:
+                                downloaded_bytes = staged_file.stat().st_size
+                            except FileNotFoundError:
+                                downloaded_bytes = 0
+                            total_bytes, _ = response_details(response_path)
+                            print(f"PROGRESS_DOWNLOAD_BYTES|{downloaded_bytes}|{total_bytes}|{target.name}", flush=True)
+                _, status = response_details(response_path)
+            if attempt == 0 and status.startswith("404") and re.search(r"_[0-9]{4}-[0-9]{2}\.zim$", urlsplit(url).path):
+                parts = urlsplit(url)
+                directory_url = urlunsplit((parts.scheme, parts.netloc, parts.path.rsplit("/", 1)[0] + "/", "", ""))
+                try:
+                    with urlopen(directory_url, timeout=30) as response:
+                        listing = response.read().decode("utf-8", errors="replace")
+                    newer_url = latest_dated_url(url, listing)
+                except (URLError, OSError) as exc:
+                    print(f"Could not check newer editions: {exc}", flush=True)
+                    newer_url = None
+                if newer_url and newer_url != url:
+                    url = newer_url
+                    target = target.with_name(urlsplit(url).path.rsplit("/", 1)[-1])
+                    print(f"Using newer edition: {target.name}", flush=True)
+                    print(f"PROGRESS_DOWNLOAD_FILE|{index}|{total}|{target.name}", flush=True)
+                    continue
+            if return_code == 0 and staged_file.is_file():
+                staged_file.replace(target)
+                print(f"Ready: {target.name}", flush=True)
+                return True
+            reason = f"wget exited with code {return_code}"
+            if return_code != 4 and status and not status.startswith(("200", "206")):
+                reason = status
+            print(f"Failed: {target.name} ({reason})", flush=True)
+        except OSError as exc:
+            print(f"{target.name}: {exc}", flush=True)
+        return False
 
 
 def manifest_targets(manifest: Path, library: Path, wikipedia: Path, mirror: str = MIRROR) -> dict[Path, str]:

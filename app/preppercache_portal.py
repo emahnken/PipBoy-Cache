@@ -50,7 +50,7 @@ ZIM_DOWNLOAD_STEPS = {
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="PrepperCache portal API service.")
+    parser = argparse.ArgumentParser(description="PipBoy-Cache portal API service.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument("--repo-root", required=True)
@@ -1269,7 +1269,7 @@ class PortalState:
             merged_urls.append((str(item["category"]), str(item["name"]), url))
 
         lines = [
-            f"# Custom PrepperCache ZIM selection from {catalog_root}",
+            f"# Custom PipBoy-Cache ZIM selection from {catalog_root}",
             f"# Saved at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
             f"# Base preset: {profile_to_preset(base_profile)}",
             f"# Resource count: {len(merged_urls)}",
@@ -1290,7 +1290,7 @@ class PortalState:
         manifest = self.extra_zim_manifest_path()
         manifest.parent.mkdir(parents=True, exist_ok=True)
         lines = [
-            f"# Extra PrepperCache ZIM selection from {catalog_root}",
+            f"# Extra PipBoy-Cache ZIM selection from {catalog_root}",
             f"# Saved at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
             f"# Resource count: {len(items)}",
             "",
@@ -1362,7 +1362,7 @@ class PortalState:
         req = request.Request(
             url,
             headers={
-                "User-Agent": "PrepperCache-Portal",
+                "User-Agent": "PipBoy-Cache-Portal",
             },
         )
         with request.urlopen(req, timeout=30) as response:
@@ -2379,7 +2379,7 @@ class PortalState:
             build_date = today - timedelta(days=days_ago)
             url = f"{PROTOMAPS_DAILY_ROOT}{build_date:%Y%m%d}.pmtiles"
             try:
-                probe = request.Request(url, headers={"Range": "bytes=0-126", "User-Agent": "PrepperCache map builder"})
+                probe = request.Request(url, headers={"Range": "bytes=0-126", "User-Agent": "PipBoy-Cache map builder"})
                 with request.urlopen(probe, timeout=8) as response:
                     header = response.read(127) if response.status == 206 else b""
                     if len(header) == 127 and header.startswith(b"PMTiles\x03") and header[99] == 1:
@@ -2391,7 +2391,7 @@ class PortalState:
                     continue
                 raise RuntimeError(f"Protomaps returned HTTP {exc.code} while checking daily builds.") from exc
             except (OSError, error.URLError) as exc:
-                raise RuntimeError("Unable to reach Protomaps. Connect PrepperCache to the internet or configure a local basemap.") from exc
+                raise RuntimeError("Unable to reach Protomaps. Connect PipBoy-Cache to the internet or configure a local basemap.") from exc
         raise RuntimeError("No Protomaps daily build was found in the last 14 days.")
 
     def extract_map(
@@ -2446,7 +2446,7 @@ class PortalState:
                 layers = json.loads(metadata_result.stdout).get("vector_layers", [])
                 layer_ids = {layer.get("id") for layer in layers if isinstance(layer, dict)}
                 if not {"earth", "landcover", "landuse", "water", "places"}.intersection(layer_ids):
-                    raise RuntimeError("Use an archive with Protomaps basemap layers so PrepperCache can style the map.")
+                    raise RuntimeError("Use an archive with Protomaps basemap layers so PipBoy-Cache can style the map.")
                 if self.map_build_cancel.is_set():
                     return None
                 if canonical != destination:
@@ -2881,7 +2881,7 @@ class PortalState:
         if not volume:
             raise ValueError("That drive was not found.")
         if volume.get("location") != "external":
-            raise ValueError("Only external drives can be unmounted from PrepperCache.")
+            raise ValueError("Only external drives can be unmounted from PipBoy-Cache.")
         if not volume.get("mounted"):
             return self.storage_health()
 
@@ -2938,7 +2938,7 @@ class PortalState:
             if any(holders.iterdir()):
                 raise ValueError("This drive is in use by another block device and cannot be erased.")
             if any(not mount.startswith("/media/") for mount in volume["mountpoints"]):
-                raise ValueError("This drive has a system or active mount. Unmount it outside PrepperCache first.")
+                raise ValueError("This drive has a system or active mount. Unmount it outside PipBoy-Cache first.")
         return members
 
     def start_storage_prepare(self, payload: dict) -> dict:
@@ -2946,7 +2946,7 @@ class PortalState:
         sequence = str(payload.get("disk_sequence") or "")
         if not device or payload.get("confirm_text") != f"ERASE {device}":
             raise ValueError(f'Type "ERASE {device}" to confirm erasing the whole USB drive.')
-        label = self.validate_storage_label(payload.get("label", "PrepperCacheDATA"))
+        label = self.validate_storage_label(payload.get("label", "PIPBOY-DATA"))
         with self.storage_prepare_lock, self.file_transfer_lock:
             if self.storage_prepare_job.get("status") == "running":
                 raise ValueError("A drive is already being prepared.")
@@ -3024,8 +3024,8 @@ class PortalState:
             self.run_storage_command(["mount", "--", partition, str(mountpoint)], "Could not mount the prepared drive.")
             for directory in ("library", "maps", "media"):
                 (mountpoint / directory).mkdir(exist_ok=True)
-            (mountpoint / "PrepperCache-DRIVE.txt").write_text(
-                "This drive was prepared by PrepperCache.\n\n"
+            (mountpoint / "PipBoy-Cache-DRIVE.txt").write_text(
+                "This drive was prepared by PipBoy-Cache.\n\n"
                 "library/ offline knowledge library content\n"
                 "maps/    offline map archives\n"
                 "media/   extra media files\n"
@@ -3043,7 +3043,7 @@ class PortalState:
         if not volume:
             raise ValueError("That drive was not found.")
         if volume.get("location") != "external":
-            raise ValueError("Only external drives can be renamed from PrepperCache.")
+            raise ValueError("Only external drives can be renamed from PipBoy-Cache.")
         if not volume.get("is_partition"):
             raise ValueError("Choose a partition instead of the whole disk.")
         if not volume.get("filesystem"):
@@ -3207,7 +3207,7 @@ class PortalState:
         return {
             "enabled": configured_enabled,
             "interface": env.get("PREPPERCACHE_AP_INTERFACE", "wlan0"),
-            "ssid": env.get("PREPPERCACHE_AP_SSID", "PrepperCache"),
+            "ssid": env.get("PREPPERCACHE_AP_SSID", "PipBoy-Cache"),
             "passphrase": env.get("PREPPERCACHE_AP_PASSPHRASE", "prepperlocal"),
             "country": env.get("PREPPERCACHE_AP_COUNTRY", "US"),
             "channel": env.get("PREPPERCACHE_AP_CHANNEL", "6"),
@@ -3481,7 +3481,7 @@ class PortalState:
         apply = self.load_apply_state()
         maps = self.load_map_sync_state()
         sections = [
-            "PrepperCache Troubleshooting Logs",
+            "PipBoy-Cache Troubleshooting Logs",
             time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
             f"Content job: {apply.get('status')}",
             f"Map job: {maps.get('status')}",
@@ -4149,7 +4149,7 @@ class PortalState:
                 "id": "nginx",
                 "label": "Nginx",
                 "unit": "nginx.service",
-                "description": "Main web front end for PrepperCache.",
+                "description": "Main web front end for PipBoy-Cache.",
             },
             {
                 "id": "kolibri",
@@ -4298,7 +4298,7 @@ class PortalState:
             },
             {
                 "id": "portal-data",
-                "label": "PrepperCache Data",
+                "label": "PipBoy-Cache Data",
                 "path": str(self.data_dir),
             },
         ]
@@ -4775,7 +4775,7 @@ class PortalHandler(BaseHTTPRequestHandler):
         if (origin is not None and origin != f"{scheme}://{self.headers.get('Host')}") or (
             self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}
         ):
-            self.send_json({"error": "Open PrepperCache directly to change Settings."}, status=403)
+            self.send_json({"error": "Open PipBoy-Cache directly to change Settings."}, status=403)
             return
 
         token = self.admin_token()
@@ -5198,7 +5198,7 @@ def main() -> None:
     handler.portal_state = PortalState(Path(args.repo_root), Path(args.data_dir))
     server = ThreadingHTTPServer((args.host, args.port), handler)
     threading.Thread(target=handler.portal_state.run_content_update_schedule, daemon=True).start()
-    print(f"PrepperCache portal API listening on {args.host}:{args.port}", flush=True)
+    print(f"PipBoy-Cache portal API listening on {args.host}:{args.port}", flush=True)
     server.serve_forever()
 
 

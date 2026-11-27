@@ -21,7 +21,7 @@ install -d -m 0755 "$PREPPERCACHE_ROOT/app" "$PREPPERCACHE_DATA_ROOT"
 install -m 0755 "$REPO_ROOT/app/preppercache_gpio.py" "$PREPPERCACHE_ROOT/app/preppercache_gpio.py"
 cat > /etc/systemd/system/preppercache-gpio.service <<EOF
 [Unit]
-Description=PrepperCache shutdown button and OLED
+Description=PipBoy-Cache shutdown button and OLED
 After=local-fs.target
 
 [Service]

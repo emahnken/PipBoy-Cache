@@ -34,7 +34,7 @@ echo "Recommended path: use Kolibri unless you specifically need KA Lite compati
 
 install -d -m 0755 /opt/preppercache/legacy
 cat > /opt/preppercache/legacy/ka-lite-requested.txt <<'EOF'
-KA Lite was requested for this PrepperCache deployment.
+KA Lite was requested for this PipBoy-Cache deployment.
 The install was intentionally not automated because KA Lite is no longer actively developed
 and its supported Linux installation path depends on legacy tooling that is not reliable on
 current Raspberry Pi OS releases.

@@ -1,4 +1,4 @@
-# Project Name: PrepperCache Knowledge Bank
+# Project Name: PipBoy-Cache Knowledge Bank
 # Project Description:
  - This is an instructions file for using AI tools to work on creation and modification of a Raspberry Pi based system to store emergency prep and survival information offline.
  - The project will use a standard Lite install of the Raspberry Pi OS
@@ -10,13 +10,13 @@
 - The webpages should have a clean and modern look.
 - They should have a good organized sturction for information related to suvival.
 - In the event of a major emergency, this system will be used to get information on survival, medical, and general knowledge
-- The top box should say "PrepperCache Emergency Knowledge Hub", with a brief overvia of the different core categories.
+- The top box should say "PipBoy-Cache Emergency Knowledge Hub", with a brief overvia of the different core categories.
 - Use stacked dashboard cards for Kiwix, Project Gutenberg, Offline Maps, Medical & First Aid, Food and Water, Survival & Shelter, Repair, Communication, Power and Energy, and Education & Skills. Put Settings last.
 - Kiwix Full Library button at the top of the page as the main reference in the Quick Access section path is /kiwix
 - Button on the main page to reach the Admin portal of the site located in the relative path /admin
 - Button for the offline maps in the relative path /maps
 - Modify the admin pages to have similar color schemes as the main page for uniformity.
-- Scrollbars inside panels or boxes should be white on a dark track as a consistent PrepperCache design element.
+- Scrollbars inside panels or boxes should be white on a dark track as a consistent PipBoy-Cache design element.
 
 - The following HTML gives the basic framework/style of the site:
     :root {

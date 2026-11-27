@@ -97,7 +97,7 @@ EOF
 
 cat > /etc/systemd/system/preppercache-ap-network.service <<EOF
 [Unit]
-Description=Configure PrepperCache AP network interface
+Description=Configure PipBoy-Cache AP network interface
 Before=hostapd.service dnsmasq.service
 Wants=network-pre.target
 After=network-pre.target

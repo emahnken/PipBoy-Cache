@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Add PrepperCache dashboard tags to the local Kiwix library index.
+# Add PipBoy-Cache dashboard tags to the local Kiwix library index.
 
 import os
 from pathlib import Path

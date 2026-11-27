@@ -28,7 +28,7 @@ install -m 0755 "$REPO_ROOT/app/preppercache_portal.py" "$PREPPERCACHE_ROOT/app/
 
 cat > /etc/systemd/system/preppercache-portal.service <<EOF
 [Unit]
-Description=PrepperCache portal API
+Description=PipBoy-Cache portal API
 After=network.target
 
 [Service]
@@ -46,4 +46,4 @@ systemctl daemon-reload
 systemctl enable preppercache-portal.service
 systemctl restart preppercache-portal.service || systemctl start preppercache-portal.service
 
-echo "PrepperCache portal API installed on port $ADMIN_PORT"
+echo "PipBoy-Cache portal API installed on port $ADMIN_PORT"

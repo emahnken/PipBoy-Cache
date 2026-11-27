@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Install Nginx routes and the PrepperCache Kiwix reader asset.
+# Install Nginx routes and the PipBoy-Cache Kiwix reader asset.
 
 set -euo pipefail
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Publish the PrepperCache interface without restarting services.
+# Publish the PipBoy-Cache interface without restarting services.
 
 set -euo pipefail
 
@@ -51,4 +51,4 @@ for image in "$REPO_ROOT"/images/pipboy-cache-*.svg; do
 done
 install -m 0644 "$REPO_ROOT/web/theme.css" "$REPO_ROOT/web/theme.js" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/"
 install -m 0644 "$REPO_ROOT/LICENSE" "$PREPPERCACHE_WEB_ROOT/license.txt"
-echo "PrepperCache web pages installed."
+echo "PipBoy-Cache web pages installed."

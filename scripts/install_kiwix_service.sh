@@ -40,7 +40,7 @@ done
 
 cat > /etc/systemd/system/preppercache-kiwix.service <<EOF
 [Unit]
-Description=PrepperCache Kiwix Service
+Description=PipBoy-Cache Kiwix Service
 After=network.target
 
 [Service]

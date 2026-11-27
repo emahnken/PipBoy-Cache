@@ -29,7 +29,7 @@ def display_lines(data_dir, page):
     usage = shutil.disk_usage("/")
     content_status = "Installing content" if content.get("action") == "full" else "Working on content"
     pages = (
-        "PrepperCache",
+        "PipBoy-Cache",
         content_status if content.get("status") == "running" else "Content idle",
         "Working on maps" if maps.get("status") == "running" else "Maps idle",
         f"{usage.free / 1024**3:.1f} GB free",

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Kiwix content downloader for the PrepperCache project.
+# Kiwix content downloader for the PipBoy-Cache project.
 
 set -euo pipefail
 
@@ -92,6 +92,10 @@ done
 
 if command -v kiwix-manage >/dev/null 2>&1; then
   "$REPO_ROOT/scripts/rebuild_kiwix_library.sh"
+  if command -v systemctl >/dev/null 2>&1 && \
+      systemctl cat preppercache-kiwix.service >/dev/null 2>&1; then
+    systemctl restart preppercache-kiwix.service || true
+  fi
 fi
 
 echo "ZIM sync complete in $DOWNLOAD_LIBRARY_DIR"

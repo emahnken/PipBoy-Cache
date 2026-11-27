@@ -1,4 +1,4 @@
-# PrepperCache Architecture Notes
+# PipBoy-Cache Architecture Notes
 
 ## Goals
 
@@ -26,7 +26,7 @@
 
 ### 3. Offline Maps
 
-PrepperCache extracts offline maps from Protomaps and serves them locally as PMTiles.
+PipBoy-Cache extracts offline maps from Protomaps and serves them locally as PMTiles.
 
 Likely implementation options:
 
@@ -35,7 +35,7 @@ Likely implementation options:
 
 ### 4. Web Experience
 
-- The home page uses the PrepperCache wordmark and charcoal-and-teal palette
+- The home page uses the PipBoy-Cache wordmark and five appearances: Terminal / Green (default), Terminal / Amber, Field / Olive, Charcoal / Blue, and Light
 - First startup should present a basic configuration page before the normal dashboard experience
 - First-start choices should map directly to install-profile flags consumed by the shell installer
 - Once setup is marked complete, `/` should show the dashboard instead of the setup flow
@@ -46,7 +46,7 @@ Likely implementation options:
 - The UI should favor plain language for non-technical users and avoid internal terms where a simpler label will work
 - Each screen should present one clear decision at a time with one obvious next action
 - Technical detail belongs in secondary views, status panels, or documentation rather than the main setup flow
-- User-facing PrepperCache screens should keep PrepperCache branding primary. Upstream projects, catalogs, and source ecosystems can be credited in documentation or quiet attribution notes, but section titles and main interaction labels should remain PrepperCache-specific and generic for end users
+- User-facing PipBoy-Cache screens should keep PipBoy-Cache branding primary. Upstream projects, catalogs, and source ecosystems can be credited in documentation or quiet attribution notes, but section titles and main interaction labels should remain PipBoy-Cache-specific and generic for end users
 
 ### 5. Local Portal API
 
@@ -57,7 +57,7 @@ Likely implementation options:
 ### 6. Service Routing
 
 - Nginx serves the main site and static sections
-- `/kiwix/` proxies to the local Kiwix service. Library rebuilds apply PrepperCache topic tags so dashboard links open filtered views.
+- `/kiwix/` proxies to the local Kiwix service. Library rebuilds apply PipBoy-Cache topic tags so dashboard links open filtered views.
 - `/api` proxies to the local portal API
 - `/admin` and `/maps` are served as static app sections
 - The dedicated Kiwix port serves either the real Kiwix library or a placeholder page if no library is available yet

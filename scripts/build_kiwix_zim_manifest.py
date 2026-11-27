@@ -18,12 +18,12 @@ LEVEL_ORDER = {
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build a Kiwix ZIM download manifest from the PrepperCache catalog source."
+        description="Build a Kiwix ZIM download manifest from the PipBoy-Cache catalog source."
     )
     parser.add_argument(
         "--source",
         default="catalog/kiwix-categories.yaml",
-        help="Path to the PrepperCache categories YAML or JSON file.",
+        help="Path to the PipBoy-Cache categories YAML or JSON file.",
     )
     parser.add_argument(
         "--output",

@@ -1,16 +1,16 @@
-# PrepperCache Software Plan
+# PipBoy-Cache Software Plan
 
-This document describes the software stack PrepperCache uses today on a Raspberry Pi, what the browser-driven setup flow now controls, and which work areas still need attention.
+This document describes the software stack PipBoy-Cache uses today on a Raspberry Pi, what the browser-driven setup flow now controls, and which work areas still need attention.
 
 ## Current Product Shape
 
-PrepperCache is now an offline-first appliance-style Raspberry Pi stack with:
+PipBoy-Cache is now an offline-first appliance-style Raspberry Pi stack with:
 
 - a first-start setup flow on `/`
 - a dashboard view after setup is complete
 - a settings/admin interface on `/admin`
 - an offline maps viewer on `/maps`
-- Kiwix served behind the PrepperCache site
+- Kiwix served behind the PipBoy-Cache site
 - an optional wireless access point mode
 
 The project is no longer just a scaffold. The software plan should now be read as `current software baseline + next software priorities`.
@@ -66,7 +66,7 @@ The setup flow is intentionally plain-language and optimized for non-technical u
 
 ### 2. Offline Knowledge
 
-PrepperCache currently supports:
+PipBoy-Cache currently supports:
 
 - curated ZIM selection from `catalog/kiwix-categories.yaml`
 - selectable Wikipedia packages from `catalog/wikipedia.yaml`
@@ -78,7 +78,7 @@ PrepperCache currently supports:
 
 ### 3. Offline Maps
 
-PrepperCache now supports:
+PipBoy-Cache now supports:
 
 - local PMTiles storage under `/maps`
 - MapLibre-based browser viewing on `/maps`
@@ -136,7 +136,7 @@ This currently tracks install-profile style choices such as optional education a
 - `catalog/kiwix-categories.yaml`
 - `catalog/wikipedia.yaml`
 
-These now act as PrepperCache’s local source-of-truth catalogs for:
+These now act as PipBoy-Cache’s local source-of-truth catalogs for:
 
 - curated knowledge/content groupings
 - Wikipedia package choices
@@ -179,7 +179,7 @@ These conventions are now part of the product and should be treated as implement
 - beveled pressable controls should look obviously interactive
 - status boxes should read differently from buttons
 - white scrollbars on dark scrollable panels
-- PrepperCache branding stays primary in the user-facing UI
+- PipBoy-Cache branding stays primary in the user-facing UI
 - upstream sources should be credited quietly, not used as primary feature branding
 
 ## Work That Is Implemented Now
@@ -212,15 +212,15 @@ These are the main areas still worth iterating on next:
 
 ### Features
 
-- [ ] **USB drive sharing:** Let users browse and download shared files from an attached USB drive through PrepperCache on the local network. Decide how users select what to share and how PrepperCache handles drive removal.
+- [ ] **USB drive sharing:** Let users browse and download shared files from an attached USB drive through PipBoy-Cache on the local network. Decide how users select what to share and how PipBoy-Cache handles drive removal.
 - [ ] **USB drive mounting and ZIM import.** Automatically mount attached USB drives read-only and copy any ZIM files found on them into the local library.
-- [ ] **Network storage in File Manager.** Let users connect to a NAS or other network storage, browse its files, and copy additional content into PrepperCache.
+- [ ] **Network storage in File Manager.** Let users connect to a NAS or other network storage, browse its files, and copy additional content into PipBoy-Cache.
 - [ ] **View files in File Manager.** Add a View button that opens the selected file from File Manager.
 - [ ] **USB backups.** Evaluate options for backing up the entire unit or selected content to a USB drive. Define how users designate a writable backup destination and restore from it.
-- [ ] **Content tagging:** Let users assign one or more predefined PrepperCache tags to installed content. Show each item under the matching dashboard category buttons and preserve user choices when the library is rebuilt.
+- [ ] **Content tagging:** Let users assign one or more predefined PipBoy-Cache tags to installed content. Show each item under the matching dashboard category buttons and preserve user choices when the library is rebuilt.
 - [ ] **Main page category selector.** Let users choose in Settings which category buttons appear on the main page and save their choices.
 - [ ] **Ham and GMRS repeater directory:** Define a CSV import format for amateur radio (ham) and GMRS repeater records, store the imported records in SQLite, and provide a searchable page that works offline. Consider filters for service, location, call sign, and frequency.
-- [ ] **Content beyond ZIM:** Evaluate how PrepperCache can store, organize, and display PDFs and HTML offline. Decide how users add, browse, and open these files from the portal.
+- [ ] **Content beyond ZIM:** Evaluate how PipBoy-Cache can store, organize, and display PDFs and HTML offline. Decide how users add, browse, and open these files from the portal.
 
 ### Fixes
 
@@ -235,7 +235,7 @@ These are the main areas still worth iterating on next:
 - evaluate offline search for place names and points of interest alongside address search
 - better local diagnostics and recovery tools in `/admin`
 - a more formal update channel for catalogs and application assets
-- additional packaged offline services beyond Kiwix and maps when they fit PrepperCache’s storage and reliability goals
+- additional packaged offline services beyond Kiwix and maps when they fit PipBoy-Cache’s storage and reliability goals
 
 ### Planned offline address search
 

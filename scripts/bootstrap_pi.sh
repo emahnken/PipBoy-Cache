@@ -53,6 +53,11 @@ apt full-upgrade -y
 echo "Installing required packages..."
 apt install -y "${PACKAGES[@]}"
 
+if [[ "${PREPPERCACHE_AP_ENABLED:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
+  systemctl disable --now dnsmasq || true
+  systemctl disable --now hostapd || true
+fi
+
 echo "Creating project directories..."
 install -d -m 0755 "$PREPPERCACHE_ROOT"
 install -d -m 0755 "$PREPPERCACHE_SRC_DIR"

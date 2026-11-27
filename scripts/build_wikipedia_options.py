@@ -79,7 +79,7 @@ class DirectoryIndexParser(HTMLParser):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Build the PrepperCache Wikipedia options catalog from the live English Kiwix Wikipedia index."
+        description="Build the PipBoy-Cache Wikipedia options catalog from the live English Kiwix Wikipedia index."
     )
     parser.add_argument(
         "--source-url",
@@ -109,7 +109,7 @@ def read_html(args: argparse.Namespace) -> str:
 
     req = request.Request(
         args.source_url,
-        headers={"User-Agent": "PrepperCache-Wikipedia-Builder"},
+        headers={"User-Agent": "PipBoy-Cache-Wikipedia-Builder"},
     )
     with request.urlopen(req, timeout=60) as response:
         return response.read().decode("utf-8", errors="replace")

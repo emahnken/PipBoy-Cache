@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Install the PrepperCache offline knowledge stack and web assets.
+# Install the PipBoy-Cache offline knowledge stack and web assets.
 
 set -euo pipefail
-trap 'result=$?; printf "PrepperCache installation stopped at line %s (exit %s): %s\n" "$LINENO" "$result" "$BASH_COMMAND" >&2; exit "$result"' ERR
+trap 'result=$?; printf "PipBoy-Cache installation stopped at line %s (exit %s): %s\n" "$LINENO" "$result" "$BASH_COMMAND" >&2; exit "$result"' ERR
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
@@ -36,7 +36,7 @@ fi
 echo "Running base OS bootstrap..."
 "$REPO_ROOT/scripts/bootstrap_pi.sh"
 
-echo "Installing PrepperCache web pages..."
+echo "Installing PipBoy-Cache web pages..."
 bash "$REPO_ROOT/scripts/install_web_pages.sh"
 
 echo "Installing offline maps assets..."
@@ -84,7 +84,7 @@ else
   echo "Wireless access point mode not enabled."
 fi
 
-echo "PrepperCache base installation complete."
+echo "PipBoy-Cache base installation complete."
 echo
 echo "Suggested next steps:"
 echo "  1. sudo $REPO_ROOT/scripts/download_kiwix_zims.sh"

@@ -1,6 +1,6 @@
 # Release Checklist
 
-Use this checklist when validating PrepperCache on a fresh Raspberry Pi or preparing a new release.
+Use this checklist when validating PipBoy-Cache on a fresh Raspberry Pi or preparing a new release.
 
 ## Source Control
 
@@ -32,12 +32,14 @@ bash scripts/check.sh --live http://preppercache.local
 
 Use the hardware checklist below to verify OS installation, access-point behavior, and real downloads on a Raspberry Pi.
 
+The internal install paths remain `/opt/preppercache` and `/srv/preppercache`.
+
 ## Fresh Pi Setup
 
 1. Clone the repository on the Pi:
    ```bash
-   git clone <repo-url> preppercache
-   cd preppercache
+   git clone https://github.com/emahnken/PipBoy-Cache.git PipBoy-Cache
+   cd PipBoy-Cache
    ```
 2. Create the local runtime config:
    ```bash
