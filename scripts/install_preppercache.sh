@@ -24,6 +24,9 @@ if [[ ! -f "$ENV_FILE" ]]; then
   exit 1
 fi
 
+chown root:root "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
 load_preppercache_env "$ENV_FILE"

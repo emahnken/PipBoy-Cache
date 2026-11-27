@@ -31,6 +31,9 @@ server {
     listen [::]:80 default_server;
     server_name _;
 
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+
     root $PREPPERCACHE_WEB_ROOT;
     index index.html;
 
@@ -39,6 +42,8 @@ server {
     }
 
     location /admin/ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
         add_header X-Frame-Options DENY always;
         alias $PREPPERCACHE_ADMIN_ROOT/;
         index index.html;
@@ -108,6 +113,8 @@ server {
         default_type application/javascript;
         expires 5m;
         add_header Cache-Control "public";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
     }
 
     location ^~ /catalog/ {

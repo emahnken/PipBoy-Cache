@@ -1702,6 +1702,17 @@
       .dashboard-card { padding: .7rem; }
       .dashboard-data time { white-space: normal; text-align: end; }
     }
+    #admin-password-required-banner {
+      padding: 1rem;
+      margin-bottom: 1rem;
+      border: 1px solid var(--border-primary, #c6b58a);
+      border-inline-start: 4px solid var(--status-warning, #6e4b0d);
+      background: var(--status-warning-bg, #fbefd6);
+      color: var(--status-warning, #6e4b0d);
+      overflow-wrap: anywhere;
+    }
+    #admin-password-required-banner h2 { color: inherit; }
+    #admin-password-required-banner .button { white-space: normal; max-width: 100%; }
   </style>
 </head>
 <body>
@@ -1754,6 +1765,12 @@
     </nav>
 
     <div class="settings-panels">
+    <section id="admin-password-required-banner" role="status" hidden>
+      <h2>Set an admin password</h2>
+      <p>Power, storage, Wi-Fi, service, file and delete actions are locked until an admin password is set.</p>
+      <p id="admin-password-required-error"></p>
+      <button class="button" id="admin-password-required-link" type="button">Set admin password in Settings</button>
+    </section>
     <section class="panel-group active" id="settings-dashboard" data-panel-group="dashboard" aria-labelledby="settings-dashboard-title">
       <div class="dashboard-intro">
         <span class="dashboard-kicker">● Running locally</span>
@@ -1903,7 +1920,9 @@
             </div>
             <div class="field">
               <label for="ap-passphrase">Passphrase</label>
-              <input id="ap-passphrase" type="password" autocomplete="new-password">
+              <input id="ap-passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="63" aria-describedby="ap-passphrase-hint ap-passphrase-hidden-note">
+              <p class="muted" id="ap-passphrase-hint">Use 12 to 63 characters. There is no default passphrase.</p>
+              <p class="muted" id="ap-passphrase-hidden-note" hidden>The saved passphrase is hidden until an admin password is set.</p>
             </div>
           </div>
           <div class="wifi-summary">
@@ -3640,6 +3659,15 @@
       summary.textContent = `${inventory.length} installed · ${formatBytes(bytes)}`;
     }
 
+    function handleAdminPasswordRequired(payload) {
+      if (!payload?.admin_password_required) return;
+      const banner = document.getElementById("admin-password-required-banner");
+      document.getElementById("admin-password-required-error").textContent =
+        payload.error || "Set an admin password in Settings before using this action.";
+      banner.hidden = false;
+      banner.scrollIntoView({ block: "start" });
+    }
+
     async function fetchJsonWithTimeout(url, options = {}, timeoutMs = 5000) {
       const controller = new AbortController();
       const timeoutHandle = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -3650,6 +3678,7 @@
           signal: controller.signal
         });
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (response.status === 401 && !url.startsWith("/api/admin/")) checkAdminSession();
         return { response, payload };
       } finally {
@@ -4117,6 +4146,7 @@
           }),
         });
         const job = await response.json().catch(() => null);
+        handleAdminPasswordRequired(job);
         if (!response.ok || job?.status !== "running") {
           throw new Error(job?.error || `The Pi did not start preparation (HTTP ${response.status}).`);
         }
@@ -4161,6 +4191,7 @@
           body: JSON.stringify({ device_path: devicePath }),
         });
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (!response.ok) throw new Error(payload.error || "Storage action failed.");
         currentStatus = { ...currentStatus, disk: payload.disk, storage: payload };
         renderStorageHealth(currentStatus);
@@ -4177,11 +4208,12 @@
     }
 
     function setAccessPointFormValues(ap, force = false) {
+      document.getElementById("ap-passphrase-hidden-note").hidden = !ap.passphrase_hidden;
       if (apFormDirty && !force) {
         return;
       }
       document.getElementById("ap-ssid").value = ap.ssid || "";
-      document.getElementById("ap-passphrase").value = ap.passphrase || "";
+      document.getElementById("ap-passphrase").value = ap.passphrase_hidden ? "" : (ap.passphrase || "");
       document.getElementById("ap-interface").value = ap.interface || "";
       document.getElementById("ap-country").value = ap.country || "";
       document.getElementById("ap-channel").value = ap.channel || "";
@@ -4215,7 +4247,8 @@
     function getAccessPointPayload() {
       return {
         ssid: document.getElementById("ap-ssid").value.trim(),
-        passphrase: document.getElementById("ap-passphrase").value,
+        ...(document.getElementById("ap-passphrase").value
+          ? { passphrase: document.getElementById("ap-passphrase").value } : {}),
         interface: document.getElementById("ap-interface").value.trim(),
         country: document.getElementById("ap-country").value.trim(),
         channel: document.getElementById("ap-channel").value.trim(),
@@ -4235,6 +4268,12 @@
     }
 
     async function submitAccessPointAction(action) {
+      const passphrase = document.getElementById("ap-passphrase");
+      if (passphrase.value && (passphrase.value.length < 12 || passphrase.value.length > 63)) {
+        showAccessPointNotice("Use 12 to 63 characters for the Wi-Fi passphrase.", { problem: true });
+        passphrase.focus();
+        return;
+      }
       const saveButton = document.getElementById("save-ap-button");
       const applyButton = document.getElementById("apply-ap-button");
       const toggleButton = document.getElementById("toggle-ap-button");
@@ -4523,6 +4562,7 @@
           showZimUploadProgress(label, lengthComputable ? Math.floor(loaded * 100 / file.size) : undefined);
         };
         upload.onload = () => {
+          handleAdminPasswordRequired(upload.response);
           if (upload.status === 201) resolve();
           else reject(new Error(upload.response?.error || `Upload failed (HTTP ${upload.status}).`));
         };
@@ -5302,6 +5342,7 @@
           })
         });
         const settingsPayload = await settingsResponse.json();
+        handleAdminPasswordRequired(settingsPayload);
         if (!settingsResponse.ok) {
           throw new Error(settingsPayload.error || "Unable to save selected ZIMs");
         }
@@ -5351,6 +5392,7 @@
         });
 
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (!response.ok) {
           throw new Error(payload.error || "Unable to start action");
         }
@@ -5490,6 +5532,7 @@
           body: JSON.stringify({ filenames: selected })
         });
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (!response.ok) {
           throw new Error(payload.error || "Unable to remove selected ZIM files");
         }
@@ -5732,6 +5775,7 @@
           body: JSON.stringify({ install_dir: chosen })
         });
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (!response.ok) {
           throw new Error(payload.error || "Unable to save content install destination.");
         }
@@ -5757,6 +5801,7 @@
           body: JSON.stringify({ install_dir: chosen })
         });
         const payload = await response.json();
+        handleAdminPasswordRequired(payload);
         if (!response.ok) {
           throw new Error(payload.error || "Unable to save map install destination.");
         }
@@ -6070,6 +6115,8 @@
       const wasAuthenticated = adminSession?.authenticated;
       const changed = adminSession?.enabled !== session.enabled || wasAuthenticated !== session.authenticated;
       adminSession = session;
+      document.getElementById("admin-password-required-banner").hidden = session.enabled !== false;
+      if (session.enabled) document.getElementById("admin-password-required-error").textContent = "";
       document.getElementById("admin-gate").classList.toggle("hidden", session.authenticated);
       document.getElementById("admin-settings").classList.toggle("hidden", !session.authenticated);
       adminLoginForm.classList.toggle("hidden", session.authenticated);
@@ -6138,6 +6185,14 @@
         adminActionPending = false;
       }
     }
+
+    document.getElementById("admin-password-required-link").addEventListener("click", () => {
+      if (!adminSession?.authenticated) return;
+      window.location.hash = "system";
+      setActivePanel("system");
+      adminPasswordForm.scrollIntoView({ block: "center" });
+      adminPasswordEnabled.focus({ preventScroll: true });
+    });
 
     adminLoginForm.addEventListener("submit", (event) => {
       event.preventDefault();

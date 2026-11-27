@@ -1413,7 +1413,7 @@
                 </ul>
               </button>
 
-              <button class="option-card network-card" id="network-ap-card" type="button" aria-pressed="false">
+              <button class="option-card network-card" id="network-ap-card" type="button" aria-pressed="false" aria-disabled="true" disabled aria-describedby="network-ap-locked-note">
                 <div class="option-top">
                   <span class="option-badge">Offline Ready</span>
                   <span class="option-indicator" id="network-ap-indicator">○</span>
@@ -1427,6 +1427,7 @@
                 </ul>
               </button>
             </div>
+            <p id="network-ap-locked-note">To use the built-in Wi-Fi hotspot, first set an admin password and a Wi-Fi passphrase in Settings, then turn the hotspot on under <a href="/admin/#wifi">Settings - Wi-Fi</a>.</p>
           </section>
 
           <section class="step-panel" data-step-panel="4">
@@ -1698,6 +1699,7 @@
 
     const educationModuleCard = document.getElementById("education-module-card");
     const networkStandardCard = document.getElementById("network-standard-card");
+    let hotspotReady = false;
     const networkApCard = document.getElementById("network-ap-card");
     const contentTierOptionsContainer = document.getElementById("content-tier-options");
     const contentTierSummaryTitle = document.getElementById("content-tier-summary-title");
@@ -2179,6 +2181,10 @@
     }
 
     function renderSelectionCards() {
+      if (!hotspotReady) setupState.apEnabled = false;
+      networkApCard.disabled = !hotspotReady;
+      networkApCard.setAttribute("aria-disabled", String(!hotspotReady));
+      document.getElementById("network-ap-locked-note").hidden = hotspotReady;
       updateCardPressedState(educationModuleCard, setupState.installKolibri);
       updateCardPressedState(networkStandardCard, !setupState.apEnabled);
       updateCardPressedState(networkApCard, setupState.apEnabled);
@@ -2438,7 +2444,7 @@
             content_install_dir: effectiveContentInstallDir(),
             wikipedia_option: setupState.wikipediaOption,
             wikipedia_install_dir: effectiveWikipediaInstallDir(),
-            ap_enabled: setupState.apEnabled,
+            ap_enabled: hotspotReady && setupState.apEnabled,
             setup_complete: setupComplete
           })
         });
@@ -2452,7 +2458,7 @@
         setupState.installKolibri = Boolean(latestProfile.install_kolibri);
         setupState.zimProfile = latestProfile.zim_profile || setupState.zimProfile;
         setupState.wikipediaOption = latestProfile.wikipedia_option || setupState.wikipediaOption;
-        setupState.apEnabled = Boolean(latestProfile.ap_enabled);
+        setupState.apEnabled = hotspotReady && Boolean(latestProfile.ap_enabled);
         setupState.contentInstallDir = payload.storage?.content_install_dir || setupState.contentInstallDir;
         setupState.wikipediaInstallDir = payload.storage?.wikipedia_install_dir || setupState.wikipediaInstallDir;
         contentInstallDestinations = Array.isArray(payload.storage?.content_install_destinations)
@@ -2569,7 +2575,8 @@
           setupZimMirror.add(new Option("Configured mirror", state.profile.zim_mirror, true, true));
         }
         setupState.installKolibri = Boolean(state.profile.install_kolibri);
-        setupState.apEnabled = Boolean(state.profile.ap_enabled);
+        hotspotReady = state.hotspot_ready === true;
+        setupState.apEnabled = hotspotReady && Boolean(state.profile.ap_enabled);
         setupState.zimProfile = state.profile.zim_profile || "essential";
         setupState.contentInstallDir = state.storage?.content_install_dir || contentInstallDestinations[0]?.path || "";
         setupState.wikipediaOption = state.profile.wikipedia_option || "top-mini";
@@ -2636,6 +2643,7 @@
     });
 
     networkApCard.addEventListener("click", () => {
+      if (!hotspotReady) return;
       setupState.apEnabled = true;
       renderSelectionCards();
       renderSetupSummary();

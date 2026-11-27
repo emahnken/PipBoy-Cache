@@ -338,6 +338,27 @@ class MapBuild(NamedTuple):
     geometry: dict | None = None
 
 
+RISKY_POST_PATHS = frozenset({
+    "/api/system/power", "/api/system/service/restart", "/api/system/access-point",
+    "/api/system/gpio", "/api/system/storage/mount", "/api/system/storage/unmount",
+    "/api/system/storage/prepare", "/api/system/storage/rename", "/api/files/transfer",
+    "/api/files/zim-import", "/api/content/remove", "/api/maps/remove", "/api/content/upload",
+    "/api/files/copy", "/api/files/move", "/api/files/rename", "/api/files/delete", "/api/files/mkdir",
+    "/api/content/set",
+})
+
+
+def admin_password_required(path: str, password_enabled: bool) -> bool:
+    return not password_enabled and path.split("?", 1)[0] in RISKY_POST_PATHS
+
+
+def validate_ap_passphrase(value: object) -> str:
+    if (not isinstance(value, str) or not 12 <= len(value) <= 63
+            or not value.strip() or value.lower() == "prepperlocal"):
+        raise ValueError("Choose a Wi-Fi passphrase of 12 to 63 characters.")
+    return value
+
+
 class AdminAccessError(Exception):
     def __init__(self, status: int, message: str) -> None:
         super().__init__(message)
@@ -789,6 +810,15 @@ class PortalState:
             "volumes": volumes,
         }
 
+    def hotspot_ready(self) -> bool:
+        if not self.admin_access.status("")["enabled"]:
+            return False
+        try:
+            validate_ap_passphrase(read_env_file(self.preppercache_env).get("PREPPERCACHE_AP_PASSPHRASE", ""))
+        except ValueError:
+            return False
+        return True
+
     def load_state(self) -> dict:
         preppercache = read_env_file(self.preppercache_env)
         profile = read_env_file(self.install_profile_env)
@@ -808,6 +838,7 @@ class PortalState:
         )
         return {
             "setup_complete": bool(state.get("setup_complete", False)),
+            "hotspot_ready": self.hotspot_ready(),
             "last_saved_at": state.get("last_saved_at"),
             "setup_options": {
                 "wikipedia": wikipedia_catalog,
@@ -2473,6 +2504,8 @@ class PortalState:
         return None
 
     def save_setup(self, payload: dict) -> dict:
+        if payload.get("ap_enabled") and not self.hotspot_ready():
+            raise ValueError("Set an admin password and a Wi-Fi passphrase in Settings before turning on the hotspot.")
         mirror_updates = {}
         if "zim_mirror" in payload:
             mirror_updates["PREPPERCACHE_ZIM_CATALOG_URL"] = self.validate_zim_mirror(payload["zim_mirror"])
@@ -3189,7 +3222,7 @@ class PortalState:
             resolved[name] = lines[index] if index < len(lines) else "unknown"
         return resolved
 
-    def access_point_status(self) -> dict:
+    def access_point_status(self, *, include_passphrase: bool = True) -> dict:
         env = read_env_file(self.preppercache_env)
         service_units = {
             "network": "preppercache-ap-network.service",
@@ -3208,7 +3241,8 @@ class PortalState:
             "enabled": configured_enabled,
             "interface": env.get("PREPPERCACHE_AP_INTERFACE", "wlan0"),
             "ssid": env.get("PREPPERCACHE_AP_SSID", "PipBoy-Cache"),
-            "passphrase": env.get("PREPPERCACHE_AP_PASSPHRASE", "prepperlocal"),
+            "passphrase": env.get("PREPPERCACHE_AP_PASSPHRASE", "") if include_passphrase else "",
+            "passphrase_hidden": not include_passphrase,
             "country": env.get("PREPPERCACHE_AP_COUNTRY", "US"),
             "channel": env.get("PREPPERCACHE_AP_CHANNEL", "6"),
             "address": env.get("PREPPERCACHE_AP_ADDRESS", "10.10.10.10"),
@@ -3242,6 +3276,9 @@ class PortalState:
         for payload_key, env_key in field_map.items():
             if payload_key not in payload:
                 continue
+            if payload_key == "passphrase":
+                updates[env_key] = validate_ap_passphrase(payload[payload_key])
+                continue
             value = str(payload.get(payload_key, "")).strip()
             if not value:
                 raise ValueError(f"Invalid access point setting: {payload_key}")
@@ -3266,10 +3303,10 @@ class PortalState:
             if cidr_value < 1 or cidr_value > 32:
                 raise ValueError("CIDR must be between 1 and 32")
 
-        if "passphrase" in payload:
-            passphrase = updates["PREPPERCACHE_AP_PASSPHRASE"]
-            if len(passphrase) < 8 or len(passphrase) > 63:
-                raise ValueError("Passphrase must be between 8 and 63 characters")
+        if payload.get("enabled"):
+            stored = read_env_file(self.preppercache_env)
+            validate_ap_passphrase(updates.get("PREPPERCACHE_AP_PASSPHRASE",
+                                               stored.get("PREPPERCACHE_AP_PASSPHRASE", "")))
 
         if "enabled" in payload:
             updates["PREPPERCACHE_AP_ENABLED"] = "1" if bool(payload.get("enabled")) else "0"
@@ -4702,7 +4739,7 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(self.portal_state.system_health())
             return
         if path == "/api/system/access-point":
-            self.send_json(self.portal_state.access_point_status())
+            self.send_json(self.portal_state.access_point_status(include_passphrase=access["enabled"]))
             return
         if path == "/api/system/access-point/clients":
             self.send_json(self.portal_state.access_point_clients())
@@ -4784,6 +4821,13 @@ class PortalHandler(BaseHTTPRequestHandler):
             return
         if not self.portal_state.admin_access.status(token)["authenticated"]:
             self.send_json({"error": "Enter the admin password to unlock Settings."}, status=401)
+            return
+
+        if admin_password_required(parsed.path, self.portal_state.admin_access.status(token)["enabled"]):
+            self.send_json({
+                "error": "Set an admin password in Settings before using this action.",
+                "admin_password_required": True,
+            }, status=403)
             return
 
         if parsed.path == "/api/content/upload":

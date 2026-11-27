@@ -40,10 +40,8 @@ fi
 : "${PREPPERCACHE_AP_DHCP_START:=10.10.10.50}"
 : "${PREPPERCACHE_AP_DHCP_END:=10.10.10.150}"
 : "${PREPPERCACHE_AP_DHCP_LEASE:=12h}"
-: "${PREPPERCACHE_AP_PASSPHRASE:=prepperlocal}"
-
-if [[ ${#PREPPERCACHE_AP_PASSPHRASE} -lt 8 || ${#PREPPERCACHE_AP_PASSPHRASE} -gt 63 ]]; then
-  echo "PREPPERCACHE_AP_PASSPHRASE must be between 8 and 63 characters."
+if ! validate_ap_passphrase "${PREPPERCACHE_AP_PASSPHRASE:-}"; then
+  echo "Set PREPPERCACHE_AP_PASSPHRASE to a passphrase of 12 to 63 characters (there is no default) in Settings - Wi-Fi or in config/preppercache.env." >&2
   exit 1
 fi
 

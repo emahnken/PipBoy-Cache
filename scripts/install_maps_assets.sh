@@ -7,6 +7,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+# Update the checksums together with these versions.
 MAPLIBRE_GL_VERSION="5.17.0"
 PMTILES_JS_VERSION="3.2.0"
 BASEMAPS_JS_VERSION="5.2.0"
@@ -14,7 +15,9 @@ MAPLIBRE_GL_CSS_URL="https://unpkg.com/maplibre-gl@${MAPLIBRE_GL_VERSION}/dist/m
 MAPLIBRE_GL_JS_URL="https://unpkg.com/maplibre-gl@${MAPLIBRE_GL_VERSION}/dist/maplibre-gl.js"
 PMTILES_JS_URL="https://unpkg.com/pmtiles@${PMTILES_JS_VERSION}/dist/pmtiles.js"
 BASEMAPS_JS_URL="https://unpkg.com/@protomaps/basemaps@${BASEMAPS_JS_VERSION}/dist/basemaps.js"
-BASEMAPS_ASSETS_ZIP_URL="https://codeload.github.com/protomaps/basemaps-assets/zip/refs/heads/main"
+# The commit pin is the control; GitHub zip archives are not byte-stable.
+BASEMAPS_ASSETS_COMMIT="028c18f713baecad011301ff7a69acc39bcc2ae7"
+BASEMAPS_ASSETS_ZIP_URL="https://codeload.github.com/protomaps/basemaps-assets/zip/${BASEMAPS_ASSETS_COMMIT}"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Please run as root: sudo $0"
@@ -38,41 +41,38 @@ install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps"
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/assets"
 install -d -m 0755 "$PREPPERCACHE_MAP_PMTILES_ROOT"
 
-tmp_file="$(mktemp)"
-if ! curl -fsSL "$MAPLIBRE_GL_CSS_URL" -o "$tmp_file"; then
+download_verified_asset() {
+  local url="$1"
+  local checksum="$2"
+  local destination="$3"
+  local tmp_file
+  tmp_file="$(mktemp)"
+  if ! curl -fsSL "$url" -o "$tmp_file"; then
+    rm -f "$tmp_file"
+    echo "Failed to download map asset from $url" >&2
+    exit 1
+  fi
+  if ! printf '%s  %s\n' "$checksum" "$tmp_file" | sha256sum --check --status; then
+    rm -f "$tmp_file"
+    echo "SHA-256 checksum mismatch for map asset from $url; installation aborted." >&2
+    exit 1
+  fi
+  if ! install -m 0644 "$tmp_file" "$destination"; then
+    rm -f "$tmp_file"
+    echo "Failed to install map asset to $destination" >&2
+    exit 1
+  fi
   rm -f "$tmp_file"
-  echo "Failed to download MapLibre CSS from $MAPLIBRE_GL_CSS_URL"
-  exit 1
-fi
-install -m 0644 "$tmp_file" "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.css"
-rm -f "$tmp_file"
+}
 
-tmp_file="$(mktemp)"
-if ! curl -fsSL "$MAPLIBRE_GL_JS_URL" -o "$tmp_file"; then
-  rm -f "$tmp_file"
-  echo "Failed to download MapLibre JS from $MAPLIBRE_GL_JS_URL"
-  exit 1
-fi
-install -m 0644 "$tmp_file" "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.js"
-rm -f "$tmp_file"
-
-tmp_file="$(mktemp)"
-if ! curl -fsSL "$PMTILES_JS_URL" -o "$tmp_file"; then
-  rm -f "$tmp_file"
-  echo "Failed to download PMTiles JS from $PMTILES_JS_URL"
-  exit 1
-fi
-install -m 0644 "$tmp_file" "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles/pmtiles.js"
-rm -f "$tmp_file"
-
-tmp_file="$(mktemp)"
-if ! curl -fsSL "$BASEMAPS_JS_URL" -o "$tmp_file"; then
-  rm -f "$tmp_file"
-  echo "Failed to download Protomaps basemaps JS from $BASEMAPS_JS_URL"
-  exit 1
-fi
-install -m 0644 "$tmp_file" "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps/basemaps.js"
-rm -f "$tmp_file"
+download_verified_asset "$MAPLIBRE_GL_CSS_URL" "1dae8925ee5906e442f0fd7028dded2884381b9acd7a780e5270025e09fc7c5e" \
+  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.css"
+download_verified_asset "$MAPLIBRE_GL_JS_URL" "fa867333d3d7c2493cba9f3601b2b6b918732e70f39510906acbc0c663d7cdee" \
+  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.js"
+download_verified_asset "$PMTILES_JS_URL" "367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045" \
+  "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles/pmtiles.js"
+download_verified_asset "$BASEMAPS_JS_URL" "af2cb31f9bd634e3e2719b5619578b769993f6b883cc8974d589ffbfff3bda77" \
+  "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps/basemaps.js"
 
 assets_tmp_dir="$(mktemp -d)"
 assets_zip="$(mktemp)"
@@ -86,8 +86,8 @@ fi
 unzip -oq "$assets_zip" -d "$assets_tmp_dir"
 rm -f "$assets_zip"
 rm -rf "$PREPPERCACHE_MAPS_ROOT/assets/fonts" "$PREPPERCACHE_MAPS_ROOT/assets/sprites"
-cp -R "$assets_tmp_dir"/basemaps-assets-main/fonts "$PREPPERCACHE_MAPS_ROOT/assets/fonts"
-cp -R "$assets_tmp_dir"/basemaps-assets-main/sprites "$PREPPERCACHE_MAPS_ROOT/assets/sprites"
+cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/fonts" "$PREPPERCACHE_MAPS_ROOT/assets/fonts"
+cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/sprites" "$PREPPERCACHE_MAPS_ROOT/assets/sprites"
 rm -rf "$assets_tmp_dir"
 
 cat > "$PREPPERCACHE_MAPS_ROOT/config.json" <<EOF

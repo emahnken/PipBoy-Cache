@@ -73,6 +73,7 @@ The internal install paths remain `/opt/preppercache` and `/srv/preppercache`.
 2. Complete setup in the browser.
 3. Click **Complete Setup**.
 4. Confirm the dashboard becomes the default homepage after setup.
+5. On a fresh install with no admin password, verify reading content, maps, and first-run setup need no password. Verify power, storage, Wi-Fi, service, file, and delete actions are locked until an admin password is set in Settings. Set one and verify those actions require authentication.
 
 ## Route Checks
 
@@ -122,6 +123,8 @@ systemctl status dnsmasq --no-pager
 Expected result:
 - `hostapd` inactive
 - `dnsmasq` inactive
+
+On a fresh install, verify the hotspot has no default passphrase. With an admin password set in Settings, confirm enabling the hotspot with an empty or shorter-than-12-character passphrase fails before packages or services change. Confirm 64 characters is rejected, and a chosen passphrase of 12 to 63 characters allows enablement. Confirm disabled AP mode works without a passphrase.
 
 If AP mode is enabled:
 

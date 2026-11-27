@@ -9,3 +9,8 @@ load_preppercache_env() {
   source "$env_file"
   export PREPPERCACHE_ENV_FILE="${PREPPERCACHE_ENV_FILE:-$env_file}"
 }
+
+validate_ap_passphrase() {
+  local passphrase="${1-}"
+  [[ ${#passphrase} -ge 12 && ${#passphrase} -le 63 && "${passphrase,,}" != "prepperlocal" ]]
+}

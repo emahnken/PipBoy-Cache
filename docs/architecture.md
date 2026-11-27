@@ -62,6 +62,12 @@ Likely implementation options:
 - `/admin` and `/maps` are served as static app sections
 - The dedicated Kiwix port serves either the real Kiwix library or a placeholder page if no library is available yet
 
+## Security
+
+Reading content, maps, and first-run setup need no password. Power, storage, Wi-Fi, service, file, and delete actions remain locked until an admin password is set in Settings. The hotspot has no default passphrase and cannot be enabled until a passphrase of 12 to 63 characters is chosen. The root-sourced `config/preppercache.env` is owned by root with mode 600.
+
+MapLibre, PMTiles, and basemaps JavaScript/CSS downloads are verified with SHA-256 before installation. Basemap fonts and sprites are pinned to assets commit `028c18f713baecad011301ff7a69acc39bcc2ae7`; the commit pin controls their source because GitHub zip archives are not byte-stable. Nginx sends `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, including locations with their own headers.
+
 ## Suggested Install Phases
 
 ### Phase 1
