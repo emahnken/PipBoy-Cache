@@ -34,6 +34,9 @@ install -m 0644 "$REPO_ROOT/scripts/load_env.sh" "$PREPPERCACHE_ROOT/scripts/loa
 install -m 0644 "$REPO_ROOT/web/kiwix-placeholder/index.html" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/index.html"
 
 install -m 0644 "$REPO_ROOT/images/preppercache.png" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/images/preppercache.png"
+for image in "$REPO_ROOT"/images/pipboy-cache-*.svg; do
+  install -m 0644 "$image" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/images/"
+done
 
 cat > /etc/systemd/system/preppercache-kiwix.service <<EOF
 [Unit]

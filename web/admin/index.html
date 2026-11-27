@@ -8,7 +8,7 @@
   <script src="/theme.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PrepperCache Settings</title>
+  <title>PipBoy-Cache Settings</title>
   <style>
     :root {
       --bg: var(--bg-primary, #f3f7f6);
@@ -1576,7 +1576,7 @@
     .system-settings-stack .card-status-header { margin-bottom: .65rem; }
     #admin-protection-status { margin-inline-start: auto; }
     #admin-save-button.primary { border-color: var(--accent); }
-    html:not([data-theme="charcoal-blue"]) #admin-save-button.primary {
+    html[data-theme="light"] #admin-save-button.primary {
       background: var(--accent);
       color: #fff;
     }
@@ -1706,7 +1706,7 @@
 </head>
 <body>
   <section class="card admin-gate" id="admin-gate" aria-labelledby="admin-gate-title">
-    <h1 id="admin-gate-title">PrepperCache Settings</h1>
+    <h1 id="admin-gate-title">PipBoy-Cache Settings</h1>
     <form id="admin-login-form" class="hidden">
       <div class="field">
         <label for="admin-login-password">Admin password</label>
@@ -1723,13 +1723,16 @@
   <main class="hidden" id="admin-settings">
     <header class="settings-header">
     <div class="top-actions">
-      <a class="settings-mobile-brand" href="/" aria-label="PrepperCache home">Prepper<span>Cache</span></a>
+      <a class="settings-mobile-brand" href="/" aria-label="PipBoy-Cache home">PipBoy<span>-Cache</span></a>
       <button class="button back-link" id="back-button" type="button" aria-label="Go back" title="Back">←</button>
       <a class="button home-button home-button--icon" href="/" aria-label="Home" title="Home"><span class="home-icon" aria-hidden="true"></span></a>
       <button class="button" id="settings-menu" aria-controls="settings-sections" aria-expanded="false" aria-label="Menu" type="button">☰</button>
       <div class="appearance-control">
         <label for="portal-theme">Appearance</label>
         <select id="portal-theme">
+          <option value="terminal-green">Terminal / Green</option>
+          <option value="terminal-amber">Terminal / Amber</option>
+          <option value="field-olive">Field / Olive</option>
           <option value="charcoal-blue">Charcoal / Blue</option>
           <option value="light">Light</option>
         </select>
@@ -1739,7 +1742,7 @@
     </header>
 
     <nav class="section-tabs" id="settings-sections" aria-label="Settings sections">
-      <a class="brand-link settings-sidebar-brand" href="/"><img src="/images/preppercache-blue.png" data-light-src="/images/preppercache.png" data-blue-src="/images/preppercache-blue.png" alt="PrepperCache home" width="1672" height="941"></a>
+      <a class="brand-link settings-sidebar-brand" href="/"><img src="/images/pipboy-cache-terminal-green.svg" data-logo-base="/images/" alt="PipBoy-Cache" width="1200" height="400"></a>
       <a class="button tab-button" data-icon="⌂" href="#dashboard" data-panel="dashboard">Dashboard</a>
       <a class="button tab-button" data-icon="⚙" href="#system" data-panel="system">System</a>
       <a class="button tab-button" data-icon="📶" href="#wifi" data-panel="wifi">WiFi</a>
@@ -1754,7 +1757,7 @@
     <section class="panel-group active" id="settings-dashboard" data-panel-group="dashboard" aria-labelledby="settings-dashboard-title">
       <div class="dashboard-intro">
         <span class="dashboard-kicker">● Running locally</span>
-        <h1 id="settings-dashboard-title">Welcome to Prepper<span>Cache</span></h1>
+        <h1 id="settings-dashboard-title">Welcome to PipBoy<span>-Cache</span></h1>
         <p class="muted">Your offline library, maps, and device controls in one place.</p>
       </div>
       <div class="dashboard-metrics">
@@ -2231,10 +2234,10 @@
         <section class="card">
           <h2>Storage</h2>
           <p class="muted">
-            See how much space is left on the device, which storage volumes are attached, and where PrepperCache currently keeps maps and library files.
+            See how much space is left on the device, which storage volumes are attached, and where PipBoy-Cache currently keeps maps and library files.
           </p>
           <p class="muted">
-            When a prepared external drive is mounted, anything placed in its <code>maps</code> or <code>library</code> folders is added into PrepperCache automatically alongside the internal content.
+            When a prepared external drive is mounted, anything placed in its <code>maps</code> or <code>library</code> folders is added into PipBoy-Cache automatically alongside the internal content.
           </p>
           <div class="content-storage">
             <p class="content-storage-summary" id="storage-summary">Checking device storage.</p>
@@ -2249,7 +2252,7 @@
                 <span id="storage-used-label">-</span>
               </div>
               <div class="content-storage-chip">
-                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PrepperCache Data</strong>
+                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PipBoy-Cache Data</strong>
                 <span id="storage-preppercache-label">-</span>
               </div>
               <div class="content-storage-chip">
@@ -2348,10 +2351,10 @@
       <form id="usb-prepare-form">
         <h2 id="usb-prepare-title">Prepare USB drive</h2>
         <p id="usb-prepare-drive"></p>
-        <p>This permanently erases all partitions and files on this USB drive. PrepperCache will create one ext4 partition with library, maps, and media folders.</p>
+        <p>This permanently erases all partitions and files on this USB drive. PipBoy-Cache will create one ext4 partition with library, maps, and media folders.</p>
         <div class="field">
           <label for="usb-prepare-name">New drive name</label>
-          <input id="usb-prepare-name" type="text" value="PrepperCacheDATA" maxlength="16"
+          <input id="usb-prepare-name" type="text" value="PIPBOY-DATA" maxlength="16"
             pattern="[A-Za-z0-9_\-]{1,16}" aria-describedby="usb-prepare-name-help" required>
           <p class="substatus" id="usb-prepare-name-help">Up to 16 letters, numbers, hyphens, or underscores.</p>
         </div>
@@ -2372,12 +2375,12 @@
         <ul></ul>
       </details>
       <div id="content-set-removal" hidden>
-        <p><strong>Switching to this smaller set permanently removes installed ZIMs outside the new set, including extra downloads on attached library drives.</strong> PrepperCache downloads any missing files in the new set first.</p>
+        <p><strong>Switching to this smaller set permanently removes installed ZIMs outside the new set, including extra downloads on attached library drives.</strong> PipBoy-Cache downloads any missing files in the new set first.</p>
         <details>
           <summary id="content-set-removal-summary">Files to remove</summary>
           <ul></ul>
         </details>
-        <p><label><input type="checkbox" id="confirm-content-removal"> I confirm that PrepperCache may delete the listed files.</label></p>
+        <p><label><input type="checkbox" id="confirm-content-removal"> I confirm that PipBoy-Cache may delete the listed files.</label></p>
       </div>
       <div class="actions">
         <form method="dialog"><button class="button" type="submit">Cancel</button></form>
@@ -2401,25 +2404,25 @@
     </div>
     <section class="panel-group" data-panel-group="about" aria-labelledby="about-title">
       <section class="card">
-        <h2 id="about-title">About PrepperCache</h2>
-        <p>PrepperCache turns a Raspberry Pi into a local hub for offline reference books, preparedness guides, maps, and optional learning resources. Once downloaded, the library and maps are available to devices on the same network without internet access.</p>
-        <p>Written by <strong>Aaron Morris / A2ThreeD</strong>.</p>
+        <h2 id="about-title">About PipBoy-Cache</h2>
+        <p>PipBoy-Cache turns a Raspberry Pi into a local hub for offline reference books, preparedness guides, maps, and optional learning resources. Once downloaded, the library and maps are available to devices on the same network without internet access.</p>
+        <p>PipBoy-Cache is based on <a href="https://github.com/A2ThreeD/PrepperCache">the original project by A2ThreeD</a>.</p>
         <dl class="about-build">
           <dt>Version</dt><dd id="about-version">Unavailable</dd>
           <dt>Web update date</dt><dd><time id="about-build-date">Unavailable</time></dd>
         </dl>
         <div class="actions">
-          <a class="button" href="https://github.com/A2ThreeD/PrepperCache">PrepperCache on GitHub</a>
+          <a class="button" href="https://github.com/A2ThreeD/PrepperCache">Original project on GitHub</a>
         </div>
 
         <h3>Open-source license</h3>
-        <p>PrepperCache’s original code and documentation are available under the <a href="/license.txt">MIT License</a>. Third-party software, data, and library content retain their own licenses.</p>
+        <p>PipBoy-Cache’s original code and documentation are available under the <a href="/license.txt">MIT License</a>. Third-party software, data, and library content retain their own licenses.</p>
         <h3>Project credits</h3>
         <ul class="about-credits">
           <li><a href="https://kiwix.org/en/">Kiwix</a> and <a href="https://openzim.org/">openZIM</a> power the offline library. <a href="https://www.gutenberg.org/">Project Gutenberg</a> provides the classic books collection.</li>
           <li><a href="https://maplibre.org/">MapLibre GL JS</a> renders the map. <a href="https://protomaps.com/">Protomaps</a> provides the basemap and PMTiles tooling. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</li>
-          <li>The <a href="https://github.com/jmarler/prepperpi/blob/998a8f1c0beed00975b539c16acfeddd90f61c3a/services/prepperpi-tiles/regions.json">PrepperPi catalog</a> inspired PrepperCache’s map downloading workflow and provides the starting point for country bounds, bundles, and size estimates. The <a href="https://www.census.gov/geographies/mapping-files/2025/geo/carto-boundary-file.html">U.S. Census Bureau</a> provides state boundaries.</li>
-          <li><a href="https://github.com/Crosstalk-Solutions/project-nomad">Project NOMAD</a> inspired PrepperCache’s installation style and the types of content included in its offline library.</li>
+          <li>The <a href="https://github.com/jmarler/prepperpi/blob/998a8f1c0beed00975b539c16acfeddd90f61c3a/services/prepperpi-tiles/regions.json">PrepperPi catalog</a> inspired PipBoy-Cache’s map downloading workflow and provides the starting point for country bounds, bundles, and size estimates. The <a href="https://www.census.gov/geographies/mapping-files/2025/geo/carto-boundary-file.html">U.S. Census Bureau</a> provides state boundaries.</li>
+          <li><a href="https://github.com/Crosstalk-Solutions/project-nomad">Project NOMAD</a> inspired PipBoy-Cache’s installation style and the types of content included in its offline library.</li>
           <li><a href="https://learningequality.org/kolibri/about-kolibri/">Kolibri by Learning Equality</a> provides optional offline learning.</li>
           <li><a href="https://www.raspberrypi.com/software/">Raspberry Pi OS</a> and <a href="https://nginx.org/">NGINX</a> provide the operating system and web server.</li>
         </ul>
@@ -2528,7 +2531,7 @@
       const setupRunning = running && apply.action === "full";
       const setupNote = document.getElementById("content-setup-note");
       setupNote.textContent = setupRunning
-        ? "Installation is still in progress. Keep PrepperCache powered on. The content list and disk usage will appear automatically when setup finishes."
+        ? "Installation is still in progress. Keep PipBoy-Cache powered on. The content list and disk usage will appear automatically when setup finishes."
         : failed && apply.action === "full"
           ? "Installation stopped before it finished. See the error and content log below."
           : "";
@@ -2541,7 +2544,7 @@
       const failedDownloads = running ? [] : [...new Set(apply.failed_download_names || [])];
       const rejectedZims = running ? [] : (apply.rejected_zim_names || []);
       setContentActionStatus(
-        running ? (setupRunning ? "Installing PrepperCache" : "Working on your content")
+        running ? (setupRunning ? "Installing PipBoy-Cache" : "Working on your content")
           : apply.status === "running" ? "Content download interrupted. You can resume it below."
           : failed ? (apply.error || "The last operation failed.")
           : failedDownloads.length || rejectedZims.length ? "Some content needs attention."
@@ -3144,7 +3147,7 @@
         if (request !== filesLoadRequest || currentPanel !== "files") return;
         let mountpoint = volume.mountpoint;
         if (!mountpoint) {
-          if (!volume.can_mount) throw new Error("This drive has no filesystem PrepperCache can mount.");
+          if (!volume.can_mount) throw new Error("This drive has no filesystem PipBoy-Cache can mount.");
           status.textContent = `Mounting ${volume.display_name || device}…`;
           const storage = await fileRequest("/api/system/storage/mount", { device_path: device });
           mountpoint = storage.volumes.find((item) => item.path === device)?.mountpoint;
@@ -3820,7 +3823,7 @@
       usedLabel.textContent = formatBytes(otherUsedBytes);
       preppercacheLabel.textContent = formatBytes(preppercacheBytes);
       freeLabel.textContent = formatBytes(freeBytes);
-      summary.textContent = `The system drive is using ${formatBytes(usedBytes)}, including ${formatBytes(preppercacheBytes)} of PrepperCache data.`;
+      summary.textContent = `The system drive is using ${formatBytes(usedBytes)}, including ${formatBytes(preppercacheBytes)} of PipBoy-Cache data.`;
 
       warning.className = "content-storage-warning";
       warning.textContent = "";
@@ -3894,7 +3897,7 @@
                 <span>${escapeHtml(formatBytes(otherVolumeBytes))}</span>
               </div>
               <div class="content-storage-chip">
-                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PrepperCache Data</strong>
+                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PipBoy-Cache Data</strong>
                 <span>${escapeHtml(formatBytes(preppercacheVolumeBytes))}</span>
               </div>
               <div class="content-storage-chip">
@@ -3924,7 +3927,7 @@
               <span>${escapeHtml(formatBytes(target.current_bytes || 0))}</span>
             </div>
             <div class="storage-row-meta">${escapeHtml(target.configured_path || "")}</div>
-            <div class="storage-row-note">${escapeHtml(noteText)}${target.exists ? "" : " (missing)"}${volume ? ` • ${escapeHtml(volumeLabel)}` : ""}${isAvailable ? " • Ready as a destination" : " • Current PrepperCache path"}</div>
+            <div class="storage-row-note">${escapeHtml(noteText)}${target.exists ? "" : " (missing)"}${volume ? ` • ${escapeHtml(volumeLabel)}` : ""}${isAvailable ? " • Ready as a destination" : " • Current PipBoy-Cache path"}</div>
           </div>`;
         }).join("");
       }
@@ -3947,14 +3950,14 @@
             actions.push(`<button class="button secondary storage-action-button" data-storage-action="unmount" data-device-path="${escapeHtml(main.path)}" type="button">Unmount</button>`);
           }
           if (disk?.can_prepare) {
-            actions.push(`<button class="button secondary storage-action-button" data-storage-action="prepare" data-device-path="${escapeHtml(disk.path)}" data-disk-sequence="${escapeHtml(disk.disk_sequence)}" data-drive-name="${escapeHtml(title)}" type="button">Prepare for PrepperCache…</button>`);
+            actions.push(`<button class="button secondary storage-action-button" data-storage-action="prepare" data-device-path="${escapeHtml(disk.path)}" data-disk-sequence="${escapeHtml(disk.disk_sequence)}" data-drive-name="${escapeHtml(title)}" type="button">Prepare for PipBoy-Cache…</button>`);
           }
           return `<div class="storage-row" data-storage-device="${escapeHtml(path)}" tabindex="-1">
             <div class="storage-row-main">
               <strong>${escapeHtml(title)}</strong>
               <span>${escapeHtml(formatBytes(disk?.size_bytes || main?.size_bytes || 0))}</span>
             </div>
-            <div class="storage-row-note">${mountText}${ready ? " • Ready for PrepperCache" : ""}</div>
+            <div class="storage-row-note">${mountText}${ready ? " • Ready for PipBoy-Cache" : ""}</div>
             <div class="storage-row-actions">${actions.join("")}</div>
           </div>`;
         }).join("");
@@ -4198,7 +4201,7 @@
 
     function renderAccessPointState(ap, preserveDirty = true) {
       setAccessPointFormValues(ap, !preserveDirty);
-      document.getElementById("ap-summary-ssid").textContent = ap.ssid || "PrepperCache";
+      document.getElementById("ap-summary-ssid").textContent = ap.ssid || "PipBoy-Cache";
       document.getElementById("ap-summary-address").textContent = ap.address ? `http://${ap.address}` : "Unavailable";
       renderAccessPointIndicator(
         ap.enabled ? "Access Point Enabled" : "Access Point Disabled",
@@ -4451,7 +4454,7 @@
           renderContentState(currentContent);
           if (currentContentCatalog) renderZimCatalog(currentContentCatalog);
         } else if (!currentContent) {
-          document.getElementById("content-local-list").textContent = "Still checking local ZIM files. PrepperCache will retry automatically.";
+          document.getElementById("content-local-list").textContent = "Still checking local ZIM files. PipBoy-Cache will retry automatically.";
           document.getElementById("content-set-tile").textContent = "Checking…";
           document.getElementById("content-set-status").textContent = "Waiting for the installed content list.";
         }
@@ -4461,8 +4464,8 @@
       } catch (error) {
         const note = document.getElementById("content-setup-note");
         note.textContent = latestContentApply?.status === "running" && latestContentApply.action === "full"
-          ? "Installation was in progress at the last check. Keep PrepperCache powered on while it reconnects."
-          : "Waiting for PrepperCache to report installation status. This page will retry automatically.";
+          ? "Installation was in progress at the last check. Keep PipBoy-Cache powered on while it reconnects."
+          : "Waiting for PipBoy-Cache to report installation status. This page will retry automatically.";
         note.classList.remove("hidden");
       } finally {
         contentPanelLoading = false;
@@ -5425,7 +5428,7 @@
           }
           result = await fetchJsonWithTimeout("/api/content/catalog", {}, 6000);
           document.getElementById("zim-catalog-note").textContent =
-            "Fresh Kiwix catalog check took too long, so PrepperCache fell back to the most recent cached catalog.";
+            "Fresh Kiwix catalog check took too long, so PipBoy-Cache fell back to the most recent cached catalog.";
         }
         const { payload } = result;
         currentContentCatalog = payload;

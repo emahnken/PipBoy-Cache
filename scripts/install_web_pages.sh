@@ -45,6 +45,10 @@ install -m 0644 "$REPO_ROOT/web/kiwix-placeholder/index.html" "$PREPPERCACHE_WEB
 install -m 0644 "$REPO_ROOT/images/preppercache.png" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/images/preppercache.png"
 install -m 0644 "$REPO_ROOT/images/preppercache-blue.png" "$PREPPERCACHE_WEB_ROOT/images/"
 install -m 0644 "$REPO_ROOT/images/preppercache-blue.png" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/images/"
+for image in "$REPO_ROOT"/images/pipboy-cache-*.svg; do
+  install -m 0644 "$image" "$PREPPERCACHE_WEB_ROOT/images/"
+  install -m 0644 "$image" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/images/"
+done
 install -m 0644 "$REPO_ROOT/web/theme.css" "$REPO_ROOT/web/theme.js" "$PREPPERCACHE_WEB_ROOT/kiwix-placeholder/"
 install -m 0644 "$REPO_ROOT/LICENSE" "$PREPPERCACHE_WEB_ROOT/license.txt"
 echo "PrepperCache web pages installed."

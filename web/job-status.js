@@ -34,7 +34,7 @@
         progress { display: block; width: 100%; height: .55rem; accent-color: var(--accent-primary, #006e68); margin-top: .35rem; }
         @media (prefers-reduced-motion: reduce) { aside { transition: none; } }
       </style>
-      <aside aria-label="PrepperCache status"></aside>
+      <aside aria-label="PipBoy-Cache status"></aside>
     `;
     document.body.append(host);
     const panel = root.querySelector("aside");
@@ -92,11 +92,11 @@
         const name = disk?.display_name || choices[0].display_name || key;
         const ready = choices.some((volume) => volume.preppercache_layout?.maps && volume.preppercache_layout?.library);
         const actions = [];
-        let detail = `${name} has PrepperCache library and maps folders.`;
+        let detail = `${name} has PipBoy-Cache library and maps folders.`;
         if (!ready) {
           detail = disk?.can_prepare
             ? `${name} can be set up for library and maps use. Preparing erases all partitions on the drive.`
-            : `${name} cannot be prepared by PrepperCache.`;
+            : `${name} cannot be prepared by PipBoy-Cache.`;
           actions.push({
             href: `/admin/#storage?device=${encodeURIComponent(key)}`,
             label: disk?.can_prepare ? "Set up drive" : "Storage settings",
@@ -126,7 +126,7 @@
       const problem = state.status === "failed" || (state.status === "succeeded" && (state.download_failed > 0 || indexWarning));
       if (state.status !== "running" && !(problem && Date.now() - Date.parse(state.finished_at) < 45000)) return null;
       const setup = !map && state.action === "full";
-      const title = map ? "Offline maps" : setup ? "PrepperCache installation" : "Offline content";
+      const title = map ? "Offline maps" : setup ? "PipBoy-Cache installation" : "Offline content";
       if (problem) {
         const failed = Number(state.download_failed);
         const summary = indexWarning || state.error || `Finished with ${failed} failed download${failed === 1 ? "" : "s"}.`;

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400">
+<title>PipBoy-Cache</title>
+<rect width="1200" height="400" fill="#0b0703"/>
+<g fill="none" stroke="#a86a00" stroke-width="3">
+<path d="M24 82V24H116V32M1084 24H1176V82M1176 318V376H1084M116 376H24V318"/>
+<path d="M410 98H1128M410 302H1128"/>
+</g>
+<g stroke="#a86a00" stroke-width="5" fill="#0b0703">
+<path d="M96 146H51V256H96M326 146H372V256H326"/>
+<path d="M59 161H87M59 183H87M59 205H87M59 227H87M339 161H364M339 183H364M339 205H364M339 227H364"/>
+<path d="M295 96V68L314 49"/>
+</g>
+<rect x="89" y="98" width="248" height="210" rx="34" fill="#0b0703" stroke="#ffb000" stroke-width="7"/>
+<rect x="103" y="112" width="220" height="182" rx="23" fill="#0b0703" stroke="#a86a00" stroke-width="3"/>
+<rect x="117" y="130" width="147" height="126" rx="13" fill="#a86a00" stroke="#ffb000" stroke-width="3"/>
+<rect x="126" y="139" width="129" height="108" rx="7" fill="#0b0703"/>
+<g fill="#ffb000">
+<rect x="137" y="153" width="70" height="5"/>
+<rect x="137" y="166" width="101" height="4"/>
+<rect x="137" y="177" width="55" height="4"/>
+<rect x="137" y="214" width="10" height="19"/>
+<rect x="153" y="205" width="10" height="28"/>
+<rect x="169" y="194" width="10" height="39"/>
+<rect x="185" y="209" width="10" height="24"/>
+<rect x="224" y="222" width="13" height="11"/>
+</g>
+<g fill="#0b0703" stroke="#ffb000" stroke-width="3">
+<circle cx="291" cy="151" r="16"/>
+<circle cx="291" cy="199" r="16"/>
+<circle cx="291" cy="247" r="16"/>
+</g>
+<g stroke="#ffe0a3" stroke-width="3">
+<path d="M291 151L297 141M291 199L282 192M291 247L300 239"/>
+</g>
+<g fill="#a86a00">
+<circle cx="125" cy="278" r="4"/>
+<circle cx="165" cy="278" r="4"/>
+<circle cx="205" cy="278" r="4"/>
+<circle cx="245" cy="278" r="4"/>
+</g>
+<path d="M114 121L120 127M307 121L301 127M114 284L120 278M307 284L301 278" stroke="#a86a00" stroke-width="2"/>
+<text x="410" y="208" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="86" font-weight="700" textLength="720" lengthAdjust="spacingAndGlyphs" fill="#ffb000">PIPBOY-CACHE</text>
+<text x="414" y="261" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="27" font-weight="700" textLength="705" lengthAdjust="spacingAndGlyphs" fill="#ffe0a3">OFFLINE KNOWLEDGE TERMINAL</text>
+<path d="M415 324H486M497 324H521" stroke="#ffb000" stroke-width="6"/>
+</svg>

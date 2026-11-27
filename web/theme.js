@@ -5,16 +5,13 @@
  */
 (() => {
   const preferenceKey = "preppercache-theme";
-  const defaultTheme = "charcoal-blue";
-  const validTheme = (theme) => theme === "light" || theme === defaultTheme;
+  const defaultTheme = "terminal-green";
+  const validTheme = (theme) => ["terminal-green", "terminal-amber", "field-olive", "charcoal-blue", "light"].includes(theme);
 
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
-    document.querySelectorAll("img[data-blue-src]").forEach((logo) => {
-      const blue = theme === defaultTheme;
-      logo.width = blue ? 1672 : 2172;
-      logo.height = blue ? 941 : 724;
-      logo.src = blue ? logo.dataset.blueSrc : logo.dataset.lightSrc;
+    document.querySelectorAll("img[data-logo-base]").forEach((logo) => {
+      logo.src = logo.dataset.logoBase + "pipboy-cache-" + theme + ".svg";
     });
 
     const select = document.getElementById("portal-theme");

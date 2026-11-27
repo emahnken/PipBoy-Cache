@@ -17,4 +17,14 @@ for file in index.html admin/index.html maps/index.html theme.css theme.js job-s
   cmp "web/$file" "$stage/www/$file"
 done
 cmp images/preppercache-blue.png "$stage/www/images/preppercache-blue.png"
+images=(images/pipboy-cache-*.svg)
+if [[ ! -f "${images[0]}" ]]; then
+  echo "Missing header artwork: no images/pipboy-cache-*.svg files found." >&2
+  exit 1
+fi
+for image in "${images[@]}"; do
+  name="${image##*/}"
+  cmp "$image" "$stage/www/images/$name"
+  cmp "$image" "$stage/www/kiwix-placeholder/images/$name"
+done
 echo "Web installer smoke check passed."

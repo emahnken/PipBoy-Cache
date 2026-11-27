@@ -8,7 +8,7 @@
   <script src="/theme.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PrepperCache</title>
+  <title>PipBoy-Cache</title>
   <style>
     :root {
       --bg: var(--bg-primary, #f3f7f6);
@@ -1203,7 +1203,7 @@
 <body class="portal-home">
   <div class="shell">
     <header class="masthead">
-      <img src="/images/preppercache.png" data-light-src="/images/preppercache.png" data-blue-src="/images/preppercache-blue.png" alt="PrepperCache" width="2172" height="724" fetchpriority="high">
+      <img src="/images/pipboy-cache-terminal-green.svg" data-logo-base="/images/" alt="PipBoy-Cache" width="1200" height="400" fetchpriority="high">
     </header>
 
     <section class="title-block">
@@ -1218,7 +1218,7 @@
         <section class="wizard-top">
           <div class="wizard-copy">
             <span class="eyebrow">Initial Setup</span>
-            <h1>PrepperCache Setup</h1>
+            <h1>PipBoy-Cache Setup</h1>
             <p>Move step by step, choose what you want on this device, and finish setup when you are ready.</p>
           </div>
 
@@ -1305,7 +1305,7 @@
                 <ul>
                   <li>Includes the Wikipedia choice from the next step</li>
                   <li>Includes medical, repair, and preparedness references</li>
-                  <li>Includes the core PrepperCache tools</li>
+                  <li>Includes the core PipBoy-Cache tools</li>
                 </ul>
                 <div class="meta-line">
                   <span>Always Included</span>
@@ -1330,14 +1330,14 @@
               </button>
             </div>
 
-            <p class="small-note">The main library stays selected because it is the base of PrepperCache. Learning tools can be added now or later.</p>
+            <p class="small-note">The main library stays selected because it is the base of PipBoy-Cache. Learning tools can be added now or later.</p>
           </section>
 
           <section class="step-panel" data-step-panel="1">
             <div class="panel-head">
               <span class="eyebrow">Step 2</span>
               <h2>Choose Your Wikipedia / Content</h2>
-              <p>Choose how much PrepperCache content to include, then pick the Wikipedia option that best fits your storage space.</p>
+              <p>Choose how much PipBoy-Cache content to include, then pick the Wikipedia option that best fits your storage space.</p>
             </div>
 
             <div class="subsection-head">
@@ -1422,7 +1422,7 @@
                 <p>Lets this device create its own Wi-Fi so nearby phones and laptops can connect without another router.</p>
                 <ul>
                   <li>Useful in field or standalone use</li>
-                  <li>Lets people connect directly to PrepperCache</li>
+                  <li>Lets people connect directly to PipBoy-Cache</li>
                   <li>Good when no other network is available</li>
                 </ul>
               </button>
@@ -1944,10 +1944,10 @@
 
       contentTierSummaryTitle.textContent = selectedTier.name || "Content";
       if (setupState.zimProfile === "essential") {
-        contentTierSummarySubtext.textContent = `${selectedTier.size_label || formatSize(Number(selectedTier.size_mb || 0))} of curated PrepperCache content. Essential stays on the internal disk.`;
+        contentTierSummarySubtext.textContent = `${selectedTier.size_label || formatSize(Number(selectedTier.size_mb || 0))} of curated PipBoy-Cache content. Essential stays on the internal disk.`;
       } else {
         const destinationLabel = selectedDestination?.label || "selected storage";
-        contentTierSummarySubtext.textContent = `${selectedTier.size_label || formatSize(Number(selectedTier.size_mb || 0))} of curated PrepperCache content. This tier will be stored on ${destinationLabel}.`;
+        contentTierSummarySubtext.textContent = `${selectedTier.size_label || formatSize(Number(selectedTier.size_mb || 0))} of curated PipBoy-Cache content. This tier will be stored on ${destinationLabel}.`;
       }
       contentTierSummary.textContent = "";
 
@@ -1997,7 +1997,7 @@
 
         const description = document.createElement("p");
         description.className = "content-tier-description";
-        description.textContent = tier.description || "Curated PrepperCache content tier.";
+        description.textContent = tier.description || "Curated PipBoy-Cache content tier.";
 
         button.appendChild(top);
         button.appendChild(description);
@@ -2049,7 +2049,7 @@
         hint.className = "content-tier-description";
         hint.textContent = setupState.zimProfile === "essential"
           ? "Essential content is always stored on the internal disk."
-          : "Choose where the PrepperCache content tier and Wikipedia package will be stored.";
+          : "Choose where the PipBoy-Cache content tier and Wikipedia package will be stored.";
 
         destinationPanel.appendChild(select);
         destinationPanel.appendChild(hint);
@@ -2616,7 +2616,7 @@
         renderStorageEstimate();
         updateWizardStep();
         updateDriveNotice();
-        showMessage("Portal API is not reachable yet. Run sudo ./scripts/install_preppercache.sh on the Pi to install the local PrepperCache portal service.", true);
+        showMessage("Portal API is not reachable yet. Run sudo ./scripts/install_preppercache.sh on the Pi to install the local PipBoy-Cache portal service.", true);
       } finally {
         document.body.classList.add("app-ready");
       }
