@@ -16,6 +16,7 @@ PREPPERCACHE_ENV_FILE="$stage/config.env" bash scripts/install_web_pages.sh
 for file in index.html admin/index.html maps/index.html theme.css theme.js job-status.js; do
   cmp "web/$file" "$stage/www/$file"
 done
+cmp web/kiwix-skin/pipboy-kiwix.css "$stage/www/kiwix-skin/pipboy-kiwix.css"
 cmp images/preppercache-blue.png "$stage/www/images/preppercache-blue.png"
 images=(images/pipboy-cache-*.svg)
 if [[ ! -f "${images[0]}" ]]; then

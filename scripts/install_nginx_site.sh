@@ -90,6 +90,9 @@ server {
     }
 
     location ^~ /kiwix/ {
+        proxy_set_header Accept-Encoding "";
+        sub_filter '</head>' '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/kiwix-skin/pipboy-kiwix.css"><script src="/theme.js"></script></head>';
+        sub_filter_once on;
         proxy_pass http://127.0.0.1:$KIWIX_PORT/;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -127,6 +130,9 @@ server {
     }
 
     location = /search {
+        proxy_set_header Accept-Encoding "";
+        sub_filter '</head>' '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/kiwix-skin/pipboy-kiwix.css"><script src="/theme.js"></script></head>';
+        sub_filter_once on;
         proxy_pass http://127.0.0.1:$KIWIX_PORT/search;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
@@ -163,6 +169,9 @@ server {
     }
 
     location ^~ /viewer {
+        proxy_set_header Accept-Encoding "";
+        sub_filter '</head>' '<link rel="stylesheet" href="/theme.css"><link rel="stylesheet" href="/kiwix-skin/pipboy-kiwix.css"><script src="/theme.js"></script></head>';
+        sub_filter_once on;
         proxy_pass http://127.0.0.1:$KIWIX_PORT/viewer;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;

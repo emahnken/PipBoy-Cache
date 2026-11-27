@@ -366,11 +366,14 @@ function onClickEvent(e) {
     const target_href = getRealHref(target);
     const target_url = new URL(target_href, iframeDocument.location);
     if (isPdfUrl(target_url)) {
+      // Book pages are sandboxed, and a tab opened from inside the sandbox
+      // inherits it, which makes Chrome block its PDF viewer. Open PDFs from
+      // this (unsandboxed) viewer window instead.
+      e.preventDefault();
       if ( e.ctrlKey || e.shiftKey || target.target === "_blank" ) {
-        target.setAttribute("target", "_blank");
+        window.open(target_url.href, "_blank");
       } else {
         contentIframe.contentWindow.parent.location = target_url.href;
-        e.preventDefault();
       }
       return;
     }

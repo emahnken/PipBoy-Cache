@@ -1,0 +1,389 @@
+/* Shared page surfaces and keyboard access; Light retains Kiwix defaults. */
+
+html:not([data-theme="light"]) body {
+  background: var(--bg-primary) !important;
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) a {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) a:visited {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) a:hover {
+  color: var(--accent-hover);
+}
+
+html:not([data-theme="light"]) a:focus-visible,
+html:not([data-theme="light"]) button:focus-visible,
+html:not([data-theme="light"]) input:focus-visible,
+html:not([data-theme="light"]) select:focus-visible,
+html:not([data-theme="light"]) textarea:focus-visible,
+html:not([data-theme="light"]) [tabindex]:focus-visible {
+  outline: 3px solid var(--border-focus);
+  outline-offset: 3px;
+}
+
+html:not([data-theme="light"]) ::selection {
+  background: var(--accent-primary);
+  color: var(--text-on-accent);
+}
+
+html:not([data-theme="light"])[data-theme="terminal-green"] body,
+html:not([data-theme="light"])[data-theme="terminal-amber"] body {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace;
+}
+
+/* Library index: filters and results. Inline filter colors require priority. */
+
+html:not([data-theme="light"]) .kiwixNav,
+html:not([data-theme="light"]) .kiwixNav__filters,
+html:not([data-theme="light"]) .feedLogo,
+html:not([data-theme="light"]) #feedLogo,
+html:not([data-theme="light"]) #feedLink {
+  background-color: var(--bg-sidebar);
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .kiwixNav {
+  border-bottom: 1px solid var(--border-primary);
+}
+
+html:not([data-theme="light"]) .kiwixNav__select,
+html:not([data-theme="light"]) .kiwixNav__select::after {
+  background: var(--button-secondary-bg);
+  color: var(--text-primary);
+  border-color: var(--border-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .kiwixNav__kiwixFilter,
+html:not([data-theme="light"]) .kiwixNav__select select,
+html:not([data-theme="light"]) .kiwixSearch {
+  background-color: var(--bg-secondary) !important;
+  color: var(--text-primary) !important;
+  border-color: var(--border-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .kiwixNav__kiwixFilter option,
+html:not([data-theme="light"]) #uiLanguageSelector select {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-color: var(--border-primary);
+}
+
+html:not([data-theme="light"]) .kiwixSearch {
+  background-image: none;
+}
+
+html:not([data-theme="light"]) input::placeholder {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+html:not([data-theme="light"]) .kiwixButton {
+  background: var(--button-primary-bg);
+  color: var(--text-on-accent);
+  border-color: var(--border-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .kiwixButton:hover,
+html:not([data-theme="light"]) .kiwixButtonHover:hover {
+  background: var(--button-primary-hover);
+  color: var(--text-on-accent);
+}
+
+html:not([data-theme="light"]) .tagFilterLabel {
+  background: var(--accent-subtle);
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .kiwixHomeBody {
+  background: var(--bg-primary);
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .kiwixHomeBody__results {
+  color: var(--text-primary);
+  font-family: inherit;
+}
+
+/* Library book cards, downloads, and shared language/download dialogs. */
+
+html:not([data-theme="light"]) .book__wrapper {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+html:not([data-theme="light"]) .book__wrapper:hover {
+  background: var(--bg-card-hover);
+}
+
+html:not([data-theme="light"]) .book__link,
+html:not([data-theme="light"]) .book__header,
+html:not([data-theme="light"]) .book__title,
+html:not([data-theme="light"]) #book__title {
+  color: var(--text-primary);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .book__description {
+  color: var(--text-secondary);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .book__meta,
+html:not([data-theme="light"]) .book__tags {
+  color: var(--text-muted);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .book__languageTag {
+  background-color: var(--bg-secondary);
+  color: var(--text-muted);
+  border-radius: var(--radius-button);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .tag__link {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .tag__link:hover {
+  color: var(--accent-hover);
+}
+
+html:not([data-theme="light"]) .book__download,
+html:not([data-theme="light"]) .book__download > span {
+  background: var(--button-primary-bg);
+  color: var(--text-on-accent);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .book__download {
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+}
+
+html:not([data-theme="light"]) .book__download:hover,
+html:not([data-theme="light"]) .book__download:hover > span {
+  background: var(--button-primary-hover);
+}
+
+html:not([data-theme="light"]) .modal-wrapper,
+html:not([data-theme="light"]) #uiLanguageSelector {
+  background-color: var(--accent-subtle);
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .modal {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border-color: var(--border-primary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+html:not([data-theme="light"]) .modal-heading {
+  background: var(--bg-secondary);
+  border-color: var(--border-primary);
+}
+
+html:not([data-theme="light"]) .modal-title {
+  color: var(--text-primary);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .modal-content {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+}
+
+html:not([data-theme="light"]) .modal-content a,
+html:not([data-theme="light"]) .modal-content a > div {
+  color: var(--accent-primary);
+  font-family: inherit;
+}
+
+html:not([data-theme="light"]) .modal-content a:hover,
+html:not([data-theme="light"]) .modal-content a:hover > div {
+  color: var(--accent-hover);
+}
+
+html:not([data-theme="light"]) .modal-close-button {
+  background: var(--button-secondary-bg);
+  color: var(--text-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .modal-close-button:hover {
+  background: var(--button-secondary-hover);
+}
+
+html:not([data-theme="light"]) .noResults,
+html:not([data-theme="light"]) .loader,
+html:not([data-theme="light"]) .kiwixfooter,
+html:not([data-theme="light"]) #kiwixfooter {
+  color: var(--text-secondary);
+}
+
+html:not([data-theme="light"]) .noResults > a,
+html:not([data-theme="light"]) .kiwixfooter > a {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .noResults > a:hover,
+html:not([data-theme="light"]) .kiwixfooter > a:hover {
+  color: var(--accent-hover);
+}
+
+html:not([data-theme="light"]) .loader-spinner {
+  border-color: var(--border-subtle);
+  border-top-color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .fadeOut {
+  background: linear-gradient(180deg, var(--accent-subtle), var(--bg-primary));
+}
+
+/* Reader toolbar; priority matches taskbar.css declarations. Books stay isolated. */
+
+html:not([data-theme="light"]) #kiwixtoolbarwrapper,
+html:not([data-theme="light"]) #kiwixtoolbar {
+  background: var(--bg-sidebar);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-primary);
+}
+
+html:not([data-theme="light"]) .kiwix_button_cont {
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .kiwix #kiwixtoolbar button,
+html:not([data-theme="light"]) .kiwix #kiwixtoolbar input[type="submit"] {
+  background-color: var(--button-secondary-bg) !important;
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary) !important;
+  border-radius: var(--radius-button) !important;
+}
+
+html:not([data-theme="light"]) .kiwix #kiwixtoolbar button:hover,
+html:not([data-theme="light"]) .kiwix #kiwixtoolbar input[type="submit"]:hover {
+  background-color: var(--button-secondary-hover) !important;
+}
+
+html:not([data-theme="light"]) .kiwixsearch,
+html:not([data-theme="light"]) .autoComplete_wrapper {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .kiwix #kiwixtoolbar #kiwixsearchform #kiwixsearchbox {
+  background-color: var(--bg-secondary) !important;
+  color: var(--text-primary);
+  border: 1px solid var(--border-primary) !important;
+  border-radius: var(--radius-button) !important;
+}
+
+html:not([data-theme="light"]) #kiwix_button_show_toggle,
+html:not([data-theme="light"]) label[for="kiwix_button_show_toggle"] {
+  background: var(--button-secondary-bg);
+  color: var(--text-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) label[for="kiwix_button_show_toggle"]:hover {
+  background: var(--button-secondary-hover);
+}
+
+html:not([data-theme="light"]) .autoComplete_wrapper > ul {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border-color: var(--border-primary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+html:not([data-theme="light"]) .autoComplete_wrapper > ul > li {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .autoComplete_wrapper > ul > li:hover,
+html:not([data-theme="light"]) .autoComplete_wrapper > ul > li[aria-selected="true"] {
+  background: var(--bg-card-hover);
+  color: var(--text-primary);
+}
+
+html:not([data-theme="light"]) .autoComplete_wrapper > ul > li mark {
+  background: var(--accent-subtle);
+  color: var(--accent-primary);
+}
+
+/* Search results and pagination; body priority also overrides bgcolor="white". */
+
+html:not([data-theme="light"]) .header {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  border-bottom: 1px solid var(--border-primary);
+}
+
+html:not([data-theme="light"]) .results,
+html:not([data-theme="light"]) .results ul,
+html:not([data-theme="light"]) .results li {
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+
+html:not([data-theme="light"]) .results a,
+html:not([data-theme="light"]) .footer a {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .results a:visited,
+html:not([data-theme="light"]) .footer a:visited {
+  color: var(--accent-primary);
+}
+
+html:not([data-theme="light"]) .results a:hover,
+html:not([data-theme="light"]) .footer a:hover {
+  color: var(--accent-hover);
+}
+
+html:not([data-theme="light"]) cite,
+html:not([data-theme="light"]) .informations,
+html:not([data-theme="light"]) .book-title,
+html:not([data-theme="light"]) .results p,
+html:not([data-theme="light"]) .results .snippet {
+  color: var(--text-secondary);
+}
+
+html:not([data-theme="light"]) .footer {
+  background: var(--bg-primary);
+  color: var(--text-secondary);
+}
+
+html:not([data-theme="light"]) .footer a,
+html:not([data-theme="light"]) .footer span {
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-button);
+}
+
+html:not([data-theme="light"]) .footer a:hover,
+html:not([data-theme="light"]) .footer .selected {
+  background: var(--button-secondary-hover);
+  color: var(--text-primary);
+}
+
+/* Reader: keep the terminal scanline overlay off the book being read. */
+html:not([data-theme="light"]) body:has(#content_iframe)::after {
+  display: none;
+}
