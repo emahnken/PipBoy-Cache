@@ -11,6 +11,8 @@ ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
 MAPLIBRE_GL_VERSION="5.17.0"
 PMTILES_JS_VERSION="3.2.0"
 BASEMAPS_JS_VERSION="5.2.0"
+MAPLIBRE_CONTOUR_VERSION="0.2.0"
+MAPLIBRE_CONTOUR_URL="https://unpkg.com/maplibre-contour@${MAPLIBRE_CONTOUR_VERSION}/dist/index.min.js"
 MAPLIBRE_GL_CSS_URL="https://unpkg.com/maplibre-gl@${MAPLIBRE_GL_VERSION}/dist/maplibre-gl.css"
 MAPLIBRE_GL_JS_URL="https://unpkg.com/maplibre-gl@${MAPLIBRE_GL_VERSION}/dist/maplibre-gl.js"
 PMTILES_JS_URL="https://unpkg.com/pmtiles@${PMTILES_JS_VERSION}/dist/pmtiles.js"
@@ -35,6 +37,7 @@ load_preppercache_env "$ENV_FILE"
 
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT"
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor"
+install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-contour"
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl"
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles"
 install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps"
@@ -73,6 +76,9 @@ download_verified_asset "$PMTILES_JS_URL" "367c19f8936d1d6c1b1820b0dee053f793fc2
   "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles/pmtiles.js"
 download_verified_asset "$BASEMAPS_JS_URL" "af2cb31f9bd634e3e2719b5619578b769993f6b883cc8974d589ffbfff3bda77" \
   "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps/basemaps.js"
+
+download_verified_asset "$MAPLIBRE_CONTOUR_URL" "1d033eb2af0a08da379126c6c7c0b8f3cf56f21eb4a6d85e3551549e4055f407" \
+  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-contour/index.min.js"
 
 assets_tmp_dir="$(mktemp -d)"
 assets_zip="$(mktemp)"

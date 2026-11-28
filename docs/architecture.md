@@ -102,3 +102,21 @@ These informed the scaffold and should guide the next integration steps:
 
 - Kiwix `kiwix-serve` documentation
 - Raspberry Pi OS package-management guidance
+
+## Terrain companions
+
+Optional raster PMTiles terrain companions use the base map filename under
+`<maps_root>/terrain/` and are served at `/pmtiles/terrain/<filename>`. External
+installations store the file in the install directory's `terrain` subdirectory
+and link it into the maps root. The default source is Mapterhorn's public
+`https://download.mapterhorn.com/planet.pmtiles` archive;
+`PREPPERCACHE_MAP_TERRAIN_SOURCE` can select a local archive or HTTPS source.
+Terrarium-encoded WebP elevation tiles are extracted through zoom 12. Hillshade
+and contour lines are drawn in the browser. Credits: Mapterhorn; USGS 3DEP is
+public domain, while data for other countries is mostly CC BY.
+
+`GET /api/maps/terrain` lists installed base maps and terrain availability.
+`POST /api/maps/terrain` queues companions for the requested `filenames` using
+the shared map job, cancellation, and progress state.
+`POST /api/maps/terrain/remove` removes selected companions and requires an
+admin password. Removing a base map also removes its terrain companion.

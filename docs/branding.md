@@ -19,3 +19,5 @@ Shared tokens and component styles live in [theme.css](../web/theme.css). Page s
 Check normal text against its actual background for at least 4.5:1 contrast, including muted text on cards and button text in both normal and hover states. Accents against the page background, focus borders against cards, and error indicators against cards must reach at least 3:1. Keep glow confined to headings and scanlines faint enough to preserve readable body text.
 
 The Kiwix library index, reader toolbar, and search results follow the selected appearance through `web/kiwix-skin/pipboy-kiwix.css`, injected by nginx. Book content and the Light appearance keep their original look.
+
+The map's contour lines and MGRS grid take their color from the selected appearance's accent. Contrast is tuned to the map style chosen in Map Settings, not the page appearance: on dark map styles the accent is used as is and tints the hillshade highlights; on light map styles the accent is darkened, labels are dark with a white halo, and hillshade uses neutral shadows so roads and place labels stay readable.

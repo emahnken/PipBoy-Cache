@@ -250,6 +250,9 @@
       border-radius: 0;
     }
 
+    input[type="checkbox"] { width: auto; margin-right: 8px; }
+    #mgrs-readout { overflow-wrap: anywhere; margin-top: 12px; }
+
     input[type="range"] {
       padding: 0;
       height: auto;
@@ -367,6 +370,16 @@
         </div>
       </section>
 
+      <section class="card">
+        <h2>Map layers</h2>
+        <div class="field"><label><input id="layer-hillshade" type="checkbox" checked>Hillshade</label></div>
+        <div class="field"><label><input id="layer-contours" type="checkbox" checked>Contour lines</label></div>
+        <div class="field"><label><input id="layer-grid" type="checkbox">MGRS grid</label></div>
+        <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
+        <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
+        <p id="mgrs-readout" aria-live="off"></p>
+      </section>
+
       <details class="card coordinates">
         <summary>Go to coordinates</summary>
         <form id="coordinates-form">
@@ -391,6 +404,11 @@
             <button class="button" type="submit">Go</button>
           </div>
         </form>
+        <form id="mgrs-form">
+          <div class="field"><label for="mgrs-input">MGRS</label><input id="mgrs-input" placeholder="12S VC 23 97" required></div>
+          <div class="actions"><button class="button" type="submit">Go</button></div>
+          <p id="mgrs-error" role="alert" hidden></p>
+        </form>
       </details>
     </aside>
 
@@ -402,6 +420,8 @@
   <script src="/maps/vendor/maplibre-gl/maplibre-gl.js"></script>
   <script src="/maps/vendor/pmtiles/pmtiles.js"></script>
   <script src="/maps/vendor/basemaps/basemaps.js"></script>
+  <script src="/maps/vendor/maplibre-contour/index.min.js"></script>
+  <script src="/maps/grid.js"></script>
   <script>
     const fallbackConfig = {
       pmtilesUrl: "/pmtiles/basemap.pmtiles",
@@ -431,6 +451,95 @@
     let preferredMapRegion = "all";
     let preferredBrowseMode = "region";
     let preferredMapPackage = "";
+
+    const layerPreferences = { hillshade: true, contours: true, grid: false, units: "m" };
+    try {
+      const stored = JSON.parse(localStorage.getItem("pipboy-map-layers") || "{}");
+      for (const key of ["hillshade", "contours", "grid"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
+      if (stored?.units === "ft") layerPreferences.units = "ft";
+    } catch (_error) { /* Keep defaults when storage is unavailable. */ }
+    function emptyGrid() { return { type: "FeatureCollection", features: [] }; }
+    let currentMapFlavor = "light";
+    function mapLayerColors() {
+      const style = getComputedStyle(document.documentElement);
+      const token = (name, fallback) => style.getPropertyValue(name).trim() || fallback;
+      const accent = token("--accent", "#006e68");
+      // The map style (light or dark) is chosen separately from the page
+      // appearance, so overlay contrast has to suit the map underneath.
+      if (["dark", "black"].includes(currentMapFlavor)) {
+        return { line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
+      }
+      return { line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
+    }
+    function darkenColor(color, factor) {
+      try {
+        const context = document.createElement("canvas").getContext("2d");
+        context.fillStyle = color;
+        const hex = context.fillStyle;
+        if (!/^#[0-9a-f]{6}$/i.test(hex)) return "#333333";
+        const channel = (index) => Math.round(parseInt(hex.slice(index, index + 2), 16) * factor).toString(16).padStart(2, "0");
+        return `#${channel(1)}${channel(3)}${channel(5)}`;
+      } catch (_error) {
+        return "#333333";
+      }
+    }
+    function setTerrainAvailability(available, missing, problem) {
+      for (const key of ["hillshade", "contours"]) document.getElementById(`layer-${key}`).disabled = !available;
+      const note = document.getElementById("terrain-note");
+      note.hidden = available;
+      if (missing && !problem) note.innerHTML = 'Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.';
+      else note.textContent = problem || "Terrain rendering is unavailable. Update the offline map assets.";
+    }
+    function updateGrid(map) {
+      const source = map.getSource("mgrs-grid");
+      if (!source || !window.PipboyGrid) return;
+      const bounds = map.getBounds();
+      const spacing = PipboyGrid.gridSpacingForZoom(map.getZoom());
+      source.setData(layerPreferences.grid && spacing ? PipboyGrid.gridLines({ west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() }, spacing) : emptyGrid());
+    }
+    function rebuildContours(map) {
+      if (!map.demSource || !map.getSource("terrain-dem")) return;
+      for (const id of ["terrain-contour-labels", "terrain-contour-lines"]) if (map.getLayer(id)) map.removeLayer(id);
+      if (map.getSource("terrain-contours")) map.removeSource("terrain-contours");
+      const feet = layerPreferences.units === "ft";
+      const thresholds = feet ? {10: [500, 2500], 11: [200, 1000], 12: [100, 500], 13: [40, 200], 14: [20, 100]} : {10: [200, 1000], 11: [100, 500], 12: [50, 200], 13: [20, 100], 14: [10, 50]};
+      map.addSource("terrain-contours", { type: "vector", maxzoom: 15, tiles: [map.demSource.contourProtocolUrl({ multiplier: feet ? 3.28084 : 1, thresholds, elevationKey: "ele", levelKey: "level", contourLayer: "contours" })] });
+      const colors = mapLayerColors(), visibility = layerPreferences.contours ? "visible" : "none";
+      map.addLayer({ id: "terrain-contour-lines", type: "line", source: "terrain-contours", "source-layer": "contours", layout: { visibility }, paint: { "line-color": colors.line, "line-opacity": 0.7, "line-width": ["case", ["==", ["get", "level"], 1], 1.3, 0.6] } }, "mgrs-grid-lines");
+      map.addLayer({ id: "terrain-contour-labels", type: "symbol", source: "terrain-contours", "source-layer": "contours", filter: ["==", ["get", "level"], 1], layout: { visibility, "symbol-placement": "line", "text-field": ["concat", ["number-format", ["get", "ele"], { "max-fraction-digits": 0, "locale": "en-US" }], feet ? " ft" : " m"], "text-font": ["Noto Sans Regular"], "text-size": 11 }, paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } }, "mgrs-grid-lines");
+    }
+    function saveLayerPreferences() {
+      try { localStorage.setItem("pipboy-map-layers", JSON.stringify(layerPreferences)); } catch (_error) { /* Keep the current session settings. */ }
+    }
+    for (const key of ["hillshade", "contours", "grid"]) {
+      const control = document.getElementById(`layer-${key}`);
+      control.checked = layerPreferences[key];
+      control.addEventListener("change", () => {
+        layerPreferences[key] = control.checked;
+        saveLayerPreferences();
+        const ids = key === "hillshade" ? ["terrain-hillshade"] : key === "contours" ? ["terrain-contour-lines", "terrain-contour-labels"] : ["mgrs-grid-lines", "mgrs-grid-labels"];
+        if (mapInstance) {
+          for (const id of ids) if (mapInstance.getLayer(id)) mapInstance.setLayoutProperty(id, "visibility", control.checked ? "visible" : "none");
+          if (key === "grid") updateGrid(mapInstance);
+        }
+      });
+    }
+    const contourUnits = document.getElementById("contour-units");
+    contourUnits.value = layerPreferences.units;
+    contourUnits.addEventListener("change", () => {
+      layerPreferences.units = contourUnits.value;
+      saveLayerPreferences();
+      if (mapInstance) rebuildContours(mapInstance);
+    });
+    document.getElementById("mgrs-form").addEventListener("submit", event => {
+      event.preventDefault();
+      const error = document.getElementById("mgrs-error");
+      try {
+        const { lat, lon } = PipboyGrid.fromMgrs(document.getElementById("mgrs-input").value);
+        if (mapInstance) mapInstance.flyTo({ center: [lon, lat], zoom: Math.max(mapInstance.getZoom(), 12) });
+        error.hidden = true;
+      } catch (_error) { error.textContent = "Enter a valid MGRS coordinate."; error.hidden = false; }
+    });
 
     function clearMapStatus() {
       delete mapCanvas.dataset.problem;
@@ -578,7 +687,7 @@
     }
 
     function librarySignature(state) {
-      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions]);
+      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files]);
     }
 
     function isUsableBounds(header) {
@@ -632,6 +741,11 @@
       lonInput.value = center.wrap().lng.toFixed(4);
       zoomInput.value = String(zoom);
       zoomValue.textContent = String(zoom);
+      try {
+        document.getElementById("mgrs-readout").textContent = PipboyGrid.formatMgrs(PipboyGrid.toMgrs(center.lat, center.wrap().lng));
+      } catch (_error) {
+        document.getElementById("mgrs-readout").textContent = "Outside the MGRS area";
+      }
     }
 
     async function buildMap(config, state) {
@@ -691,6 +805,57 @@
             ? sourceIds.map((source) => ({ ...layer, id: `${layer.id}-${source}`, source }))
             : [layer]);
 
+        const terrainResults = await Promise.allSettled(archives.filter(({ filename }) =>
+          Object.hasOwn(state?.terrain_files || {}, filename)).map(async ({ filename }) => {
+          const archive = new pmtiles.PMTiles(window.location.origin + "/pmtiles/terrain/" + encodeURIComponent(filename));
+          const header = await archive.getHeader();
+          if (![pmtiles.TileType.Png, pmtiles.TileType.Jpeg, pmtiles.TileType.Webp, pmtiles.TileType.Avif].filter(value => value !== undefined).includes(header.tileType)) {
+            throw new Error("The terrain archive does not contain raster elevation data.");
+          }
+          return { archive, header };
+        }));
+        const terrain = terrainResults.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+        let demSource = null;
+        let terrainProblem = "";
+        if (terrain.length && window.mlcontour) {
+          try {
+            const maxzoom = Math.max(...terrain.map(({ header }) => header.maxZoom));
+            demSource = new mlcontour.DemSource({ url: "dem://{z}/{x}/{y}", encoding: "terrarium", maxzoom, worker: false, cacheSize: 100, timeoutMs: 10000 });
+            demSource.manager.getTile = async (url, abortController) => {
+              const match = /(?:^|\/)(\d+)\/(\d+)\/(\d+)(?:\?.*)?$/.exec(url);
+              if (match) for (const { archive } of terrain) {
+                try {
+                  const tile = await archive.getZxy(+match[1], +match[2], +match[3], abortController?.signal);
+                  if (tile?.data) return { data: new Blob([tile.data], { type: "image/webp" }) };
+                } catch (error) { if (abortController?.signal.aborted) throw error; }
+              }
+              throw Object.assign(new Error("No elevation tile"), { status: 404 });
+            };
+            // Remove this instance's protocol registrations before the next build.
+            const registered = [];
+            demSource.setupMaplibre({ addProtocol(name, handler) {
+              maplibregl.removeProtocol(name);
+              maplibregl.addProtocol(name, handler);
+              registered.push(name);
+            } });
+            demSource.protocolNames = registered;
+            sources["terrain-dem"] = { type: "raster-dem", encoding: "terrarium", tiles: [demSource.sharedDemProtocolUrl], tileSize: 512, maxzoom,
+              attribution: '<a href="https://mapterhorn.com/attribution">© Mapterhorn</a>' };
+          } catch (_error) { demSource = null; terrainProblem = "Terrain could not be opened. Check Map Settings."; }
+        } else if (terrain.length) terrainProblem = "Terrain rendering is unavailable. Update the offline map assets.";
+        else if (terrainResults.some(result => result.status === "rejected")) terrainProblem = "Terrain could not be opened. Check Map Settings.";
+        setTerrainAvailability(Boolean(demSource), terrain.length === 0, terrainProblem);
+        currentMapFlavor = config.flavor;
+        const colors = mapLayerColors();
+        const overlays = [];
+        if (demSource) overlays.push({ id: "terrain-hillshade", type: "hillshade", source: "terrain-dem", layout: { visibility: layerPreferences.hillshade ? "visible" : "none" }, paint: {
+          "hillshade-exaggeration": colors.exaggeration, "hillshade-highlight-color": colors.highlight, "hillshade-shadow-color": colors.shadow, "hillshade-accent-color": colors.shadow
+        } });
+        sources["mgrs-grid"] = { type: "geojson", data: emptyGrid() };
+        const firstSymbol = layers.findIndex(layer => layer.type === "symbol");
+        layers.splice(firstSymbol < 0 ? layers.length : firstSymbol, 0, ...overlays,
+          { id: "mgrs-grid-lines", type: "line", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none" }, paint: { "line-color": colors.line, "line-width": 1.1, "line-opacity": 0.85 } },
+          { id: "mgrs-grid-labels", type: "symbol", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none", "symbol-placement": "line", "text-field": ["get", "label"], "text-font": ["Noto Sans Medium"], "text-size": 12, "symbol-spacing": 400 }, paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
         if (mapInstance) mapInstance.remove();
         const map = new maplibregl.Map({
           container: "map",
@@ -708,6 +873,10 @@
           }
         });
         mapInstance = map;
+        map.demSource = demSource;
+        map.on("load", () => { rebuildContours(map); updateGrid(map); });
+        map.on("move", () => updateCameraControls(map));
+        map.on("moveend", () => updateGrid(map));
         map.addControl(new maplibregl.NavigationControl(), "top-right");
         const bounds = combinedArchiveBounds(archives);
         if (bounds) {
@@ -728,6 +897,11 @@
 
         map.on("error", (event) => {
           const message = event.error?.message || "MapLibre could not render the selected map.";
+          if (/terrain|contour|elevation|dem/i.test(event.sourceId || "") || /elevation|dem:|contour/i.test(message)) {
+            setTerrainAvailability(false, false, "Terrain could not be rendered. Check Map Settings.");
+            for (const id of ["terrain-hillshade", "terrain-contour-lines", "terrain-contour-labels"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
+            return;
+          }
           showMapStatus(`Map error: ${message}`);
         });
       } finally {

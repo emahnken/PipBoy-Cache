@@ -29,7 +29,9 @@ from urllib.parse import urlparse
 from urllib import error, parse, request
 
 KIWIX_MIRROR_ROOT = "https://cdimage.debian.org/mirror/kiwix.org/zim/"
-MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions"}
+MAP_TERRAIN_SOURCE_DEFAULT = "https://download.mapterhorn.com/planet.pmtiles"
+MAP_TERRAIN_MAX_ZOOM = 12
+MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions", "terrain"}
 PROTOMAPS_DAILY_ROOT = "https://build.protomaps.com/"
 
 APPLY_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -216,6 +218,46 @@ def inspect_pmtiles_file(path: Path) -> dict[str, object]:
     return info
 
 
+def pmtiles_header_bounds(path: Path) -> list[float]:
+    try:
+        with path.open("rb") as handle:
+            header = handle.read(127)
+        if len(header) != 127 or header[:8] != b"PMTiles\x03":
+            raise ValueError("Expected a PMTiles v3 header.")
+        return [int.from_bytes(header[offset:offset + 4], "little", signed=True) / 10000000
+                for offset in (102, 106, 110, 114)]
+    except OSError as exc:
+        raise ValueError("Unable to read the PMTiles header.") from exc
+
+
+def inspect_terrain_file(path: Path) -> dict:
+    info = {"exists": False, "size_bytes": 0, "valid": False, "error": "File not found"}
+    try:
+        info["exists"] = path.exists()
+        if not path.is_file():
+            return info
+        info["size_bytes"] = path.stat().st_size
+        with path.open("rb") as handle:
+            header = handle.read(127)
+        if len(header) != 127 or header[:8] != b"PMTiles\x03":
+            info["error"] = "Expected a PMTiles v3 archive."
+        elif header[99] not in (2, 4):
+            info["error"] = "Terrain requires PNG or WebP raster tiles."
+        elif not int.from_bytes(header[72:80], "little"):
+            info["error"] = "The archive contains no tiles."
+        else:
+            info.update(valid=True, error=None)
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
+def terrain_extract_command(binary: str, source: str, output: Path, bounds: list[float],
+                            region_file: Path | None = None) -> list[str]:
+    area = "--region=" + str(region_file) if region_file is not None else "--bbox=" + ",".join(str(v) for v in bounds)
+    return [binary, "extract", source, str(output), area, "--maxzoom=12"]
+
+
 def format_size_bytes(size_bytes: int) -> str:
     if size_bytes < 1024:
         return f"{size_bytes} B"
@@ -344,7 +386,7 @@ RISKY_POST_PATHS = frozenset({
     "/api/system/storage/prepare", "/api/system/storage/rename", "/api/files/transfer",
     "/api/files/zim-import", "/api/content/remove", "/api/maps/remove", "/api/content/upload",
     "/api/files/copy", "/api/files/move", "/api/files/rename", "/api/files/delete", "/api/files/mkdir",
-    "/api/content/set",
+    "/api/content/set", "/api/maps/terrain/remove",
 })
 
 
@@ -1115,6 +1157,66 @@ class PortalState:
         env = self.maps_env()
         return Path(env.get("PREPPERCACHE_MAPS_ROOT", "/srv/preppercache/www/maps"))
 
+    def terrain_root(self) -> Path:
+        return self.maps_root() / "terrain"
+
+    def terrain_source(self) -> str:
+        return self.maps_env().get("PREPPERCACHE_MAP_TERRAIN_SOURCE", "").strip() or MAP_TERRAIN_SOURCE_DEFAULT
+
+    def terrain_files(self) -> dict[str, int]:
+        root = self.terrain_root()
+        if not root.is_dir():
+            return {}
+        return {path.name: details["size_bytes"] for path in sorted(root.iterdir())
+                if path.suffix.lower() == ".pmtiles" and (details := inspect_terrain_file(path))["valid"]}
+
+    def terrain_catalog(self) -> dict:
+        terrain = self.terrain_files()
+        return {"source": self.terrain_source(), "max_zoom": MAP_TERRAIN_MAX_ZOOM,
+                "maps": [{"filename": name, "size_bytes": (self.maps_root() / name).stat().st_size,
+                          "terrain_installed": name in terrain, "terrain_size_bytes": terrain.get(name, 0)}
+                         for name in sorted(self.list_pmtiles_packages(valid_only=True))]}
+
+    def start_terrain_builds(self, payload: dict) -> dict:
+        names = payload.get("filenames") if isinstance(payload, dict) else None
+        if not isinstance(names, list) or not names or any(not isinstance(name, str) for name in names):
+            raise ValueError("Select at least one installed map.")
+        installed = set(self.list_pmtiles_packages(valid_only=True))
+        if any(Path(name).name != name or name not in installed for name in names):
+            raise ValueError("A selected map is not installed.")
+        terrain = self.terrain_files()
+        names = [name for name in dict.fromkeys(names) if name not in terrain]
+        if not names:
+            raise ValueError("Terrain is already installed for the selected maps.")
+        boundaries = {feature["id"]: feature["geometry"] for feature in read_json(
+            self.repo_root / "catalog" / "us-state-boundaries.geojson", {}).get("features", [])}
+        builds = [MapBuild(name, f"Terrain for {name}", pmtiles_header_bounds(self.maps_root() / name),
+                           MAP_TERRAIN_MAX_ZOOM, boundaries.get(name[6:-8]) if name.startswith("state-") else None)
+                  for name in names]
+        return self.queue_map_builds(builds, "terrain")
+
+    def _remove_terrain_companion(self, name: str) -> None:
+        path = self.terrain_root() / name
+        if path.is_symlink():
+            target = path.resolve()
+            if target.parent.name == "terrain" and target.is_file():
+                target.unlink()
+        if path.is_file() or path.is_symlink():
+            path.unlink(missing_ok=True)
+
+    def remove_terrain(self, filenames: list[str]) -> dict:
+        if not isinstance(filenames, list) or not filenames:
+            raise ValueError("No terrain files selected")
+        names = {name for name in filenames if isinstance(name, str) and Path(name).name == name
+                 and name.endswith(".pmtiles") and ((self.terrain_root() / name).is_file()
+                                                    or (self.terrain_root() / name).is_symlink())}
+        if not names:
+            raise ValueError("Selected terrain files were not found")
+        for name in names:
+            self._remove_terrain_companion(name)
+        self.write_maps_runtime_config()
+        return self.maps_status()
+
     def active_pmtiles_file(self) -> str:
         env = self.maps_env()
         return env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
@@ -1207,6 +1309,8 @@ class PortalState:
                 for region in self.regional_map_definitions()
                 for state in region["states"]
             },
+            "terrain_files": self.terrain_files(),
+            "terrain_source": self.terrain_source(),
             "inventory": inventory,
             "flavor": env.get("PREPPERCACHE_MAP_STYLE_FLAVOR", "light"),
             "language": env.get("PREPPERCACHE_MAP_LANGUAGE", "en"),
@@ -2092,6 +2196,7 @@ class PortalState:
             raise ValueError("Selected PMTiles packages were not found")
 
         for name in valid_names:
+            self._remove_terrain_companion(name)
             path = root / name
             if path.is_symlink():
                 self.remove_managed_linked_content("maps", root, {name})
@@ -2123,7 +2228,8 @@ class PortalState:
         state = read_json(self.map_sync_state_file, {})
         if state.get("status") != "running":
             return
-        operation = "build" if state.get("operation") in MAP_EXTRACTION_OPERATIONS else "sync"
+        operation = "terrain build" if state.get("operation") == "terrain" else (
+            "build" if state.get("operation") in MAP_EXTRACTION_OPERATIONS else "sync")
         self.save_map_sync_state(
             {
                 "status": "failed",
@@ -2286,7 +2392,7 @@ class PortalState:
         return self.queue_map_builds(builds, "regions")
 
     def queue_map_builds(self, builds: list[MapBuild], operation: str) -> dict:
-        source = self.map_build_source()
+        source = self.terrain_source() if operation == "terrain" else self.map_build_source()
         if source.startswith("https://"):
             parsed = urlparse(source)
             if not parsed.hostname or parsed.username or parsed.password or not parsed.path.endswith(".pmtiles"):
@@ -2308,6 +2414,9 @@ class PortalState:
             root = self.preferred_map_install_dir()
             self.validate_install_destination("maps", str(root))
             canonical_root = self.maps_root()
+            if operation == "terrain":
+                root = root / "terrain"
+                canonical_root = canonical_root / "terrain"
             for build in builds:
                 filename = build.filename
                 if any(path.exists() or path.is_symlink() for path in (root / filename, canonical_root / filename)):
@@ -2326,7 +2435,8 @@ class PortalState:
             self.map_sync_thread = threading.Thread(
                 target=self.run_map_builds,
                 args=(binary, source, builds, root, canonical_root),
-                kwargs={"check_coverage": operation in {"countries", "regions"} and bool(source)},
+                kwargs={"check_coverage": operation in {"countries", "regions"} and bool(source),
+                        "terrain": operation == "terrain"},
                 daemon=True,
             )
             self.map_sync_thread.start()
@@ -2342,7 +2452,7 @@ class PortalState:
 
     def run_map_builds(
         self, binary: str, source: str, builds: list[MapBuild], root: Path, canonical_root: Path,
-        *, check_coverage: bool = False,
+        *, check_coverage: bool = False, terrain: bool = False,
     ) -> None:
         completed = []
         failed = []
@@ -2378,7 +2488,7 @@ class PortalState:
             ):
                 failure = "The configured basemap does not cover the selected area."
             else:
-                failure = self.extract_map(
+                failure = (self.extract_terrain if terrain else self.extract_map)(
                     binary, source, bounds, max_zoom, root / filename, canonical_root / filename, geometry=geometry
                 )
             if failure:
@@ -2497,6 +2607,70 @@ class PortalState:
                 self.write_maps_runtime_config()
         except subprocess.TimeoutExpired:
             return "Map generation timed out. Try a smaller area or a lower maximum zoom."
+        except subprocess.CalledProcessError:
+            return "PMTiles could not build or verify this region. See the map job log for details."
+        except Exception as exc:
+            return str(exc)
+        return None
+
+    def extract_terrain(
+        self, binary: str, source: str, bounds: list[float], max_zoom: int,
+        destination: Path, canonical: Path, *, geometry: dict | None = None,
+    ) -> str | None:
+        try:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            with self.map_sync_log_file.open("a", encoding="utf-8") as log, tempfile.TemporaryDirectory(
+                prefix=".preppercache-map-build-", dir=destination.parent
+            ) as staging:
+                output = Path(staging) / destination.name
+                if geometry is None:
+                    bbox = ",".join(str(value) for value in bounds)
+                    area_label = bbox
+                else:
+                    boundary = Path(staging) / "region.geojson"
+                    boundary.write_text(json.dumps(geometry))
+                    area_label = "the state boundary"
+                log.write(f"Extracting terrain for {destination.name} at zoom 0–{max_zoom} within {area_label}\n")
+                log.flush()
+                command = terrain_extract_command(binary, source, output, bounds,
+                                                  boundary if geometry is not None else None)
+                deadline = time.monotonic() + 7200
+                with subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT) as process:
+                    while process.poll() is None:
+                        if self.map_build_cancel.wait(0.25):
+                            process.kill()
+                            return None
+                        if time.monotonic() >= deadline:
+                            process.kill()
+                            raise subprocess.TimeoutExpired(command, 7200)
+                    if process.returncode:
+                        raise subprocess.CalledProcessError(process.returncode, command)
+                if self.map_build_cancel.is_set():
+                    return None
+                subprocess.run(
+                    [binary, "verify", str(output)],
+                    stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600,
+                )
+                details = inspect_terrain_file(output)
+                if not details["valid"]:
+                    raise RuntimeError(details["error"])
+                if self.map_build_cancel.is_set():
+                    return None
+                if canonical != destination:
+                    canonical.parent.mkdir(parents=True, exist_ok=True)
+                if any(path.exists() or path.is_symlink() for path in (destination, canonical)):
+                    raise RuntimeError("The terrain name was taken while the archive was being built.")
+                output.chmod(0o644)
+                output.replace(destination)
+                if canonical != destination:
+                    try:
+                        canonical.symlink_to(destination.resolve())
+                    except OSError:
+                        destination.unlink()
+                        raise
+                self.write_maps_runtime_config()
+        except subprocess.TimeoutExpired:
+            return "Terrain generation timed out. Try again."
         except subprocess.CalledProcessError:
             return "PMTiles could not build or verify this region. See the map job log for details."
         except Exception as exc:
@@ -4776,6 +4950,9 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.portal_state.write_maps_runtime_config()
             self.send_json(self.portal_state.maps_status())
             return
+        if path == "/api/maps/terrain":
+            self.send_json(self.portal_state.terrain_catalog())
+            return
         if path == "/api/maps/regions":
             self.send_json(self.portal_state.regional_map_catalog())
             return
@@ -4965,21 +5142,24 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(state)
             return
 
-        if self.path == "/api/maps/remove":
+        if self.path in {"/api/maps/remove", "/api/maps/terrain/remove"}:
             try:
-                state = self.portal_state.remove_map_packages(payload.get("filenames", []))
+                state = (self.portal_state.remove_terrain if self.path == "/api/maps/terrain/remove"
+                         else self.portal_state.remove_map_packages)(payload.get("filenames", []))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=400)
                 return
             self.send_json(state)
             return
 
-        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/build/cancel"}:
+        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/terrain", "/api/maps/build/cancel"}:
             try:
                 if self.path == "/api/maps/build":
                     state = self.portal_state.start_map_build(payload)
                 elif self.path == "/api/maps/countries":
                     state = self.portal_state.start_country_map_builds(payload)
+                elif self.path == "/api/maps/terrain":
+                    state = self.portal_state.start_terrain_builds(payload)
                 elif self.path == "/api/maps/regions":
                     state = self.portal_state.start_regional_map_builds(payload)
                 else:

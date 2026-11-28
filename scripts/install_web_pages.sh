@@ -36,6 +36,7 @@ print(json.dumps({
 }))
 PYCODE
 install -m 0644 "$build_info" "$PREPPERCACHE_WEB_ROOT/build-info.json"
+install -m 0644 "$REPO_ROOT/web/maps/grid.js" "$PREPPERCACHE_MAPS_ROOT/grid.js"
 install -m 0644 "$REPO_ROOT/web/maps/index.html" "$PREPPERCACHE_MAPS_ROOT/index.html"
 install -m 0644 "$REPO_ROOT/web/kiwix-skin/viewer.js" "$PREPPERCACHE_WEB_ROOT/kiwix-skin/viewer.js"
 install -m 0644 "$REPO_ROOT/web/kiwix-skin/pipboy-kiwix.css" "$PREPPERCACHE_WEB_ROOT/kiwix-skin/pipboy-kiwix.css"
