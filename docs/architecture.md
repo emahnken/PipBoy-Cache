@@ -120,3 +120,19 @@ public domain, while data for other countries is mostly CC BY.
 the shared map job, cancellation, and progress state.
 `POST /api/maps/terrain/remove` removes selected companions and requires an
 admin password. Removing a base map also removes its terrain companion.
+
+## Towers and obstacles companions
+
+Optional GeoJSON companions contain towers and obstacles filtered to each map's
+PMTiles header bounds. For `state-arizona.pmtiles`, the companion is
+`<maps_root>/overlays/state-arizona.obstacles.geojson`, served at
+`/pmtiles/overlays/state-arizona.obstacles.geojson`. The source is the FAA Digital Obstacle File, public domain and refreshed daily by the FAA. The default is
+`https://aeronav.faa.gov/Obst_Data/DAILY_DOF_CSV.ZIP`;
+`PREPPERCACHE_MAP_OBSTACLES_SOURCE` can override it with an HTTPS URL.
+Downloads are capped at 200 MiB and the uncompressed CSV at 1 GiB.
+
+`GET /api/maps/obstacles` lists companions; `POST /api/maps/obstacles` queues
+selected base map `filenames` through the shared map job and cancellation state.
+`POST /api/maps/obstacles/remove` removes companions and requires an admin
+password. Removing a map also removes its obstacles companion. Runtime
+`state.json` includes `obstacle_files` and `obstacles_source` from `maps_status()`.

@@ -2193,6 +2193,16 @@
           </div>
           <p class="status" id="terrain-status" role="status"></p>
         </section>
+        <section class="card hidden" id="obstacles-card" aria-labelledby="obstacles-heading">
+          <h2 id="obstacles-heading">Towers and obstacles</h2>
+          <p class="muted">Adds towers, transmission line towers, wind turbines and other tall structures to the offline map, with their heights. The data is the <a href="https://www.faa.gov/air_traffic/flight_info/aeronav/digital_products/dof/">FAA Digital Obstacle File</a> (public domain). One download of about 21 MB covers every selected map, needs an internet connection, and the file kept for each map is small (Arizona is about 2 MB). River direction arrows need no download; turn them on in the map's Map layers card.</p>
+          <div id="obstacles-map-list" class="log-panel muted">Checking towers and obstacles...</div>
+          <div class="actions">
+            <button class="button" id="obstacles-install-button" type="button" disabled>Add towers and obstacles</button>
+            <button class="button" id="obstacles-remove-button" type="button" disabled>Remove towers and obstacles</button>
+          </div>
+          <p class="status" id="obstacles-status" role="status"></p>
+        </section>
         <section class="card hidden" id="add-maps-card">
           <h2>Add Maps</h2>
           <div class="field">
@@ -3687,7 +3697,7 @@
           ...options,
           signal: controller.signal
         });
-        const payload = response.status === 404 && url === "/api/maps/terrain" ? {} : await response.json();
+        const payload = response.status === 404 && ["/api/maps/terrain", "/api/maps/obstacles"].includes(url) ? {} : await response.json();
         handleAdminPasswordRequired(payload);
         if (response.status === 401 && !url.startsWith("/api/admin/")) checkAdminSession();
         return { response, payload };
@@ -5064,11 +5074,15 @@
       }
     }
 
+    function selectedMapFiles(checkboxClass) {
+      return new Set(Array.from(document.querySelectorAll(`.${checkboxClass}:checked`), (box) => box.value));
+    }
+
     let terrainMaps = [];
     let terrainBusy = false;
 
     function updateTerrainButtons() {
-      const selected = new Set(Array.from(document.querySelectorAll(".terrain-map-checkbox:checked"), (box) => box.value));
+      const selected = selectedMapFiles("terrain-map-checkbox");
       const busy = terrainBusy || mapJobRunning;
       document.getElementById("terrain-install-button").disabled = busy || !terrainMaps.some((map) => selected.has(map.filename) && !map.terrain_installed);
       document.getElementById("terrain-remove-button").disabled = busy || !terrainMaps.some((map) => selected.has(map.filename) && map.terrain_installed);
@@ -5087,7 +5101,7 @@
         }
         if (!response.ok) throw new Error(payload.error || "Unable to load terrain status.");
         terrainMaps = payload.maps || [];
-        const selected = new Set(Array.from(document.querySelectorAll(".terrain-map-checkbox:checked"), (box) => box.value));
+        const selected = selectedMapFiles("terrain-map-checkbox");
         document.getElementById("terrain-map-list").innerHTML = terrainMaps.map((map, index) => `
           <label class="zim-entry" for="terrain-map-${index}">
             <input id="terrain-map-${index}" class="terrain-map-checkbox" type="checkbox" value="${escapeHtml(map.filename)}" ${selected.has(map.filename) ? "checked" : ""}>
@@ -5108,7 +5122,7 @@
 
     async function changeSelectedTerrain(remove = false) {
       if (terrainBusy || mapJobRunning) return;
-      const selected = new Set(Array.from(document.querySelectorAll(".terrain-map-checkbox:checked"), (box) => box.value));
+      const selected = selectedMapFiles("terrain-map-checkbox");
       const filenames = terrainMaps.filter((map) => selected.has(map.filename) && Boolean(map.terrain_installed) === remove).map((map) => map.filename);
       if (!filenames.length) return;
       const status = document.getElementById("terrain-status");
@@ -5150,6 +5164,93 @@
     document.getElementById("terrain-map-list").addEventListener("change", updateTerrainButtons);
     document.getElementById("terrain-install-button").addEventListener("click", () => changeSelectedTerrain());
     document.getElementById("terrain-remove-button").addEventListener("click", () => changeSelectedTerrain(true));
+
+    let obstacleMaps = [];
+    let obstaclesBusy = false;
+
+    function updateObstaclesButtons() {
+      const selected = selectedMapFiles("obstacles-map-checkbox");
+      const busy = obstaclesBusy || mapJobRunning;
+      document.getElementById("obstacles-install-button").disabled = busy || !obstacleMaps.some((map) => selected.has(map.filename) && !map.obstacles_installed);
+      document.getElementById("obstacles-remove-button").disabled = busy || !obstacleMaps.some((map) => selected.has(map.filename) && map.obstacles_installed);
+      document.querySelectorAll(".obstacles-map-checkbox").forEach((box) => { box.disabled = busy; });
+    }
+
+    async function loadObstaclesCatalog() {
+      const card = document.getElementById("obstacles-card");
+      try {
+        const { response, payload } = await fetchJsonWithTimeout("/api/maps/obstacles");
+        if (response.status === 404) {
+          obstacleMaps = [];
+          card.classList.add("hidden");
+          updateObstaclesButtons();
+          return;
+        }
+        if (!response.ok) throw new Error(payload.error || "Unable to load towers and obstacles status.");
+        obstacleMaps = payload.maps || [];
+        const selected = selectedMapFiles("obstacles-map-checkbox");
+        document.getElementById("obstacles-map-list").innerHTML = obstacleMaps.map((map, index) => `
+          <label class="zim-entry" for="obstacles-map-${index}">
+            <input id="obstacles-map-${index}" class="obstacles-map-checkbox" type="checkbox" value="${escapeHtml(map.filename)}" ${selected.has(map.filename) ? "checked" : ""}>
+            <span class="zim-entry-body">
+              <span class="zim-entry-title">${escapeHtml(friendlyMapTitle(map.filename))}</span>
+              <span class="zim-entry-desc">${map.obstacles_installed ? `Installed · ${Number(map.obstacles_count || 0).toLocaleString()} structures · ${escapeHtml(formatBytes(map.obstacles_size_bytes))}` : "Not installed"}</span>
+            </span>
+          </label>`).join("") || "Install a map first, then add towers and obstacles for it.";
+        card.classList.remove("hidden");
+      } catch (error) {
+        obstacleMaps = [];
+        card.classList.remove("hidden");
+        document.getElementById("obstacles-map-list").textContent = "Towers and obstacles status unavailable.";
+        document.getElementById("obstacles-status").textContent = error.message;
+      }
+      updateObstaclesButtons();
+    }
+
+    async function changeSelectedObstacles(remove = false) {
+      if (obstaclesBusy || mapJobRunning) return;
+      const selected = selectedMapFiles("obstacles-map-checkbox");
+      const filenames = obstacleMaps.filter((map) => selected.has(map.filename) && Boolean(map.obstacles_installed) === remove).map((map) => map.filename);
+      if (!filenames.length) return;
+      const status = document.getElementById("obstacles-status");
+      if (remove && !window.confirm(`Remove towers and obstacles for the selected maps?\n\n${filenames.map(friendlyMapTitle).join("\n")}`)) {
+        status.textContent = "Towers and obstacles removal canceled.";
+        return;
+      }
+      const button = document.getElementById(remove ? "obstacles-remove-button" : "obstacles-install-button");
+      obstaclesBusy = true;
+      button.textContent = remove ? "Removing..." : "Starting...";
+      updateObstaclesButtons();
+      status.textContent = "";
+      try {
+        const { response, payload } = await fetchJsonWithTimeout(remove ? "/api/maps/obstacles/remove" : "/api/maps/obstacles", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames })
+        }, 10000);
+        if (!response.ok) throw new Error(payload.error || "Unable to update towers and obstacles.");
+        if (remove) {
+          currentMaps = payload;
+          renderMapsState(payload);
+          renderMapsStorage(payload);
+          status.textContent = "Removed towers and obstacles for the selected maps.";
+          await loadObstaclesCatalog();
+        } else {
+          renderMapSyncState(payload);
+          updatePolling();
+          status.textContent = "Adding towers and obstacles. Follow progress in Map Jobs.";
+        }
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        obstaclesBusy = false;
+        button.textContent = remove ? "Remove towers and obstacles" : "Add towers and obstacles";
+        updateObstaclesButtons();
+      }
+    }
+
+    document.getElementById("obstacles-map-list").addEventListener("change", updateObstaclesButtons);
+    document.getElementById("obstacles-install-button").addEventListener("click", () => changeSelectedObstacles());
+    document.getElementById("obstacles-remove-button").addEventListener("click", () => changeSelectedObstacles(true));
 
     async function loadMapsPanelData() {
       loadCountryMapCatalog();
@@ -5223,6 +5324,7 @@
 
     function renderMapsState(maps, note = "") {
       loadTerrainCatalog();
+      loadObstaclesCatalog();
       populateInstallTargetSelect("maps-install-target", maps.install_destinations || [], maps.install_dir || "");
       document.getElementById("active-map-file").textContent =
         `Active map: ${maps.state_regions?.[maps.active_file]?.title || friendlyMapTitle(maps.active_file)}`;
@@ -5326,46 +5428,49 @@
     function renderMapSyncState(state) {
       const wasRunning = latestMapJob?.status === "running";
       const terrain = state.operation === "terrain";
+      const obstacles = state.operation === "obstacles";
+      const overlay = terrain || obstacles;
+      const overlayTitle = obstacles ? "towers and obstacles" : "terrain";
       latestMapJob = state;
       const countries = state.operation === "countries";
       const building = state.operation === "build";
       const regions = state.operation === "regions";
-      const extracting = building || countries || regions || terrain;
+      const extracting = building || countries || regions || overlay;
       const overallProgress = extracting && state.status === "running" && Number.isFinite(state.current_percent)
         ? Math.floor(((state.current_index - 1) * 100 + state.current_percent) / state.total_files)
         : state.progress_percent || 0;
       document.getElementById("maps-sync-status").textContent =
-        state.status === "running" ? (terrain ? "Adding terrain" : "Map job in progress")
+        state.status === "running" ? (overlay ? `Adding ${overlayTitle}` : "Map job in progress")
           : state.status === "succeeded" ? "Map job finished"
-          : state.status === "failed" ? (terrain ? "Adding terrain failed" : state.completed_files?.length ? `Installed ${state.completed_files.length} maps · ${state.failed_files?.length || 0} failed` : "Map install failed")
+          : state.status === "failed" ? (overlay ? `Adding ${overlayTitle} failed` : state.completed_files?.length ? `Installed ${state.completed_files.length} maps · ${state.failed_files?.length || 0} failed` : "Map install failed")
           : state.status === "cancelled" ? "Map job cancelled" : "No active map job";
       document.getElementById("maps-progress-label").textContent =
-        state.status === "running" ? (terrain ? "Adding terrain" : regions ? "Installing U.S. regions" : countries ? "Installing countries" : building ? "Building custom map" : "Syncing map packages") : "Waiting for a map job";
+        state.status === "running" ? (overlay ? `Adding ${overlayTitle}` : regions ? "Installing U.S. regions" : countries ? "Installing countries" : building ? "Building custom map" : "Syncing map packages") : "Waiting for a map job";
       document.getElementById("maps-progress-value").textContent =
         `${overallProgress}%`;
       document.getElementById("maps-progress-fill").style.width =
         `${overallProgress}%`;
       let mapCurrentFileText = "Current map: none";
       let mapSummaryText = "No active map sync.";
-      if (state.current_file || (terrain && state.current_label)) {
+      if (state.current_file || (overlay && state.current_label)) {
         mapCurrentFileText = `Current map: ${state.current_label || state.current_file}`;
         if (state.current_index && state.total_files) {
           mapCurrentFileText += ` (${state.current_index}/${state.total_files})`;
           const processed = Math.max(0, state.current_index - 1);
           mapSummaryText = `${processed} of ${state.total_files} maps processed.`;
-          if (extracting && !terrain && Number.isFinite(state.current_percent)) mapSummaryText += ` Current extract: ${state.current_percent}%.`;
+          if (extracting && !overlay && Number.isFinite(state.current_percent)) mapSummaryText += ` Current extract: ${state.current_percent}%.`;
         }
       }
       if (state.status === "succeeded") {
-        mapSummaryText = terrain ? `Added terrain for ${state.completed_files?.length || 0} map(s).`
+        mapSummaryText = overlay ? `Added ${overlayTitle} for ${state.completed_files?.length || 0} map(s).`
           : regions ? `Installed ${state.completed_files.length} state map(s).`
           : countries ? `Installed ${state.completed_files.length} country map(s).`
           : building ? "Custom map is ready in Installed Map Regions." : "Map sync completed successfully.";
       } else if (state.status === "failed") {
         mapSummaryText = state.error || "Map sync failed.";
       }
-      if (state.status === "cancelled") mapSummaryText = terrain ? "Adding terrain canceled. Completed terrain is still available." : "Install cancelled. Completed maps are still available.";
-      if (state.cancel_requested && extracting && state.status === "running") mapSummaryText = terrain ? "Canceling terrain download." : "Cancelling the current extraction.";
+      if (state.status === "cancelled") mapSummaryText = overlay ? `Adding ${overlayTitle} canceled. Completed ${overlayTitle} is still available.` : "Install cancelled. Completed maps are still available.";
+      if (state.cancel_requested && extracting && state.status === "running") mapSummaryText = overlay ? `Canceling ${overlayTitle} download.` : "Canceling the current extraction.";
       document.getElementById("maps-current-file-status").textContent = mapCurrentFileText;
       document.getElementById("maps-summary-status").textContent = mapSummaryText;
       document.getElementById("maps-sync-log").textContent =
@@ -5386,14 +5491,19 @@
       const cancelButton = document.getElementById("cancel-map-build");
       cancelButton.classList.toggle("hidden", !running || !extracting);
       cancelButton.disabled = Boolean(state.cancel_requested);
-      cancelButton.textContent = terrain ? "Cancel Terrain" : "Cancel Install";
+      cancelButton.textContent = obstacles ? "Cancel Towers and Obstacles" : terrain ? "Cancel Terrain" : "Cancel Install";
       if (mapJobRunning !== running) {
         mapJobRunning = running;
         renderCountryMapPicker();
         renderRegionalMapPicker();
       }
       updateTerrainButtons();
-      if (wasRunning && !running) loadTerrainCatalog();
+      updateObstaclesButtons();
+      if (wasRunning && !running) {
+        loadTerrainCatalog();
+        loadObstaclesCatalog();
+      }
+      if (obstacles && !running) document.getElementById("obstacles-status").textContent = mapSummaryText;
       if (terrain && !running) document.getElementById("terrain-status").textContent = mapSummaryText;
       if (countries) {
         document.getElementById("country-map-note").textContent = state.status === "running"
@@ -5706,7 +5816,7 @@
         renderMapSyncState(payload);
         if (payload.status !== "running" && currentPanel === "maps") {
           const note = document.getElementById("maps-status-note");
-          const extracted = ["build", "countries", "regions", "terrain"].includes(payload.operation);
+          const extracted = ["build", "countries", "regions", "terrain", "obstacles"].includes(payload.operation);
           if (extracted && payload.finished_at && refreshedMapBuild !== payload.finished_at) {
             refreshedMapBuild = payload.finished_at;
             await Promise.all([refreshMapsList(), loadCountryMapCatalog(), loadRegionalMapCatalog()]);

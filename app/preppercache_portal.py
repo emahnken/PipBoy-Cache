@@ -4,6 +4,10 @@
 # Offline portal, content management, and device services.
 
 import argparse
+import csv
+import io
+import math
+import zipfile
 import errno
 import hashlib
 import hmac
@@ -31,7 +35,9 @@ from urllib import error, parse, request
 KIWIX_MIRROR_ROOT = "https://cdimage.debian.org/mirror/kiwix.org/zim/"
 MAP_TERRAIN_SOURCE_DEFAULT = "https://download.mapterhorn.com/planet.pmtiles"
 MAP_TERRAIN_MAX_ZOOM = 12
-MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions", "terrain"}
+MAP_OBSTACLES_SOURCE_DEFAULT = "https://aeronav.faa.gov/Obst_Data/DAILY_DOF_CSV.ZIP"
+MAP_OBSTACLES_MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
+MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions", "terrain", "obstacles"}
 PROTOMAPS_DAILY_ROOT = "https://build.protomaps.com/"
 
 APPLY_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -252,6 +258,56 @@ def inspect_terrain_file(path: Path) -> dict:
     return info
 
 
+def obstacles_from_csv(lines, bounds) -> dict:
+    reader = csv.DictReader(lines)
+    required = {"OAS", "LATDEC", "LONDEC", "TYPE", "AGL", "AMSL"}
+    if reader.fieldnames is None:
+        raise ValueError("The obstacle CSV is empty; required columns are missing.")
+    reader.fieldnames = [name.strip() for name in reader.fieldnames]
+    missing = required - set(reader.fieldnames)
+    if missing:
+        raise ValueError("Missing obstacle CSV columns: " + ", ".join(sorted(missing)))
+    west, south, east, north = bounds
+    features = []
+    for row in reader:
+        if (row.get("ACTION") or "").strip() == "D":
+            continue
+        try:
+            lat, lon, agl, amsl = [float(row[key]) for key in ("LATDEC", "LONDEC", "AGL", "AMSL")]
+            if not all(math.isfinite(value) for value in (lat, lon, agl, amsl)):
+                continue
+        except (ValueError, TypeError):
+            continue
+        if not (west <= lon <= east and south <= lat <= north):
+            continue
+        try:
+            quantity = int((row.get("QUANTITY") or "").strip() or "1")
+        except ValueError:
+            quantity = 1
+        features.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [round(lon, 6), round(lat, 6)]},
+                         "properties": {"id": (row["OAS"] or "").strip(), "kind": (row["TYPE"] or "").strip(),
+                                        "agl_ft": int(agl), "amsl_ft": int(amsl),
+                                        "lighting": (row.get("LIGHTING") or "").strip(), "quantity": quantity,
+                                        "verified": (row.get("VERIFIED STATUS") or "").strip() == "O"}})
+    return {"type": "FeatureCollection", "features": features}
+
+
+def inspect_obstacles_file(path: Path) -> dict:
+    info = {"valid": False, "size_bytes": 0, "count": 0, "error": "File not found"}
+    try:
+        if not path.is_file():
+            return info
+        info["size_bytes"] = path.stat().st_size
+        with path.open(encoding="utf-8") as handle:
+            data = json.load(handle)
+        if not isinstance(data, dict) or data.get("type") != "FeatureCollection" or not isinstance(data.get("features"), list):
+            raise ValueError("Expected a GeoJSON FeatureCollection with a features list.")
+        info.update(valid=True, count=len(data["features"]), error="")
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
 def terrain_extract_command(binary: str, source: str, output: Path, bounds: list[float],
                             region_file: Path | None = None) -> list[str]:
     area = "--region=" + str(region_file) if region_file is not None else "--bbox=" + ",".join(str(v) for v in bounds)
@@ -386,7 +442,7 @@ RISKY_POST_PATHS = frozenset({
     "/api/system/storage/prepare", "/api/system/storage/rename", "/api/files/transfer",
     "/api/files/zim-import", "/api/content/remove", "/api/maps/remove", "/api/content/upload",
     "/api/files/copy", "/api/files/move", "/api/files/rename", "/api/files/delete", "/api/files/mkdir",
-    "/api/content/set", "/api/maps/terrain/remove",
+    "/api/content/set", "/api/maps/terrain/remove", "/api/maps/obstacles/remove",
 })
 
 
@@ -1217,6 +1273,61 @@ class PortalState:
         self.write_maps_runtime_config()
         return self.maps_status()
 
+    def obstacles_root(self) -> Path:
+        return self.maps_root() / "overlays"
+
+    def obstacles_source(self) -> str:
+        return self.maps_env().get("PREPPERCACHE_MAP_OBSTACLES_SOURCE", "").strip() or MAP_OBSTACLES_SOURCE_DEFAULT
+
+    def obstacle_files(self) -> dict:
+        root = self.obstacles_root()
+        if not root.is_dir():
+            return {}
+        suffix = ".obstacles.geojson"
+        return {path.name[:-len(suffix)] + ".pmtiles": details["size_bytes"] for path in sorted(root.iterdir())
+                if path.name.endswith(suffix) and (details := inspect_obstacles_file(path))["valid"]}
+
+    def obstacles_catalog(self) -> dict:
+        files = self.obstacle_files()
+        return {"source": self.obstacles_source(), "maps": [
+            {"filename": name, "size_bytes": (self.maps_root() / name).stat().st_size,
+             "obstacles_installed": name in files, "obstacles_size_bytes": files.get(name, 0),
+             "obstacles_count": inspect_obstacles_file(self.obstacles_root() / (name[:-8] + ".obstacles.geojson"))["count"]}
+            for name in sorted(self.list_pmtiles_packages(valid_only=True))]}
+
+    def start_obstacle_builds(self, payload: dict) -> dict:
+        names = payload.get("filenames") if isinstance(payload, dict) else None
+        if not isinstance(names, list) or not names or any(not isinstance(name, str) for name in names):
+            raise ValueError("Select at least one installed map.")
+        installed = set(self.list_pmtiles_packages(valid_only=True))
+        if any(Path(name).name != name or name not in installed for name in names):
+            raise ValueError("A selected map is not installed.")
+        files = self.obstacle_files()
+        names = [name for name in dict.fromkeys(names) if name not in files]
+        if not names:
+            raise ValueError("Towers and obstacles are already installed for the selected maps.")
+        builds = [MapBuild(name, f"Towers and obstacles for {name}", pmtiles_header_bounds(self.maps_root() / name), 0, None)
+                  for name in names]
+        return self.queue_map_builds(builds, "obstacles")
+
+    def _remove_obstacles_companion(self, name: str) -> None:
+        path = self.obstacles_root() / (name[:-8] + ".obstacles.geojson")
+        if path.is_file() or path.is_symlink():
+            path.unlink(missing_ok=True)
+
+    def remove_obstacles(self, filenames: list[str]) -> dict:
+        if not isinstance(filenames, list) or not filenames:
+            raise ValueError("No obstacle files selected")
+        names = {name for name in filenames if isinstance(name, str) and Path(name).name == name
+                 and name.endswith(".pmtiles") and ((self.obstacles_root() / (name[:-8] + ".obstacles.geojson")).is_file()
+                 or (self.obstacles_root() / (name[:-8] + ".obstacles.geojson")).is_symlink())}
+        if not names:
+            raise ValueError("Selected obstacle files were not found")
+        for name in names:
+            self._remove_obstacles_companion(name)
+        self.write_maps_runtime_config()
+        return self.maps_status()
+
     def active_pmtiles_file(self) -> str:
         env = self.maps_env()
         return env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
@@ -1311,6 +1422,8 @@ class PortalState:
             },
             "terrain_files": self.terrain_files(),
             "terrain_source": self.terrain_source(),
+            "obstacle_files": self.obstacle_files(),
+            "obstacles_source": self.obstacles_source(),
             "inventory": inventory,
             "flavor": env.get("PREPPERCACHE_MAP_STYLE_FLAVOR", "light"),
             "language": env.get("PREPPERCACHE_MAP_LANGUAGE", "en"),
@@ -2197,6 +2310,7 @@ class PortalState:
 
         for name in valid_names:
             self._remove_terrain_companion(name)
+            self._remove_obstacles_companion(name)
             path = root / name
             if path.is_symlink():
                 self.remove_managed_linked_content("maps", root, {name})
@@ -2392,8 +2506,13 @@ class PortalState:
         return self.queue_map_builds(builds, "regions")
 
     def queue_map_builds(self, builds: list[MapBuild], operation: str) -> dict:
-        source = self.terrain_source() if operation == "terrain" else self.map_build_source()
-        if source.startswith("https://"):
+        source = self.obstacles_source() if operation == "obstacles" else (
+            self.terrain_source() if operation == "terrain" else self.map_build_source())
+        if operation == "obstacles":
+            parsed = urlparse(source)
+            if not source.startswith("https://") or not parsed.hostname or parsed.username or parsed.password:
+                raise RuntimeError("The obstacle source must be an HTTPS URL without embedded credentials.")
+        elif source.startswith("https://"):
             parsed = urlparse(source)
             if not parsed.hostname or parsed.username or parsed.password or not parsed.path.endswith(".pmtiles"):
                 raise RuntimeError("The map build source must be an HTTPS PMTiles URL without embedded credentials.")
@@ -2401,7 +2520,7 @@ class PortalState:
             raise RuntimeError("The local map build source must be an existing absolute PMTiles file path.")
 
         binary = shutil.which("pmtiles")
-        if not binary:
+        if not binary and operation != "obstacles":
             raise RuntimeError("Install the Protomaps pmtiles CLI on the server to build maps.")
 
         with self.apply_lock, self.map_sync_lock:
@@ -2417,8 +2536,10 @@ class PortalState:
             if operation == "terrain":
                 root = root / "terrain"
                 canonical_root = canonical_root / "terrain"
+            if operation == "obstacles":
+                root = canonical_root = self.obstacles_root()
             for build in builds:
-                filename = build.filename
+                filename = build.filename[:-8] + ".obstacles.geojson" if operation == "obstacles" else build.filename
                 if any(path.exists() or path.is_symlink() for path in (root / filename, canonical_root / filename)):
                     raise ValueError(f"A map named {filename} already exists.")
 
@@ -2433,7 +2554,7 @@ class PortalState:
                 "completed_files": [], "failed_files": [], "current_log_offset": 0,
             })
             self.map_sync_thread = threading.Thread(
-                target=self.run_map_builds,
+                target=self.run_obstacle_builds if operation == "obstacles" else self.run_map_builds,
                 args=(binary, source, builds, root, canonical_root),
                 kwargs={"check_coverage": operation in {"countries", "regions"} and bool(source),
                         "terrain": operation == "terrain"},
@@ -2609,6 +2730,85 @@ class PortalState:
             return "Map generation timed out. Try a smaller area or a lower maximum zoom."
         except subprocess.CalledProcessError:
             return "PMTiles could not build or verify this region. See the map job log for details."
+        except Exception as exc:
+            return str(exc)
+        return None
+
+    def run_obstacle_builds(self, binary, source, builds, root, canonical_root, **kwargs) -> None:
+        completed = []
+        failure = self.extract_obstacles(source, builds, completed=completed)
+        with self.map_sync_lock:
+            cancelled = self.map_build_cancel.is_set()
+            failed = [{"file": build.filename, "name": build.label, "error": failure}
+                      for build in builds if failure and build.filename not in completed]
+            self.save_map_sync_state({
+                "status": "cancelled" if cancelled else "failed" if failure else "succeeded",
+                "cancel_requested": False, "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "current_file": None, "current_label": None, "error": failure,
+                "completed_files": completed, "failed_files": failed,
+                "progress_percent": (len(completed) + len(failed)) * 100 // len(builds),
+            })
+
+    def extract_obstacles(self, source, builds, *, opener=None, completed=None) -> str | None:
+        completed = [] if completed is None else completed
+        root = self.obstacles_root()
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(prefix=".preppercache-obstacles-", dir=root) as staging:
+                archive_path = Path(staging) / "obstacles.zip"
+                with self.map_sync_lock:
+                    self.save_map_sync_state({"current_label": "Downloading the FAA obstacle file", "current_percent": 0})
+                open_source = opener or (lambda url: request.urlopen(url, timeout=60))
+                with open_source(source) as response, archive_path.open("wb") as output:
+                    downloaded = 0
+                    while True:
+                        if self.map_build_cancel.is_set():
+                            return None
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > MAP_OBSTACLES_MAX_DOWNLOAD_BYTES:
+                            raise ValueError("The FAA obstacle download exceeds the 200 MiB size limit.")
+                        output.write(chunk)
+                        with self.map_sync_lock:
+                            self.save_map_sync_state({"downloaded_bytes": downloaded,
+                                "current_percent": min(99, downloaded * 100 // MAP_OBSTACLES_MAX_DOWNLOAD_BYTES)})
+                with zipfile.ZipFile(archive_path) as archive:
+                    member = next((item for item in archive.infolist()
+                                   if Path(item.filename).name.upper() == "DOF.CSV"), None)
+                    if member is None:
+                        raise ValueError("The FAA obstacle ZIP does not contain DOF.CSV.")
+                    if member.file_size > 1024 ** 3:
+                        raise ValueError("The FAA DOF.CSV exceeds the 1 GiB size limit.")
+                    for index, build in enumerate(builds, 1):
+                        if self.map_build_cancel.is_set():
+                            return None
+                        with self.map_sync_lock:
+                            self.save_map_sync_state({"current_file": build.filename, "current_index": index,
+                                "current_label": f"Writing towers and obstacles for {build.filename}",
+                                "current_percent": 0, "progress_percent": (index - 1) * 100 // len(builds)})
+                        def cancellable_lines(handle):
+                            for line in handle:
+                                if self.map_build_cancel.is_set():
+                                    raise InterruptedError("Obstacle generation cancelled.")
+                                yield line
+                        with archive.open(member) as raw, io.TextIOWrapper(raw, encoding="latin-1", newline="") as text:
+                            data = obstacles_from_csv(cancellable_lines(text), build.bounds)
+                        output = Path(staging) / (build.filename[:-8] + ".obstacles.geojson")
+                        with output.open("w", encoding="utf-8") as handle:
+                            json.dump(data, handle, separators=(",", ":"))
+                        if self.map_build_cancel.is_set():
+                            return None
+                        output.chmod(0o644)
+                        os.replace(output, root / output.name)
+                        completed.append(build.filename)
+                        self.write_maps_runtime_config()
+                        with self.map_sync_lock:
+                            self.save_map_sync_state({"completed_files": completed, "current_percent": 100})
+        except InterruptedError:
+            if not self.map_build_cancel.is_set():
+                return "Obstacle generation was interrupted."
         except Exception as exc:
             return str(exc)
         return None
@@ -4950,6 +5150,9 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.portal_state.write_maps_runtime_config()
             self.send_json(self.portal_state.maps_status())
             return
+        if path == "/api/maps/obstacles":
+            self.send_json(self.portal_state.obstacles_catalog())
+            return
         if path == "/api/maps/terrain":
             self.send_json(self.portal_state.terrain_catalog())
             return
@@ -5142,9 +5345,10 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(state)
             return
 
-        if self.path in {"/api/maps/remove", "/api/maps/terrain/remove"}:
+        if self.path in {"/api/maps/remove", "/api/maps/terrain/remove", "/api/maps/obstacles/remove"}:
             try:
-                state = (self.portal_state.remove_terrain if self.path == "/api/maps/terrain/remove"
+                state = (self.portal_state.remove_obstacles if self.path == "/api/maps/obstacles/remove" else
+                         self.portal_state.remove_terrain if self.path == "/api/maps/terrain/remove"
                          else self.portal_state.remove_map_packages)(payload.get("filenames", []))
             except ValueError as exc:
                 self.send_json({"error": str(exc)}, status=400)
@@ -5152,12 +5356,14 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(state)
             return
 
-        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/terrain", "/api/maps/build/cancel"}:
+        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/terrain", "/api/maps/obstacles", "/api/maps/build/cancel"}:
             try:
                 if self.path == "/api/maps/build":
                     state = self.portal_state.start_map_build(payload)
                 elif self.path == "/api/maps/countries":
                     state = self.portal_state.start_country_map_builds(payload)
+                elif self.path == "/api/maps/obstacles":
+                    state = self.portal_state.start_obstacle_builds(payload)
                 elif self.path == "/api/maps/terrain":
                     state = self.portal_state.start_terrain_builds(payload)
                 elif self.path == "/api/maps/regions":

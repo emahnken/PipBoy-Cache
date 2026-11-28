@@ -251,6 +251,11 @@
     }
 
     input[type="checkbox"] { width: auto; margin-right: 8px; }
+    .maplibregl-popup-content { background: var(--bg-card, var(--panel)); color: var(--text); border: 1px solid var(--border); }
+    .maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--bg-card, var(--panel)); }
+    .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--bg-card, var(--panel)); }
+    .maplibregl-popup-anchor-left .maplibregl-popup-tip { border-right-color: var(--bg-card, var(--panel)); }
+    .maplibregl-popup-anchor-right .maplibregl-popup-tip { border-left-color: var(--bg-card, var(--panel)); }
     #mgrs-readout { overflow-wrap: anywhere; margin-top: 12px; }
 
     input[type="range"] {
@@ -375,6 +380,9 @@
         <div class="field"><label><input id="layer-hillshade" type="checkbox" checked>Hillshade</label></div>
         <div class="field"><label><input id="layer-contours" type="checkbox" checked>Contour lines</label></div>
         <div class="field"><label><input id="layer-grid" type="checkbox">MGRS grid</label></div>
+        <div class="field"><label><input id="layer-obstacles" type="checkbox" checked>Towers and obstacles</label></div>
+        <div class="field"><label><input id="layer-flow" type="checkbox" checked>River direction</label></div>
+        <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
         <p id="mgrs-readout" aria-live="off"></p>
@@ -452,10 +460,10 @@
     let preferredBrowseMode = "region";
     let preferredMapPackage = "";
 
-    const layerPreferences = { hillshade: true, contours: true, grid: false, units: "m" };
+    const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, units: "m" };
     try {
       const stored = JSON.parse(localStorage.getItem("pipboy-map-layers") || "{}");
-      for (const key of ["hillshade", "contours", "grid"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
+      for (const key of ["hillshade", "contours", "grid", "obstacles", "flow"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
       if (stored?.units === "ft") layerPreferences.units = "ft";
     } catch (_error) { /* Keep defaults when storage is unavailable. */ }
     function emptyGrid() { return { type: "FeatureCollection", features: [] }; }
@@ -467,9 +475,9 @@
       // The map style (light or dark) is chosen separately from the page
       // appearance, so overlay contrast has to suit the map underneath.
       if (["dark", "black"].includes(currentMapFlavor)) {
-        return { line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
+        return { flow: "#8ed3ff", obstacle: "#ffd1a0", line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
       }
-      return { line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
+      return { flow: "#154e75", obstacle: "#8c2424", line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
     }
     function darkenColor(color, factor) {
       try {
@@ -482,6 +490,67 @@
       } catch (_error) {
         return "#333333";
       }
+    }
+    const overlayImageIds = ["flow-arrow", "obstacle-tower", "obstacle-pylon", "obstacle-windmill"];
+    function registerOverlayImages(map, requested) {
+      const colors = mapLayerColors();
+      for (const id of overlayImageIds) {
+        if ((requested && requested !== id) || map.hasImage(id)) continue;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 32;
+        const ctx = canvas.getContext("2d");
+        ctx.lineJoin = ctx.lineCap = "round";
+        ctx.beginPath();
+        const line = (...points) => { ctx.moveTo(points[0], points[1]); for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]); };
+        if (id === "flow-arrow") line(5, 16, 26, 16, 19, 9), line(26, 16, 19, 23);
+        else if (id === "obstacle-pylon") {
+          line(7, 29, 16, 4, 25, 29); line(5, 11, 27, 11); line(8, 18, 24, 18); line(10, 27, 22, 18, 12, 11);
+        } else if (id === "obstacle-windmill") {
+          line(16, 29, 16, 12, 16, 3); line(16, 12, 5, 18); line(16, 12, 27, 18);
+        } else {
+          line(8, 29, 16, 9, 24, 29); line(11, 23, 21, 23); line(16, 9, 16, 3); line(7, 8, 10, 4); line(22, 4, 25, 8);
+        }
+        ctx.strokeStyle = colors.halo; ctx.lineWidth = 5; ctx.stroke();
+        ctx.strokeStyle = id === "flow-arrow" ? colors.flow : colors.obstacle; ctx.lineWidth = 2.5; ctx.stroke();
+        map.addImage(id, ctx.getImageData(0, 0, 32, 32));
+      }
+    }
+    function setObstacleAvailability(available, problem = "") {
+      document.getElementById("layer-obstacles").disabled = !available;
+      const note = document.getElementById("obstacles-note");
+      note.hidden = available && !problem;
+      note.textContent = problem || "Towers and obstacles are not installed for this map. Add them in Settings, under Maps.";
+    }
+    function obstaclePopup(map, event) {
+      const feature = event.features?.[0];
+      if (!feature) return;
+      const p = feature.properties || {}, kind = String(p.kind || "");
+      const names = { TOWER: "Tower", "T-L TWR": "Transmission line tower", WINDMILL: "Wind turbine", STACK: "Smokestack", CATENARY: "Catenary", NAVAID: "Navigation aid", BLDG: "Building", POLE: "Pole", "UTILITY POLE": "Utility pole", TANK: "Tank", SIGN: "Sign", FENCE: "Fence", "SOLAR PANELS": "Solar panels", "GEN UTIL": "Utility structure" };
+      const lighting = { R: "Red", D: "Medium white strobe and red", H: "High white strobe and red", M: "Medium white strobe", S: "High white strobe", F: "Flood", C: "Dual medium catenary", W: "Synchronized red", L: "Lighted", N: "None", U: "Unknown" };
+      const root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const node = document.createElement(tag); node.textContent = text; node.className = className; root.append(node); };
+      const height = value => Number.isFinite(Number(value)) ? `${Number(value).toLocaleString("en-US")} ft (${Math.round(Number(value) * 0.3048).toLocaleString("en-US")} m)` : "Unknown";
+      row(names[kind] || kind.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase()), "strong");
+      row(`Height above ground: ${height(p.agl_ft)}`);
+      row(`Top elevation: ${height(p.amsl_ft)}`);
+      row(`Lighting: ${lighting[p.lighting] || "Unknown"}`);
+      if (Number(p.quantity) > 1) row(`Count: ${p.quantity}`);
+      if (p.verified === false || p.verified === "false") row("Unverified position");
+      row("Source: FAA Digital Obstacle File", "p", "muted");
+      const coordinates = feature.geometry.coordinates.slice();
+      while (Math.abs(event.lngLat.lng - coordinates[0]) > 180) coordinates[0] += event.lngLat.lng > coordinates[0] ? 360 : -360;
+      new maplibregl.Popup().setLngLat(coordinates).setDOMContent(root).addTo(map);
+    }
+    for (const key of ["obstacles", "flow"]) {
+      const control = document.getElementById(`layer-${key}`);
+      control.checked = layerPreferences[key];
+      control.addEventListener("change", () => {
+        layerPreferences[key] = control.checked;
+        saveLayerPreferences();
+        for (const layer of mapInstance?.getStyle()?.layers || []) {
+          if (layer.id.startsWith(key === "flow" ? "flow-arrows" : "obstacle-")) mapInstance.setLayoutProperty(layer.id, "visibility", control.checked ? "visible" : "none");
+        }
+      });
     }
     function setTerrainAvailability(available, missing, problem) {
       for (const key of ["hillshade", "contours"]) document.getElementById(`layer-${key}`).disabled = !available;
@@ -687,7 +756,7 @@
     }
 
     function librarySignature(state) {
-      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files]);
+      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files, state?.obstacle_files || {}]);
     }
 
     function isUsableBounds(header) {
@@ -748,6 +817,43 @@
       }
     }
 
+    async function addOptionalOverlays(archives, state, sources, layers, colors) {
+      const tallKinds = ["TOWER", "T-L TWR", "WINDMILL", "STACK", "CATENARY", "NAVAID"];
+      const tall = ["in", ["get", "kind"], ["literal", tallKinds]];
+      const results = await Promise.allSettled(archives.map(async ({ filename }, index) => {
+        if (!Object.hasOwn(state?.obstacle_files || {}, filename)) return null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch("/pmtiles/overlays/" + encodeURIComponent(filename.replace(/\.pmtiles$/i, "") + ".obstacles.geojson"), { signal: controller.signal });
+          if (!response.ok) throw new Error("Obstacle file could not be opened");
+          const data = await response.json();
+          if (data?.type !== "FeatureCollection" || !Array.isArray(data.features) || data.features.some(feature => feature?.geometry?.type !== "Point" || !Array.isArray(feature.geometry.coordinates) || feature.geometry.coordinates.length < 2 || !feature.geometry.coordinates.slice(0, 2).every(Number.isFinite))) throw new Error("Invalid obstacle data");
+          return { data, index };
+        } finally { clearTimeout(timeout); }
+      }));
+      const installed = results.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+      setObstacleAvailability(installed.length > 0, results.some(result => result.status === "rejected") ? "Some towers and obstacles could not be opened. Check Settings, under Maps." : "");
+      archives.forEach((_archive, index) => {
+        const suffix = archives.length > 1 ? `-archive-${index}` : "";
+        for (const [kind, zoom, id] of [["river", 9, "flow-arrows"], ["canal", 12, "flow-arrows-canals"], ["stream", 13, "flow-arrows-streams"]]) {
+          layers.push({ id: id + suffix, type: "symbol", source: `archive-${index}`, "source-layer": "water", minzoom: zoom,
+            filter: ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], kind]],
+            layout: { visibility: layerPreferences.flow ? "visible" : "none", "symbol-placement": "line", "symbol-spacing": 140, "icon-image": "flow-arrow", "icon-rotation-alignment": "map", "icon-allow-overlap": false, "icon-padding": 2, "icon-size": ["interpolate", ["linear"], ["zoom"], 9, 0.5, 14, 0.8] } });
+        }
+      });
+      for (const { data, index } of installed) {
+        const suffix = archives.length > 1 ? `-archive-${index}` : "";
+        const source = "obstacles" + suffix, visibility = layerPreferences.obstacles ? "visible" : "none";
+        sources[source] = { type: "geojson", data, attribution: "FAA Digital Obstacle File" };
+        layers.push({ id: "obstacle-towers" + suffix, type: "symbol", source, minzoom: 9, filter: tall,
+          layout: { visibility, "icon-image": ["match", ["get", "kind"], ["T-L TWR", "CATENARY"], "obstacle-pylon", "WINDMILL", "obstacle-windmill", "obstacle-tower"], "icon-anchor": "bottom", "icon-size": ["interpolate", ["linear"], ["zoom"], 9, 0.45, 13, 0.9], "icon-allow-overlap": true,
+            "text-field": ["step", ["zoom"], "", 12, ["concat", ["to-string", ["get", "agl_ft"]], " ft"]], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 0.3], "text-optional": true },
+          paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
+        layers.push({ id: "obstacle-points" + suffix, type: "circle", source, minzoom: 13, filter: ["!", tall], layout: { visibility },
+          paint: { "circle-radius": 3, "circle-color": colors.label, "circle-stroke-color": colors.halo, "circle-stroke-width": 1 } });
+      }
+    }
     async function buildMap(config, state) {
       mapSelect.disabled = true;
       try {
@@ -804,6 +910,12 @@
           .flatMap((layer) => layer.source
             ? sourceIds.map((source) => ({ ...layer, id: `${layer.id}-${source}`, source }))
             : [layer]);
+        // The stock style draws buildings almost the same gray as town areas; give them contrast and an outline.
+        const darkMap = ["dark", "black"].includes(config.flavor);
+        for (const layer of layers) {
+          if (layer["source-layer"] !== "buildings" || layer.type !== "fill") continue;
+          layer.paint = { ...layer.paint, "fill-color": darkMap ? "#5a5a5a" : "#b3a79a", "fill-opacity": 0.85, "fill-outline-color": darkMap ? "#8a8a8a" : "#7d7266" };
+        }
 
         const terrainResults = await Promise.allSettled(archives.filter(({ filename }) =>
           Object.hasOwn(state?.terrain_files || {}, filename)).map(async ({ filename }) => {
@@ -856,6 +968,7 @@
         layers.splice(firstSymbol < 0 ? layers.length : firstSymbol, 0, ...overlays,
           { id: "mgrs-grid-lines", type: "line", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none" }, paint: { "line-color": colors.line, "line-width": 1.1, "line-opacity": 0.85 } },
           { id: "mgrs-grid-labels", type: "symbol", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none", "symbol-placement": "line", "text-field": ["get", "label"], "text-font": ["Noto Sans Medium"], "text-size": 12, "symbol-spacing": 400 }, paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
+        await addOptionalOverlays(archives, state, sources, layers, colors);
         if (mapInstance) mapInstance.remove();
         const map = new maplibregl.Map({
           container: "map",
@@ -873,6 +986,14 @@
           }
         });
         mapInstance = map;
+        // Each new map uses the current flavor; rebuilt styles request missing images.
+        map.on("styleimagemissing", event => registerOverlayImages(map, event.id));
+        registerOverlayImages(map);
+        for (const layer of layers.filter(layer => /^obstacle-(towers|points)/.test(layer.id))) {
+          map.on("click", layer.id, event => obstaclePopup(map, event));
+          map.on("mouseenter", layer.id, () => { map.getCanvas().style.cursor = "pointer"; });
+          map.on("mouseleave", layer.id, () => { map.getCanvas().style.cursor = ""; });
+        }
         map.demSource = demSource;
         map.on("load", () => { rebuildContours(map); updateGrid(map); });
         map.on("move", () => updateCameraControls(map));
@@ -897,6 +1018,10 @@
 
         map.on("error", (event) => {
           const message = event.error?.message || "MapLibre could not render the selected map.";
+          if (/^obstacles(?:-|$)/.test(event.sourceId || "")) {
+            setObstacleAvailability(false, "Towers and obstacles could not be rendered. Check Settings, under Maps.");
+            return;
+          }
           if (/terrain|contour|elevation|dem/i.test(event.sourceId || "") || /elevation|dem:|contour/i.test(message)) {
             setTerrainAvailability(false, false, "Terrain could not be rendered. Check Map Settings.");
             for (const id of ["terrain-hillshade", "terrain-contour-lines", "terrain-contour-labels"]) if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "none");
