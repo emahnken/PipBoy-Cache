@@ -136,3 +136,15 @@ selected base map `filenames` through the shared map job and cancellation state.
 `POST /api/maps/obstacles/remove` removes companions and requires an admin
 password. Removing a map also removes its obstacles companion. Runtime
 `state.json` includes `obstacle_files` and `obstacles_source` from `maps_status()`.
+
+
+## Power lines companions
+
+For `state-arizona.pmtiles`, power lines are stored in
+`<maps_root>/overlays/state-arizona.powerlines.geojson`. The source is U.S.
+Electric Power Transmission Lines, U.S. Government / HIFLD, archived with data
+as of September 30, 2024, hosted by Esri's U.S. Federal Datasets service.
+Only the map's bounding box is requested, in pages. Removing a map also removes
+its power lines file. `PREPPERCACHE_MAP_POWERLINES_SOURCE` overrides the HTTPS
+source. The `/api/maps/powerlines` catalog and job routes share map job state;
+`/api/maps/powerlines/remove` requires an admin password.

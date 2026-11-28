@@ -382,6 +382,9 @@
         <div class="field"><label><input id="layer-grid" type="checkbox">MGRS grid</label></div>
         <div class="field"><label><input id="layer-obstacles" type="checkbox" checked>Towers and obstacles</label></div>
         <div class="field"><label><input id="layer-flow" type="checkbox" checked>River direction</label></div>
+        <div class="field"><label><input id="layer-trails" type="checkbox" checked>Trails</label></div>
+        <div class="field"><label><input id="layer-powerlines" type="checkbox" checked>Power lines</label></div>
+        <p id="powerlines-note" class="muted" hidden>Power lines are not installed for this map. Add them in Settings, under Maps.</p>
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
@@ -460,10 +463,10 @@
     let preferredBrowseMode = "region";
     let preferredMapPackage = "";
 
-    const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, units: "m" };
+    const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, trails: true, powerlines: true, units: "m" };
     try {
       const stored = JSON.parse(localStorage.getItem("pipboy-map-layers") || "{}");
-      for (const key of ["hillshade", "contours", "grid", "obstacles", "flow"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
+      for (const key of ["hillshade", "contours", "grid", "obstacles", "flow", "trails", "powerlines"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
       if (stored?.units === "ft") layerPreferences.units = "ft";
     } catch (_error) { /* Keep defaults when storage is unavailable. */ }
     function emptyGrid() { return { type: "FeatureCollection", features: [] }; }
@@ -475,9 +478,9 @@
       // The map style (light or dark) is chosen separately from the page
       // appearance, so overlay contrast has to suit the map underneath.
       if (["dark", "black"].includes(currentMapFlavor)) {
-        return { flow: "#8ed3ff", obstacle: "#ffd1a0", line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
+        return { trail: "#ffb37a", track: "#d8c3a0", power: "#c9a6ff", flow: "#8ed3ff", obstacle: "#ffd1a0", line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
       }
-      return { flow: "#154e75", obstacle: "#8c2424", line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
+      return { trail: "#8a3b12", track: "#5c4a32", power: "#5b2a86", flow: "#154e75", obstacle: "#8c2424", line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
     }
     function darkenColor(color, factor) {
       try {
@@ -521,6 +524,26 @@
       note.hidden = available && !problem;
       note.textContent = problem || "Towers and obstacles are not installed for this map. Add them in Settings, under Maps.";
     }
+    function setPowerlineAvailability(available, problem = "") {
+      document.getElementById("layer-powerlines").disabled = !available;
+      const note = document.getElementById("powerlines-note");
+      note.hidden = available && !problem;
+      note.textContent = problem || "Power lines are not installed for this map. Add them in Settings, under Maps.";
+    }
+    function powerlinePopup(map, event) {
+      const feature = event.features?.[0];
+      if (!feature) return;
+      const p = feature.properties || {}, root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const node = document.createElement(tag); node.textContent = text; node.className = className; root.append(node); };
+      row("Power line", "strong");
+      row(`Voltage: ${typeof p.voltage_kv === "number" && Number.isFinite(p.voltage_kv) ? p.voltage_kv.toLocaleString("en-US") + " kV" : "Unknown"}`);
+      if (p.owner) row(`Owner: ${p.owner}`);
+      if (p.sub_1 && p.sub_2) row(`Between: ${p.sub_1} and ${p.sub_2}`);
+      else if (p.sub_1 || p.sub_2) row(`Substation: ${p.sub_1 || p.sub_2}`);
+      if (p.kind) row(`Type: ${String(p.kind).split(";").map((part, index) => index === 0 ? part.trim() : part.trim().toLowerCase()).join(", ")}`);
+      row("Source: U.S. Electric Power Transmission Lines (HIFLD), 2024", "p", "muted");
+      new maplibregl.Popup().setLngLat(event.lngLat).setDOMContent(root).addTo(map);
+    }
     function obstaclePopup(map, event) {
       const feature = event.features?.[0];
       if (!feature) return;
@@ -541,14 +564,14 @@
       while (Math.abs(event.lngLat.lng - coordinates[0]) > 180) coordinates[0] += event.lngLat.lng > coordinates[0] ? 360 : -360;
       new maplibregl.Popup().setLngLat(coordinates).setDOMContent(root).addTo(map);
     }
-    for (const key of ["obstacles", "flow"]) {
+    for (const key of ["obstacles", "flow", "trails", "powerlines"]) {
       const control = document.getElementById(`layer-${key}`);
       control.checked = layerPreferences[key];
       control.addEventListener("change", () => {
         layerPreferences[key] = control.checked;
         saveLayerPreferences();
         for (const layer of mapInstance?.getStyle()?.layers || []) {
-          if (layer.id.startsWith(key === "flow" ? "flow-arrows" : "obstacle-")) mapInstance.setLayoutProperty(layer.id, "visibility", control.checked ? "visible" : "none");
+          if (layer.id.startsWith(({ flow: "flow-arrows", obstacles: "obstacle-", trails: "trail-", powerlines: "powerline-" })[key])) mapInstance.setLayoutProperty(layer.id, "visibility", control.checked ? "visible" : "none");
         }
       });
     }
@@ -756,7 +779,7 @@
     }
 
     function librarySignature(state) {
-      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files, state?.obstacle_files || {}]);
+      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files, state?.obstacle_files || {}, state?.powerline_files || {}]);
     }
 
     function isUsableBounds(header) {
@@ -818,6 +841,60 @@
     }
 
     async function addOptionalOverlays(archives, state, sources, layers, colors) {
+      const lineLayers = [];
+      archives.forEach((_archive, index) => {
+        const suffix = archives.length > 1 ? `-archive-${index}` : "";
+        const source = `archive-${index}`, visibility = layerPreferences.trails ? "visible" : "none";
+        const paths = ["all", ["==", ["get", "kind"], "path"], ["!", ["in", ["get", "kind_detail"], ["literal", ["sidewalk", "crossing"]]]]];
+        for (const [id, detail, color, width, dash] of [
+          ["trail-tracks", ["==", ["get", "kind_detail"], "track"], colors.track, 1.2, [4, 1.5]],
+          ["trail-lines", ["!=", ["get", "kind_detail"], "track"], colors.trail, 1.1, [2, 1.5]]
+        ]) {
+          const base = { type: "line", source, "source-layer": "roads", minzoom: 11, filter: ["all", paths, detail], layout: { visibility, "line-cap": "round" } };
+          lineLayers.push({ ...base, id: id + "-casing" + suffix, paint: { "line-color": colors.halo, "line-width": ["interpolate", ["linear"], ["zoom"], 12, width + 1.2, 16, width * 2 + 1.2], "line-opacity": 0.55 } });
+          lineLayers.push({ ...base, id: id + suffix, paint: { "line-color": color, "line-width": ["interpolate", ["linear"], ["zoom"], 12, width, 16, width * 2], "line-dasharray": dash } });
+        }
+        layers.push({ id: "trail-labels" + suffix, type: "symbol", source, "source-layer": "roads", minzoom: 13, filter: paths,
+          layout: { visibility, "symbol-placement": "line", "symbol-spacing": 300, "text-field": ["coalesce", ["get", "name"], ["get", "ref"], ""], "text-font": ["Noto Sans Medium"], "text-size": 11 },
+          paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
+      });
+      const powerResults = await Promise.allSettled(archives.map(async ({ filename }, index) => {
+        if (!Object.hasOwn(state?.powerline_files || {}, filename)) return null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+          const response = await fetch("/pmtiles/overlays/" + encodeURIComponent(filename.replace(/\.pmtiles$/i, "") + ".powerlines.geojson"), { signal: controller.signal });
+          if (!response.ok) throw new Error("Power line file could not be opened");
+          const data = await response.json();
+          const validLine = line => Array.isArray(line) && line.length >= 2 && line.every(point => Array.isArray(point) && point.length >= 2 && point.slice(0, 2).every(Number.isFinite));
+          if (data?.type !== "FeatureCollection" || !Array.isArray(data.features) || data.features.some(feature => {
+            const geometry = feature?.geometry;
+            if (feature?.type !== "Feature") return true;
+            if (geometry?.type === "LineString") return !validLine(geometry.coordinates);
+            if (geometry?.type === "MultiLineString") return !Array.isArray(geometry.coordinates) || !geometry.coordinates.length || !geometry.coordinates.every(validLine);
+            return true;
+          })) throw new Error("Invalid power line data");
+          return { data, index };
+        } finally { clearTimeout(timeout); }
+      }));
+      const powerInstalled = powerResults.flatMap(result => result.status === "fulfilled" && result.value ? [result.value] : []);
+      setPowerlineAvailability(archives.some(({ filename }) => Object.hasOwn(state?.powerline_files || {}, filename)), powerResults.some(result => result.status === "rejected") ? "Some power lines could not be opened. Check Settings, under Maps." : "");
+      for (const { data, index } of powerInstalled) {
+        const suffix = archives.length > 1 ? `-archive-${index}` : "";
+        const source = "powerlines" + suffix, visibility = layerPreferences.powerlines ? "visible" : "none";
+        sources[source] = { type: "geojson", data, attribution: "U.S. Electric Power Transmission Lines (HIFLD)" };
+        const voltage = ["coalesce", ["get", "voltage_kv"], 0];
+        const width = ["interpolate", ["linear"], ["zoom"], 6, ["step", voltage, 1, 100, 1.8, 300, 2.8], 14, ["step", voltage, 1.3, 100, 2.3, 300, 3.5]];
+        const base = { type: "line", source, minzoom: 6, layout: { visibility, "line-cap": "round" } };
+        lineLayers.push({ ...base, id: "powerline-casing" + suffix, paint: { "line-color": colors.halo, "line-width": ["interpolate", ["linear"], ["zoom"], 6, ["step", voltage, 2.2, 100, 3, 300, 4], 14, ["step", voltage, 2.5, 100, 3.5, 300, 4.7]], "line-opacity": 0.6 } });
+        lineLayers.push({ ...base, id: "powerline-lines" + suffix, paint: { "line-color": colors.power, "line-width": width } });
+        layers.push({ id: "powerline-labels" + suffix, type: "symbol", source, minzoom: 11,
+          layout: { visibility, "symbol-placement": "line", "symbol-spacing": 350, "text-field": ["case", ["!=", ["get", "voltage_kv"], null], ["concat", ["number-format", voltage, { "locale": "en-US", "max-fraction-digits": 1 }], " kV"], ""], "text-font": ["Noto Sans Medium"], "text-size": 11 },
+          paint: { "text-color": colors.power, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
+      }
+      // Place the new lines next to the grid, above terrain and roads, below symbols.
+      const lineInsertion = layers.findIndex(layer => layer.type === "symbol");
+      layers.splice(lineInsertion < 0 ? layers.length : lineInsertion, 0, ...lineLayers);
       const tallKinds = ["TOWER", "T-L TWR", "WINDMILL", "STACK", "CATENARY", "NAVAID"];
       const tall = ["in", ["get", "kind"], ["literal", tallKinds]];
       const results = await Promise.allSettled(archives.map(async ({ filename }, index) => {
@@ -836,10 +913,10 @@
       setObstacleAvailability(installed.length > 0, results.some(result => result.status === "rejected") ? "Some towers and obstacles could not be opened. Check Settings, under Maps." : "");
       archives.forEach((_archive, index) => {
         const suffix = archives.length > 1 ? `-archive-${index}` : "";
-        for (const [kind, zoom, id] of [["river", 9, "flow-arrows"], ["canal", 12, "flow-arrows-canals"], ["stream", 13, "flow-arrows-streams"]]) {
+        for (const [kind, zoom, id] of [["river", 9, "flow-arrows"], ["canal", 12, "flow-arrows-canals"], ["stream", 14, "flow-arrows-streams"]]) {
           layers.push({ id: id + suffix, type: "symbol", source: `archive-${index}`, "source-layer": "water", minzoom: zoom,
             filter: ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], kind]],
-            layout: { visibility: layerPreferences.flow ? "visible" : "none", "symbol-placement": "line", "symbol-spacing": 140, "icon-image": "flow-arrow", "icon-rotation-alignment": "map", "icon-allow-overlap": false, "icon-padding": 2, "icon-size": ["interpolate", ["linear"], ["zoom"], 9, 0.5, 14, 0.8] } });
+            layout: { visibility: layerPreferences.flow ? "visible" : "none", "symbol-placement": "line", "symbol-spacing": kind === "stream" ? 300 : 140, "icon-image": "flow-arrow", "icon-rotation-alignment": "map", "icon-allow-overlap": false, "icon-padding": 2, "icon-size": ["interpolate", ["linear"], ["zoom"], 9, 0.5, 14, 0.8] } });
         }
       });
       for (const { data, index } of installed) {
@@ -994,6 +1071,11 @@
           map.on("mouseenter", layer.id, () => { map.getCanvas().style.cursor = "pointer"; });
           map.on("mouseleave", layer.id, () => { map.getCanvas().style.cursor = ""; });
         }
+        for (const layer of layers.filter(layer => layer.id.startsWith("powerline-lines"))) {
+          map.on("click", layer.id, event => powerlinePopup(map, event));
+          map.on("mouseenter", layer.id, () => { map.getCanvas().style.cursor = "pointer"; });
+          map.on("mouseleave", layer.id, () => { map.getCanvas().style.cursor = ""; });
+        }
         map.demSource = demSource;
         map.on("load", () => { rebuildContours(map); updateGrid(map); });
         map.on("move", () => updateCameraControls(map));
@@ -1018,6 +1100,10 @@
 
         map.on("error", (event) => {
           const message = event.error?.message || "MapLibre could not render the selected map.";
+          if (/^powerlines(?:-|$)/.test(event.sourceId || "")) {
+            setPowerlineAvailability(true, "Power lines could not be rendered. Check Settings, under Maps.");
+            return;
+          }
           if (/^obstacles(?:-|$)/.test(event.sourceId || "")) {
             setObstacleAvailability(false, "Towers and obstacles could not be rendered. Check Settings, under Maps.");
             return;

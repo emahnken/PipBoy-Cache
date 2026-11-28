@@ -2203,6 +2203,16 @@
           </div>
           <p class="status" id="obstacles-status" role="status"></p>
         </section>
+        <section class="card hidden" id="powerlines-card" aria-labelledby="powerlines-heading">
+          <h2 id="powerlines-heading">Power lines</h2>
+          <p class="muted">Adds high-voltage power lines to the offline map, with voltage, owner and the substations at each end where known. The data is the U.S. Electric Power Transmission Lines layer (U.S. Government, HIFLD), archived with data as of September 30, 2024, so newer lines are missing. Only the area of each selected map is downloaded, it needs an internet connection, and the file kept for each map is small (Arizona is about 1 MB). Trails need no download; turn them on in the map's Map layers card.</p>
+          <div id="powerlines-map-list" class="log-panel muted">Checking power lines...</div>
+          <div class="actions">
+            <button class="button" id="powerlines-install-button" type="button" disabled>Add power lines</button>
+            <button class="button" id="powerlines-remove-button" type="button" disabled>Remove power lines</button>
+          </div>
+          <p class="status" id="powerlines-status" role="status"></p>
+        </section>
         <section class="card hidden" id="add-maps-card">
           <h2>Add Maps</h2>
           <div class="field">
@@ -3697,7 +3707,7 @@
           ...options,
           signal: controller.signal
         });
-        const payload = response.status === 404 && ["/api/maps/terrain", "/api/maps/obstacles"].includes(url) ? {} : await response.json();
+        const payload = response.status === 404 && ["/api/maps/terrain", "/api/maps/obstacles", "/api/maps/powerlines"].includes(url) ? {} : await response.json();
         handleAdminPasswordRequired(payload);
         if (response.status === 401 && !url.startsWith("/api/admin/")) checkAdminSession();
         return { response, payload };
@@ -5252,6 +5262,93 @@
     document.getElementById("obstacles-install-button").addEventListener("click", () => changeSelectedObstacles());
     document.getElementById("obstacles-remove-button").addEventListener("click", () => changeSelectedObstacles(true));
 
+    let powerlineMaps = [];
+    let powerlinesBusy = false;
+
+    function updatePowerlinesButtons() {
+      const selected = selectedMapFiles("powerlines-map-checkbox");
+      const busy = powerlinesBusy || mapJobRunning;
+      document.getElementById("powerlines-install-button").disabled = busy || !powerlineMaps.some((map) => selected.has(map.filename) && !map.powerlines_installed);
+      document.getElementById("powerlines-remove-button").disabled = busy || !powerlineMaps.some((map) => selected.has(map.filename) && map.powerlines_installed);
+      document.querySelectorAll(".powerlines-map-checkbox").forEach((box) => { box.disabled = busy; });
+    }
+
+    async function loadPowerlinesCatalog() {
+      const card = document.getElementById("powerlines-card");
+      try {
+        const { response, payload } = await fetchJsonWithTimeout("/api/maps/powerlines");
+        if (response.status === 404) {
+          powerlineMaps = [];
+          card.classList.add("hidden");
+          updatePowerlinesButtons();
+          return;
+        }
+        if (!response.ok) throw new Error(payload.error || "Unable to load power lines status.");
+        powerlineMaps = payload.maps || [];
+        const selected = selectedMapFiles("powerlines-map-checkbox");
+        document.getElementById("powerlines-map-list").innerHTML = powerlineMaps.map((map, index) => `
+          <label class="zim-entry" for="powerlines-map-${index}">
+            <input id="powerlines-map-${index}" class="powerlines-map-checkbox" type="checkbox" value="${escapeHtml(map.filename)}" ${selected.has(map.filename) ? "checked" : ""}>
+            <span class="zim-entry-body">
+              <span class="zim-entry-title">${escapeHtml(friendlyMapTitle(map.filename))}</span>
+              <span class="zim-entry-desc">${map.powerlines_installed ? `Installed · ${Number(map.powerlines_count || 0).toLocaleString()} lines · ${escapeHtml(formatBytes(map.powerlines_size_bytes))}` : "Not installed"}</span>
+            </span>
+          </label>`).join("") || "Install a map first, then add power lines for it.";
+        card.classList.remove("hidden");
+      } catch (error) {
+        powerlineMaps = [];
+        card.classList.remove("hidden");
+        document.getElementById("powerlines-map-list").textContent = "Power lines status unavailable.";
+        document.getElementById("powerlines-status").textContent = error.message;
+      }
+      updatePowerlinesButtons();
+    }
+
+    async function changeSelectedPowerlines(remove = false) {
+      if (powerlinesBusy || mapJobRunning) return;
+      const selected = selectedMapFiles("powerlines-map-checkbox");
+      const filenames = powerlineMaps.filter((map) => selected.has(map.filename) && Boolean(map.powerlines_installed) === remove).map((map) => map.filename);
+      if (!filenames.length) return;
+      const status = document.getElementById("powerlines-status");
+      if (remove && !window.confirm(`Remove power lines for the selected maps?\n\n${filenames.map(friendlyMapTitle).join("\n")}`)) {
+        status.textContent = "Power lines removal canceled.";
+        return;
+      }
+      const button = document.getElementById(remove ? "powerlines-remove-button" : "powerlines-install-button");
+      powerlinesBusy = true;
+      button.textContent = remove ? "Removing..." : "Starting...";
+      updatePowerlinesButtons();
+      status.textContent = "";
+      try {
+        const { response, payload } = await fetchJsonWithTimeout(remove ? "/api/maps/powerlines/remove" : "/api/maps/powerlines", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames })
+        }, 10000);
+        if (!response.ok) throw new Error(payload.error || "Unable to update power lines.");
+        if (remove) {
+          currentMaps = payload;
+          renderMapsState(payload);
+          renderMapsStorage(payload);
+          status.textContent = "Removed power lines for the selected maps.";
+          await loadPowerlinesCatalog();
+        } else {
+          renderMapSyncState(payload);
+          updatePolling();
+          status.textContent = "Adding power lines. Follow progress in Map Jobs.";
+        }
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        powerlinesBusy = false;
+        button.textContent = remove ? "Remove power lines" : "Add power lines";
+        updatePowerlinesButtons();
+      }
+    }
+
+    document.getElementById("powerlines-map-list").addEventListener("change", updatePowerlinesButtons);
+    document.getElementById("powerlines-install-button").addEventListener("click", () => changeSelectedPowerlines());
+    document.getElementById("powerlines-remove-button").addEventListener("click", () => changeSelectedPowerlines(true));
+
     async function loadMapsPanelData() {
       loadCountryMapCatalog();
       loadRegionalMapCatalog();
@@ -5325,6 +5422,7 @@
     function renderMapsState(maps, note = "") {
       loadTerrainCatalog();
       loadObstaclesCatalog();
+      loadPowerlinesCatalog();
       populateInstallTargetSelect("maps-install-target", maps.install_destinations || [], maps.install_dir || "");
       document.getElementById("active-map-file").textContent =
         `Active map: ${maps.state_regions?.[maps.active_file]?.title || friendlyMapTitle(maps.active_file)}`;
@@ -5429,8 +5527,9 @@
       const wasRunning = latestMapJob?.status === "running";
       const terrain = state.operation === "terrain";
       const obstacles = state.operation === "obstacles";
-      const overlay = terrain || obstacles;
-      const overlayTitle = obstacles ? "towers and obstacles" : "terrain";
+      const powerlines = state.operation === "powerlines";
+      const overlay = terrain || obstacles || powerlines;
+      const overlayTitle = powerlines ? "power lines" : obstacles ? "towers and obstacles" : "terrain";
       latestMapJob = state;
       const countries = state.operation === "countries";
       const building = state.operation === "build";
@@ -5491,7 +5590,7 @@
       const cancelButton = document.getElementById("cancel-map-build");
       cancelButton.classList.toggle("hidden", !running || !extracting);
       cancelButton.disabled = Boolean(state.cancel_requested);
-      cancelButton.textContent = obstacles ? "Cancel Towers and Obstacles" : terrain ? "Cancel Terrain" : "Cancel Install";
+      cancelButton.textContent = powerlines ? "Cancel Power Lines" : obstacles ? "Cancel Towers and Obstacles" : terrain ? "Cancel Terrain" : "Cancel Install";
       if (mapJobRunning !== running) {
         mapJobRunning = running;
         renderCountryMapPicker();
@@ -5499,10 +5598,13 @@
       }
       updateTerrainButtons();
       updateObstaclesButtons();
+      updatePowerlinesButtons();
       if (wasRunning && !running) {
         loadTerrainCatalog();
         loadObstaclesCatalog();
+        loadPowerlinesCatalog();
       }
+      if (powerlines && !running) document.getElementById("powerlines-status").textContent = mapSummaryText;
       if (obstacles && !running) document.getElementById("obstacles-status").textContent = mapSummaryText;
       if (terrain && !running) document.getElementById("terrain-status").textContent = mapSummaryText;
       if (countries) {
@@ -5816,7 +5918,7 @@
         renderMapSyncState(payload);
         if (payload.status !== "running" && currentPanel === "maps") {
           const note = document.getElementById("maps-status-note");
-          const extracted = ["build", "countries", "regions", "terrain", "obstacles"].includes(payload.operation);
+          const extracted = ["build", "countries", "regions", "terrain", "obstacles", "powerlines"].includes(payload.operation);
           if (extracted && payload.finished_at && refreshedMapBuild !== payload.finished_at) {
             refreshedMapBuild = payload.finished_at;
             await Promise.all([refreshMapsList(), loadCountryMapCatalog(), loadRegionalMapCatalog()]);
