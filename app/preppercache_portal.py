@@ -40,7 +40,12 @@ MAP_OBSTACLES_MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 MAP_POWERLINES_SOURCE_DEFAULT = "https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/US_Electric_Power_Transmission_Lines/FeatureServer/0"
 MAP_POWERLINES_PAGE_SIZE = 1000
 MAP_POWERLINES_MAX_FEATURES = 200000
-MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions", "terrain", "obstacles", "powerlines"}
+MAP_FLOODZONES_SOURCE_DEFAULT = "https://hazards.fema.gov/arcgis/rest/services/public/NFHL/MapServer/28"
+MAP_FLOODZONES_PAGE_SIZE = 1000
+MAP_FLOODZONES_MAX_FEATURES = 400000
+MAP_FLOODZONES_SIMPLIFY_DEGREES = 0.0003
+MAP_FLOODZONES_RETRY_SECONDS = 5
+MAP_EXTRACTION_OPERATIONS = {"build", "countries", "regions", "terrain", "obstacles", "powerlines", "floodzones"}
 PROTOMAPS_DAILY_ROOT = "https://build.protomaps.com/"
 
 APPLY_LOG_MAX_BYTES = 5 * 1024 * 1024
@@ -372,6 +377,91 @@ def inspect_powerlines_file(path: Path) -> dict:
     return inspect_obstacles_file(path)
 
 
+def floodzones_count_url(source, bounds) -> str:
+    return source.rstrip("/") + "/query?" + parse.urlencode({
+        "where": "SFHA_TF='T' OR ZONE_SUBTY LIKE '0.2 PCT%'",
+        "geometry": ",".join(str(v) for v in bounds), "geometryType": "esriGeometryEnvelope",
+        "inSR": 4326, "spatialRel": "esriSpatialRelIntersects", "returnCountOnly": "true", "f": "json"})
+
+
+def floodzones_query_url(source, bounds, offset, page_size) -> str:
+    params = dict(parse.parse_qsl(parse.urlsplit(floodzones_count_url(source, bounds)).query))
+    params.pop("returnCountOnly")
+    params.update(outFields="FLD_ZONE,ZONE_SUBTY,SFHA_TF,STATIC_BFE,DEPTH", outSR=4326,
+                  maxAllowableOffset=MAP_FLOODZONES_SIMPLIFY_DEGREES, geometryPrecision=5,
+                  orderByFields="OBJECTID", resultOffset=offset, resultRecordCount=page_size, f="geojson")
+    return source.rstrip("/") + "/query?" + parse.urlencode(params)
+
+
+def floodzones_from_features(features) -> list:
+    result = []
+    if not isinstance(features, list):
+        return result
+    for feature in features:
+        try:
+            geometry = feature["geometry"]
+            kind = geometry["type"]
+            if kind not in {"Polygon", "MultiPolygon"}:
+                continue
+            polygons = [geometry["coordinates"]] if kind == "Polygon" else geometry["coordinates"]
+            if not isinstance(polygons, list):
+                continue
+            normalized = []
+            for polygon in polygons:
+                if not isinstance(polygon, list):
+                    raise ValueError("Invalid polygon")
+                rings = []
+                for ring in polygon:
+                    if not isinstance(ring, list):
+                        raise ValueError("Invalid ring")
+                    points = []
+                    for point in ring:
+                        if not isinstance(point, (list, tuple)) or len(point) < 2 or any(
+                                isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v)
+                                for v in point[:2]):
+                            raise ValueError("Invalid point")
+                        points.append([round(v, 5) for v in point[:2]])
+                    rings.append(points)
+                if rings and len(rings[0]) >= 4:
+                    normalized.append([rings[0]] + [ring for ring in rings[1:] if len(ring) >= 4])
+            if not normalized:
+                continue
+            props = feature.get("properties") or {}
+            zone = props.get("FLD_ZONE")
+            subtype = str(props.get("ZONE_SUBTY") or "").upper()
+            properties = {"zone": "" if zone is None else str(zone).strip(),
+                          "kind": "floodway" if "FLOODWAY" in subtype else "high" if props.get("SFHA_TF") == "T" else "moderate"}
+            for source_key, key in (("STATIC_BFE", "bfe_ft"), ("DEPTH", "depth_ft")):
+                value = props.get(source_key)
+                if not isinstance(value, bool) and isinstance(value, (int, float)) and math.isfinite(value) and value > -9000:
+                    properties[key] = int(value) if value == int(value) else value
+            result.append({"type": "Feature", "geometry": {"type": kind,
+                "coordinates": normalized[0] if kind == "Polygon" else normalized}, "properties": properties})
+        except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+            continue
+    return result
+
+
+def inspect_floodzones_file(path) -> dict:
+    info = {"valid": False, "size_bytes": 0, "count": 0, "error": "File not found"}
+    try:
+        path = Path(path)
+        if not path.is_file():
+            return info
+        info["size_bytes"] = path.stat().st_size
+        with path.open("rb") as handle:
+            start = handle.read(64)
+            handle.seek(max(0, info["size_bytes"] - 64))
+            end = handle.read(64)
+        match = re.search(rb'\],"count":([0-9]+)}\s*$', end)
+        if not start.startswith(b'{"type":"FeatureCollection","features":[') or not match:
+            raise ValueError("Invalid flood zones file header or trailing count.")
+        info.update(valid=True, count=int(match.group(1)), error="")
+    except Exception as exc:
+        info["error"] = str(exc)
+    return info
+
+
 def terrain_extract_command(binary: str, source: str, output: Path, bounds: list[float],
                             region_file: Path | None = None) -> list[str]:
     area = "--region=" + str(region_file) if region_file is not None else "--bbox=" + ",".join(str(v) for v in bounds)
@@ -506,7 +596,7 @@ RISKY_POST_PATHS = frozenset({
     "/api/system/storage/prepare", "/api/system/storage/rename", "/api/files/transfer",
     "/api/files/zim-import", "/api/content/remove", "/api/maps/remove", "/api/content/upload",
     "/api/files/copy", "/api/files/move", "/api/files/rename", "/api/files/delete", "/api/files/mkdir",
-    "/api/content/set", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove",
+    "/api/content/set", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove", "/api/maps/floodzones/remove",
 })
 
 
@@ -1444,6 +1534,58 @@ class PortalState:
         self.write_maps_runtime_config()
         return self.maps_status()
 
+    def floodzones_source(self) -> str:
+        return self.maps_env().get("PREPPERCACHE_MAP_FLOODZONES_SOURCE", "").strip() or MAP_FLOODZONES_SOURCE_DEFAULT
+
+    def floodzone_files(self) -> dict:
+        root = self.obstacles_root()
+        if not root.is_dir():
+            return {}
+        suffix = ".floodzones.geojson"
+        return {path.name[:-len(suffix)] + ".pmtiles": details["size_bytes"] for path in sorted(root.iterdir())
+                if path.name.endswith(suffix) and (details := inspect_floodzones_file(path))["valid"]}
+
+    def floodzones_catalog(self) -> dict:
+        files = self.floodzone_files()
+        return {"source": self.floodzones_source(), "maps": [
+            {"filename": name, "size_bytes": (self.maps_root() / name).stat().st_size,
+             "floodzones_installed": name in files, "floodzones_size_bytes": files.get(name, 0),
+             "floodzones_count": inspect_floodzones_file(self.obstacles_root() / (name[:-8] + ".floodzones.geojson"))["count"]}
+            for name in sorted(self.list_pmtiles_packages(valid_only=True))]}
+
+    def start_floodzone_builds(self, payload: dict) -> dict:
+        names = payload.get("filenames") if isinstance(payload, dict) else None
+        if not isinstance(names, list) or not names or any(not isinstance(name, str) for name in names):
+            raise ValueError("Select at least one installed map.")
+        installed = set(self.list_pmtiles_packages(valid_only=True))
+        if any(Path(name).name != name or name not in installed for name in names):
+            raise ValueError("A selected map is not installed.")
+        files = self.floodzone_files()
+        names = [name for name in dict.fromkeys(names) if name not in files]
+        if not names:
+            raise ValueError("Flood zones are already installed for the selected maps.")
+        builds = [MapBuild(name, f"Downloading flood zones for {name}", pmtiles_header_bounds(self.maps_root() / name), 0, None)
+                  for name in names]
+        return self.queue_map_builds(builds, "floodzones")
+
+    def _remove_floodzones_companion(self, name: str) -> None:
+        path = self.obstacles_root() / (name[:-8] + ".floodzones.geojson")
+        if path.is_file() or path.is_symlink():
+            path.unlink(missing_ok=True)
+
+    def remove_floodzones(self, filenames: list[str]) -> dict:
+        if not isinstance(filenames, list) or not filenames:
+            raise ValueError("No flood zone files selected")
+        names = {name for name in filenames if isinstance(name, str) and Path(name).name == name
+                 and name.endswith(".pmtiles") and ((self.obstacles_root() / (name[:-8] + ".floodzones.geojson")).is_file()
+                 or (self.obstacles_root() / (name[:-8] + ".floodzones.geojson")).is_symlink())}
+        if not names:
+            raise ValueError("Selected flood zone files were not found")
+        for name in names:
+            self._remove_floodzones_companion(name)
+        self.write_maps_runtime_config()
+        return self.maps_status()
+
     def active_pmtiles_file(self) -> str:
         env = self.maps_env()
         return env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
@@ -1542,6 +1684,8 @@ class PortalState:
             "obstacles_source": self.obstacles_source(),
             "powerline_files": self.powerline_files(),
             "powerlines_source": self.powerlines_source(),
+            "floodzone_files": self.floodzone_files(),
+            "floodzones_source": self.floodzones_source(),
             "inventory": inventory,
             "flavor": env.get("PREPPERCACHE_MAP_STYLE_FLAVOR", "light"),
             "language": env.get("PREPPERCACHE_MAP_LANGUAGE", "en"),
@@ -2430,6 +2574,7 @@ class PortalState:
             self._remove_terrain_companion(name)
             self._remove_obstacles_companion(name)
             self._remove_powerlines_companion(name)
+            self._remove_floodzones_companion(name)
             path = root / name
             if path.is_symlink():
                 self.remove_managed_linked_content("maps", root, {name})
@@ -2625,12 +2770,12 @@ class PortalState:
         return self.queue_map_builds(builds, "regions")
 
     def queue_map_builds(self, builds: list[MapBuild], operation: str) -> dict:
-        source = self.powerlines_source() if operation == "powerlines" else self.obstacles_source() if operation == "obstacles" else (
+        source = self.floodzones_source() if operation == "floodzones" else self.powerlines_source() if operation == "powerlines" else self.obstacles_source() if operation == "obstacles" else (
             self.terrain_source() if operation == "terrain" else self.map_build_source())
-        if operation in {"obstacles", "powerlines"}:
+        if operation in {"obstacles", "powerlines", "floodzones"}:
             parsed = urlparse(source)
             if not source.startswith("https://") or not parsed.hostname or parsed.username or parsed.password:
-                raise RuntimeError(f"The {'power line' if operation == 'powerlines' else 'obstacle'} source must be an HTTPS URL without embedded credentials.")
+                raise RuntimeError(f"The {'flood zone' if operation == 'floodzones' else 'power line' if operation == 'powerlines' else 'obstacle'} source must be an HTTPS URL without embedded credentials.")
         elif source.startswith("https://"):
             parsed = urlparse(source)
             if not parsed.hostname or parsed.username or parsed.password or not parsed.path.endswith(".pmtiles"):
@@ -2639,7 +2784,7 @@ class PortalState:
             raise RuntimeError("The local map build source must be an existing absolute PMTiles file path.")
 
         binary = shutil.which("pmtiles")
-        if not binary and operation not in {"obstacles", "powerlines"}:
+        if not binary and operation not in {"obstacles", "powerlines", "floodzones"}:
             raise RuntimeError("Install the Protomaps pmtiles CLI on the server to build maps.")
 
         with self.apply_lock, self.map_sync_lock:
@@ -2655,10 +2800,10 @@ class PortalState:
             if operation == "terrain":
                 root = root / "terrain"
                 canonical_root = canonical_root / "terrain"
-            if operation in {"obstacles", "powerlines"}:
+            if operation in {"obstacles", "powerlines", "floodzones"}:
                 root = canonical_root = self.obstacles_root()
             for build in builds:
-                filename = build.filename[:-8] + f".{operation}.geojson" if operation in {"obstacles", "powerlines"} else build.filename
+                filename = build.filename[:-8] + f".{operation}.geojson" if operation in {"obstacles", "powerlines", "floodzones"} else build.filename
                 if any(path.exists() or path.is_symlink() for path in (root / filename, canonical_root / filename)):
                     raise ValueError(f"A map named {filename} already exists.")
 
@@ -2673,7 +2818,7 @@ class PortalState:
                 "completed_files": [], "failed_files": [], "current_log_offset": 0,
             })
             self.map_sync_thread = threading.Thread(
-                target=self.run_powerline_builds if operation == "powerlines" else self.run_obstacle_builds if operation == "obstacles" else self.run_map_builds,
+                target=self.run_floodzone_builds if operation == "floodzones" else self.run_powerline_builds if operation == "powerlines" else self.run_obstacle_builds if operation == "obstacles" else self.run_map_builds,
                 args=(binary, source, builds, root, canonical_root),
                 kwargs={"check_coverage": operation in {"countries", "regions"} and bool(source),
                         "terrain": operation == "terrain"},
@@ -2882,6 +3027,120 @@ class PortalState:
                 "completed_files": completed, "failed_files": failed,
                 "progress_percent": (len(completed) + len(failed)) * 100 // len(builds),
             })
+
+    def run_floodzone_builds(self, binary, source, builds, root, canonical_root, **kwargs) -> None:
+        completed = []
+        failure = self.extract_floodzones(source, builds, completed=completed)
+        with self.map_sync_lock:
+            cancelled = self.map_build_cancel.is_set()
+            failed = [{"file": build.filename, "name": build.label, "error": failure}
+                      for build in builds if failure and build.filename not in completed]
+            self.save_map_sync_state({
+                "status": "cancelled" if cancelled else "failed" if failure else "succeeded",
+                "cancel_requested": False, "finished_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "current_file": None, "current_label": None, "error": failure,
+                "completed_files": completed, "failed_files": failed,
+                "progress_percent": (len(completed) + len(failed)) * 100 // len(builds),
+            })
+
+    def extract_floodzones(self, source, builds, *, opener=None, completed=None) -> str | None:
+        completed = [] if completed is None else completed
+        root = self.obstacles_root()
+        try:
+            parsed = urlparse(source)
+            if not source.startswith("https://") or not parsed.hostname or parsed.username or parsed.password:
+                raise ValueError("The flood zone source must be an HTTPS URL without embedded credentials.")
+            root.mkdir(parents=True, exist_ok=True)
+            open_source = opener or (lambda url: request.urlopen(
+                request.Request(url, headers={"User-Agent": "PipBoy-Cache"}), timeout=60))
+
+            def read_json(url):
+                with open_source(url) as response:
+                    raw = response.read(64 * 1024 * 1024 + 1)
+                if len(raw) > 64 * 1024 * 1024:
+                    raise ValueError("The flood zones response exceeds the 64 MiB size limit.")
+                return json.loads(raw)
+
+            with tempfile.TemporaryDirectory(prefix=".preppercache-floodzones-", dir=root) as staging:
+                for index, build in enumerate(builds, 1):
+                    if self.map_build_cancel.is_set():
+                        return None
+                    bounds = pmtiles_header_bounds(self.maps_root() / build.filename)
+                    with self.map_sync_lock:
+                        self.save_map_sync_state({"current_file": build.filename, "current_index": index,
+                            "current_label": f"Downloading flood zones for {build.filename}",
+                            "current_percent": 0, "progress_percent": (index - 1) * 100 // len(builds)})
+                    expected = None
+                    try:
+                        count_data = read_json(floodzones_count_url(source, bounds))
+                        count = count_data.get("count")
+                        if type(count) is int and count >= 0:
+                            expected = count
+                    except Exception:
+                        pass
+                    offset, written = 0, 0
+                    output = Path(staging) / (build.filename[:-8] + ".floodzones.geojson")
+                    with output.open("w", encoding="utf-8") as handle:
+                        handle.write('{"type":"FeatureCollection","features":[')
+                        while True:
+                            if self.map_build_cancel.is_set():
+                                return None
+                            url = floodzones_query_url(source, bounds, offset, MAP_FLOODZONES_PAGE_SIZE)
+                            for attempt in range(3):
+                                try:
+                                    data = read_json(url)
+                                    break
+                                except Exception:
+                                    if attempt == 2:
+                                        raise
+                                    # Short intervals keep cancellation responsive during retry delays.
+                                    for second in range(MAP_FLOODZONES_RETRY_SECONDS):
+                                        if self.map_build_cancel.is_set():
+                                            return None
+                                        time.sleep(1)
+                                    if self.map_build_cancel.is_set():
+                                        return None
+                            if not isinstance(data, dict):
+                                raise ValueError("Expected a flood zones GeoJSON FeatureCollection.")
+                            if "error" in data:
+                                error = data["error"]
+                                message = error.get("message", str(error)) if isinstance(error, dict) else str(error)
+                                raise ValueError("Flood zones server error: " + str(message))
+                            if data.get("type") != "FeatureCollection" or not isinstance(data.get("features"), list):
+                                raise ValueError("Expected a flood zones GeoJSON FeatureCollection: " + str(data.get("message", "invalid features")))
+                            page = data["features"]
+                            offset += len(page)
+                            if offset > MAP_FLOODZONES_MAX_FEATURES:
+                                raise ValueError("Flood zones exceed the maximum feature limit.")
+                            if self.map_build_cancel.is_set():
+                                return None
+                            for feature in floodzones_from_features(page):
+                                if written:
+                                    handle.write(",")
+                                json.dump(feature, handle, separators=(",", ":"))
+                                written += 1
+                            percent = min(99, offset * 100 // (expected or MAP_FLOODZONES_MAX_FEATURES))
+                            with self.map_sync_lock:
+                                self.save_map_sync_state({"current_percent": percent,
+                                    "progress_percent": ((index - 1) * 100 + percent) // len(builds)})
+                            properties = data.get("properties")
+                            exceeded = data.get("exceededTransferLimit") is True or (
+                                isinstance(properties, dict) and properties.get("exceededTransferLimit") is True)
+                            if not page or (len(page) < MAP_FLOODZONES_PAGE_SIZE and not exceeded):
+                                break
+                        handle.write('],"count":' + str(written) + '}')
+                    if self.map_build_cancel.is_set():
+                        return None
+                    output.chmod(0o644)
+                    os.replace(output, root / output.name)
+                    completed.append(build.filename)
+                    self.write_maps_runtime_config()
+                    with self.map_sync_lock:
+                        self.save_map_sync_state({"completed_files": completed, "current_percent": 100,
+                            "progress_percent": index * 100 // len(builds)})
+        except Exception as exc:
+            return str(exc)
+        return None
 
     def extract_powerlines(self, source, builds, *, opener=None, completed=None) -> str | None:
         completed = [] if completed is None else completed
@@ -5348,6 +5607,9 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.portal_state.write_maps_runtime_config()
             self.send_json(self.portal_state.maps_status())
             return
+        if path == "/api/maps/floodzones":
+            self.send_json(self.portal_state.floodzones_catalog())
+            return
         if path == "/api/maps/powerlines":
             self.send_json(self.portal_state.powerlines_catalog())
             return
@@ -5546,9 +5808,10 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(state)
             return
 
-        if self.path in {"/api/maps/remove", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove"}:
+        if self.path in {"/api/maps/remove", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove", "/api/maps/floodzones/remove"}:
             try:
-                state = (self.portal_state.remove_powerlines if self.path == "/api/maps/powerlines/remove" else
+                state = (self.portal_state.remove_floodzones if self.path == "/api/maps/floodzones/remove" else
+                         self.portal_state.remove_powerlines if self.path == "/api/maps/powerlines/remove" else
                          self.portal_state.remove_obstacles if self.path == "/api/maps/obstacles/remove" else
                          self.portal_state.remove_terrain if self.path == "/api/maps/terrain/remove"
                          else self.portal_state.remove_map_packages)(payload.get("filenames", []))
@@ -5558,12 +5821,14 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(state)
             return
 
-        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/terrain", "/api/maps/obstacles", "/api/maps/powerlines", "/api/maps/build/cancel"}:
+        if self.path in {"/api/maps/build", "/api/maps/countries", "/api/maps/regions", "/api/maps/terrain", "/api/maps/obstacles", "/api/maps/powerlines", "/api/maps/floodzones", "/api/maps/build/cancel"}:
             try:
                 if self.path == "/api/maps/build":
                     state = self.portal_state.start_map_build(payload)
                 elif self.path == "/api/maps/countries":
                     state = self.portal_state.start_country_map_builds(payload)
+                elif self.path == "/api/maps/floodzones":
+                    state = self.portal_state.start_floodzone_builds(payload)
                 elif self.path == "/api/maps/powerlines":
                     state = self.portal_state.start_powerline_builds(payload)
                 elif self.path == "/api/maps/obstacles":

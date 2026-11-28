@@ -2213,6 +2213,16 @@
           </div>
           <p class="status" id="powerlines-status" role="status"></p>
         </section>
+        <section class="card hidden" id="floodzones-card" aria-labelledby="floodzones-heading">
+          <h2 id="floodzones-heading">Flood zones</h2>
+          <p class="muted">Adds FEMA flood hazard areas to the offline map: high-risk zones (1% chance of flooding each year, including floodways) and moderate-risk zones (0.2% chance each year). The data is the FEMA National Flood Hazard Layer (U.S. Government). Only the area of each selected map is downloaded, it needs an internet connection, and each state takes a minute or two and about 20 MB. FEMA has not mapped every area, so a place with no shading is not necessarily safe. The layer is off until you turn it on in the map's Map layers card.</p>
+          <div id="floodzones-map-list" class="log-panel muted">Checking flood zones...</div>
+          <div class="actions">
+            <button class="button" id="floodzones-install-button" type="button" disabled>Add flood zones</button>
+            <button class="button" id="floodzones-remove-button" type="button" disabled>Remove flood zones</button>
+          </div>
+          <p class="status" id="floodzones-status" role="status"></p>
+        </section>
         <section class="card hidden" id="add-maps-card">
           <h2>Add Maps</h2>
           <div class="field">
@@ -3707,7 +3717,7 @@
           ...options,
           signal: controller.signal
         });
-        const payload = response.status === 404 && ["/api/maps/terrain", "/api/maps/obstacles", "/api/maps/powerlines"].includes(url) ? {} : await response.json();
+        const payload = response.status === 404 && ["/api/maps/terrain", "/api/maps/obstacles", "/api/maps/powerlines", "/api/maps/floodzones"].includes(url) ? {} : await response.json();
         handleAdminPasswordRequired(payload);
         if (response.status === 401 && !url.startsWith("/api/admin/")) checkAdminSession();
         return { response, payload };
@@ -5349,6 +5359,93 @@
     document.getElementById("powerlines-install-button").addEventListener("click", () => changeSelectedPowerlines());
     document.getElementById("powerlines-remove-button").addEventListener("click", () => changeSelectedPowerlines(true));
 
+    let floodzoneMaps = [];
+    let floodzonesBusy = false;
+
+    function updateFloodzonesButtons() {
+      const selected = selectedMapFiles("floodzones-map-checkbox");
+      const busy = floodzonesBusy || mapJobRunning;
+      document.getElementById("floodzones-install-button").disabled = busy || !floodzoneMaps.some((map) => selected.has(map.filename) && !map.floodzones_installed);
+      document.getElementById("floodzones-remove-button").disabled = busy || !floodzoneMaps.some((map) => selected.has(map.filename) && map.floodzones_installed);
+      document.querySelectorAll(".floodzones-map-checkbox").forEach((box) => { box.disabled = busy; });
+    }
+
+    async function loadFloodzonesCatalog() {
+      const card = document.getElementById("floodzones-card");
+      try {
+        const { response, payload } = await fetchJsonWithTimeout("/api/maps/floodzones");
+        if (response.status === 404) {
+          floodzoneMaps = [];
+          card.classList.add("hidden");
+          updateFloodzonesButtons();
+          return;
+        }
+        if (!response.ok) throw new Error(payload.error || "Unable to load flood zones status.");
+        floodzoneMaps = payload.maps || [];
+        const selected = selectedMapFiles("floodzones-map-checkbox");
+        document.getElementById("floodzones-map-list").innerHTML = floodzoneMaps.map((map, index) => `
+          <label class="zim-entry" for="floodzones-map-${index}">
+            <input id="floodzones-map-${index}" class="floodzones-map-checkbox" type="checkbox" value="${escapeHtml(map.filename)}" ${selected.has(map.filename) ? "checked" : ""}>
+            <span class="zim-entry-body">
+              <span class="zim-entry-title">${escapeHtml(friendlyMapTitle(map.filename))}</span>
+              <span class="zim-entry-desc">${map.floodzones_installed ? `Installed · ${Number(map.floodzones_count || 0).toLocaleString()} zones · ${escapeHtml(formatBytes(map.floodzones_size_bytes))}` : "Not installed"}</span>
+            </span>
+          </label>`).join("") || "Install a map first, then add flood zones for it.";
+        card.classList.remove("hidden");
+      } catch (error) {
+        floodzoneMaps = [];
+        card.classList.remove("hidden");
+        document.getElementById("floodzones-map-list").textContent = "Flood zones status unavailable.";
+        document.getElementById("floodzones-status").textContent = error.message;
+      }
+      updateFloodzonesButtons();
+    }
+
+    async function changeSelectedFloodzones(remove = false) {
+      if (floodzonesBusy || mapJobRunning) return;
+      const selected = selectedMapFiles("floodzones-map-checkbox");
+      const filenames = floodzoneMaps.filter((map) => selected.has(map.filename) && Boolean(map.floodzones_installed) === remove).map((map) => map.filename);
+      if (!filenames.length) return;
+      const status = document.getElementById("floodzones-status");
+      if (remove && !window.confirm(`Remove flood zones for the selected maps?\n\n${filenames.map(friendlyMapTitle).join("\n")}`)) {
+        status.textContent = "Flood zones removal canceled.";
+        return;
+      }
+      const button = document.getElementById(remove ? "floodzones-remove-button" : "floodzones-install-button");
+      floodzonesBusy = true;
+      button.textContent = remove ? "Removing..." : "Starting...";
+      updateFloodzonesButtons();
+      status.textContent = "";
+      try {
+        const { response, payload } = await fetchJsonWithTimeout(remove ? "/api/maps/floodzones/remove" : "/api/maps/floodzones", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ filenames })
+        }, 10000);
+        if (!response.ok) throw new Error(payload.error || "Unable to update flood zones.");
+        if (remove) {
+          currentMaps = payload;
+          renderMapsState(payload);
+          renderMapsStorage(payload);
+          status.textContent = "Removed flood zones for the selected maps.";
+          await loadFloodzonesCatalog();
+        } else {
+          renderMapSyncState(payload);
+          updatePolling();
+          status.textContent = "Adding flood zones. Follow progress in Map Jobs.";
+        }
+      } catch (error) {
+        status.textContent = error.message;
+      } finally {
+        floodzonesBusy = false;
+        button.textContent = remove ? "Remove flood zones" : "Add flood zones";
+        updateFloodzonesButtons();
+      }
+    }
+
+    document.getElementById("floodzones-map-list").addEventListener("change", updateFloodzonesButtons);
+    document.getElementById("floodzones-install-button").addEventListener("click", () => changeSelectedFloodzones());
+    document.getElementById("floodzones-remove-button").addEventListener("click", () => changeSelectedFloodzones(true));
+
     async function loadMapsPanelData() {
       loadCountryMapCatalog();
       loadRegionalMapCatalog();
@@ -5423,6 +5520,7 @@
       loadTerrainCatalog();
       loadObstaclesCatalog();
       loadPowerlinesCatalog();
+      loadFloodzonesCatalog();
       populateInstallTargetSelect("maps-install-target", maps.install_destinations || [], maps.install_dir || "");
       document.getElementById("active-map-file").textContent =
         `Active map: ${maps.state_regions?.[maps.active_file]?.title || friendlyMapTitle(maps.active_file)}`;
@@ -5528,8 +5626,9 @@
       const terrain = state.operation === "terrain";
       const obstacles = state.operation === "obstacles";
       const powerlines = state.operation === "powerlines";
-      const overlay = terrain || obstacles || powerlines;
-      const overlayTitle = powerlines ? "power lines" : obstacles ? "towers and obstacles" : "terrain";
+      const floodzones = state.operation === "floodzones";
+      const overlay = terrain || obstacles || powerlines || floodzones;
+      const overlayTitle = floodzones ? "flood zones" : powerlines ? "power lines" : obstacles ? "towers and obstacles" : "terrain";
       latestMapJob = state;
       const countries = state.operation === "countries";
       const building = state.operation === "build";
@@ -5590,7 +5689,7 @@
       const cancelButton = document.getElementById("cancel-map-build");
       cancelButton.classList.toggle("hidden", !running || !extracting);
       cancelButton.disabled = Boolean(state.cancel_requested);
-      cancelButton.textContent = powerlines ? "Cancel Power Lines" : obstacles ? "Cancel Towers and Obstacles" : terrain ? "Cancel Terrain" : "Cancel Install";
+      cancelButton.textContent = floodzones ? "Cancel Flood Zones" : powerlines ? "Cancel Power Lines" : obstacles ? "Cancel Towers and Obstacles" : terrain ? "Cancel Terrain" : "Cancel Install";
       if (mapJobRunning !== running) {
         mapJobRunning = running;
         renderCountryMapPicker();
@@ -5599,11 +5698,14 @@
       updateTerrainButtons();
       updateObstaclesButtons();
       updatePowerlinesButtons();
+      updateFloodzonesButtons();
       if (wasRunning && !running) {
         loadTerrainCatalog();
         loadObstaclesCatalog();
         loadPowerlinesCatalog();
+        loadFloodzonesCatalog();
       }
+      if (floodzones && !running) document.getElementById("floodzones-status").textContent = mapSummaryText;
       if (powerlines && !running) document.getElementById("powerlines-status").textContent = mapSummaryText;
       if (obstacles && !running) document.getElementById("obstacles-status").textContent = mapSummaryText;
       if (terrain && !running) document.getElementById("terrain-status").textContent = mapSummaryText;
@@ -5918,7 +6020,7 @@
         renderMapSyncState(payload);
         if (payload.status !== "running" && currentPanel === "maps") {
           const note = document.getElementById("maps-status-note");
-          const extracted = ["build", "countries", "regions", "terrain", "obstacles", "powerlines"].includes(payload.operation);
+          const extracted = ["build", "countries", "regions", "terrain", "obstacles", "powerlines", "floodzones"].includes(payload.operation);
           if (extracted && payload.finished_at && refreshedMapBuild !== payload.finished_at) {
             refreshedMapBuild = payload.finished_at;
             await Promise.all([refreshMapsList(), loadCountryMapCatalog(), loadRegionalMapCatalog()]);

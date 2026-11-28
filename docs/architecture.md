@@ -148,3 +148,19 @@ Only the map's bounding box is requested, in pages. Removing a map also removes
 its power lines file. `PREPPERCACHE_MAP_POWERLINES_SOURCE` overrides the HTTPS
 source. The `/api/maps/powerlines` catalog and job routes share map job state;
 `/api/maps/powerlines/remove` requires an admin password.
+
+
+## Flood zones companions
+
+For `state-arizona.pmtiles`, flood zones live in
+`<maps_root>/overlays/state-arizona.floodzones.geojson`. Files are streamed as
+`{"type":"FeatureCollection","features":[...],"count":N}` with a trailing count
+so status requests can inspect just the file ends. The source is FEMA's
+National Flood Hazard Layer, layer 28 Flood Hazard Zones (U.S. Government).
+Only high-risk zones (1% annual chance, including floodways) and moderate-risk
+zones (0.2% annual chance) inside the map's bounding box are requested, in pages,
+with shapes simplified to about 30 meters. FEMA has not mapped every area; a
+place with no zone is not necessarily safe. Removing a map removes its flood
+zone file. `PREPPERCACHE_MAP_FLOODZONES_SOURCE` overrides the HTTPS source.
+The `/api/maps/floodzones` catalog and job routes share map job state;
+`/api/maps/floodzones/remove` requires an admin password.

@@ -385,6 +385,9 @@
         <div class="field"><label><input id="layer-trails" type="checkbox" checked>Trails</label></div>
         <div class="field"><label><input id="layer-powerlines" type="checkbox" checked>Power lines</label></div>
         <p id="powerlines-note" class="muted" hidden>Power lines are not installed for this map. Add them in Settings, under Maps.</p>
+        <div class="field"><label><input id="layer-floodzones" type="checkbox">Flood zones</label></div>
+        <p id="floodzones-note" class="muted" hidden></p>
+        <p id="floodzones-caution" class="muted" hidden>Blue is high risk (1% chance each year; darker blue is the floodway). Orange is moderate risk (0.2% chance each year). FEMA has not mapped every area, so no shading does not mean no flood risk.</p>
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
@@ -463,10 +466,10 @@
     let preferredBrowseMode = "region";
     let preferredMapPackage = "";
 
-    const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, trails: true, powerlines: true, units: "m" };
+    const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, trails: true, powerlines: true, floodzones: false, units: "m" };
     try {
       const stored = JSON.parse(localStorage.getItem("pipboy-map-layers") || "{}");
-      for (const key of ["hillshade", "contours", "grid", "obstacles", "flow", "trails", "powerlines"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
+      for (const key of ["hillshade", "contours", "grid", "obstacles", "flow", "trails", "powerlines", "floodzones"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
       if (stored?.units === "ft") layerPreferences.units = "ft";
     } catch (_error) { /* Keep defaults when storage is unavailable. */ }
     function emptyGrid() { return { type: "FeatureCollection", features: [] }; }
@@ -478,9 +481,9 @@
       // The map style (light or dark) is chosen separately from the page
       // appearance, so overlay contrast has to suit the map underneath.
       if (["dark", "black"].includes(currentMapFlavor)) {
-        return { trail: "#ffb37a", track: "#d8c3a0", power: "#c9a6ff", flow: "#8ed3ff", obstacle: "#ffd1a0", line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
+        return { floodway: "#6fa8ff", floodHigh: "#9cc7ff", floodModerate: "#ffc266", trail: "#ffb37a", track: "#d8c3a0", power: "#c9a6ff", flow: "#8ed3ff", obstacle: "#ffd1a0", line: accent, label: accent, halo: "#000000", highlight: accent, shadow: "#000000", exaggeration: 0.5 };
       }
-      return { trail: "#8a3b12", track: "#5c4a32", power: "#5b2a86", flow: "#154e75", obstacle: "#8c2424", line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
+      return { floodway: "#0b3d91", floodHigh: "#2f7fd6", floodModerate: "#d98a1f", trail: "#8a3b12", track: "#5c4a32", power: "#5b2a86", flow: "#154e75", obstacle: "#8c2424", line: darkenColor(accent, 0.45), label: "#1a1a1a", halo: "#ffffff", highlight: "#ffffff", shadow: "#000000", exaggeration: 0.35 };
     }
     function darkenColor(color, factor) {
       try {
@@ -530,6 +533,89 @@
       note.hidden = available && !problem;
       note.textContent = problem || "Power lines are not installed for this map. Add them in Settings, under Maps.";
     }
+    function setFloodzoneAvailability(available, problem = "") {
+      document.getElementById("layer-floodzones").disabled = !available;
+      const note = document.getElementById("floodzones-note");
+      note.hidden = available && !problem;
+      note.textContent = available ? problem : "Flood zones are not installed for this map. Add them in Settings, under Maps.";
+      document.getElementById("floodzones-caution").hidden = !available || !layerPreferences.floodzones;
+    }
+    function floodzoneDefinitions(archives, state, colors) {
+      return archives.flatMap(({ filename }, index) => {
+        if (!Object.hasOwn(state?.floodzone_files || {}, filename)) return [];
+        const suffix = archives.length > 1 ? `-archive-${index}` : "";
+        const source = "floodzones" + suffix;
+        const color = ["match", ["get", "kind"], "floodway", colors.floodway, "high", colors.floodHigh, colors.floodModerate];
+        return [{ source, specification: { type: "geojson", data: "/pmtiles/overlays/" + encodeURIComponent(filename.replace(/\.pmtiles$/i, "") + ".floodzones.geojson"), tolerance: 0.5, attribution: "FEMA National Flood Hazard Layer" }, layers: [
+          { id: "floodzone-fill" + suffix, type: "fill", source, minzoom: 7, paint: { "fill-color": color, "fill-opacity": ["match", ["get", "kind"], "floodway", 0.45, "high", 0.32, 0.18] } },
+          { id: "floodzone-outline" + suffix, type: "line", source, minzoom: 10, paint: { "line-color": color, "line-width": 0.8, "line-opacity": 0.7 } }
+        ] }];
+      });
+    }
+    function floodzoneBefore(layers) {
+      return (layers.find(layer => layer["source-layer"] === "roads") || layers.find(layer => layer.type === "symbol"))?.id;
+    }
+    function floodzonePopup(map, event) {
+      const layers = map.getStyle()?.layers || [];
+      const priority = layers.filter(layer => /^(obstacle-(towers|points)|powerline-)/.test(layer.id)).map(layer => layer.id);
+      if (priority.length && map.queryRenderedFeatures(event.point, { layers: priority }).length) return;
+      const fills = layers.filter(layer => layer.id.startsWith("floodzone-fill")).map(layer => layer.id);
+      if (!fills.length) return;
+      const rank = { floodway: 0, high: 1, moderate: 2 };
+      const features = map.queryRenderedFeatures(event.point, { layers: fills });
+      const feature = features.sort((a, b) => (rank[a.properties?.kind] ?? 2) - (rank[b.properties?.kind] ?? 2))[0];
+      if (!feature) return;
+      const p = feature.properties || {}, root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const node = document.createElement(tag); node.textContent = text; node.className = className; root.append(node); };
+      row(p.zone ? `Flood zone ${p.zone}` : "Flood zone", "strong");
+      row(({ floodway: "Floodway: the channel that carries the fastest, deepest water", high: "High risk: 1% chance of flooding each year", moderate: "Moderate risk: 0.2% chance of flooding each year" })[p.kind] || "Moderate risk: 0.2% chance of flooding each year");
+      for (const [key, label] of [["bfe_ft", "Base flood elevation"], ["depth_ft", "Flood depth"]]) {
+        if (typeof p[key] === "number" && Number.isFinite(p[key])) row(`${label}: ${p[key].toLocaleString("en-US")} ft`);
+      }
+      row("Source: FEMA National Flood Hazard Layer", "p", "muted");
+      new maplibregl.Popup().setLngLat(event.lngLat).setDOMContent(root).addTo(map);
+    }
+    function installFloodzoneControls(map, definitions) {
+      const failed = new Set();
+      const update = () => {
+        if (map !== mapInstance) return;
+        const active = layerPreferences.floodzones && definitions.length > 0;
+        const loading = active && definitions.some(({ source }) => map.getSource(source) && !map.isSourceLoaded(source));
+        setFloodzoneAvailability(definitions.length > 0, active && failed.size ? "Flood zones could not be opened. Check Settings, under Maps." : loading ? "Loading flood zones..." : "");
+      };
+      map.syncFloodzones = () => {
+        if (!map.floodStyleReady) return;
+        const before = floodzoneBefore(map.getStyle().layers);
+        for (const { source, specification, layers } of definitions) {
+          if (layerPreferences.floodzones) {
+            if (!map.getSource(source)) { failed.delete(source); map.addSource(source, specification); }
+            for (const layer of layers) if (!map.getLayer(layer.id)) map.addLayer(layer, before);
+          } else {
+            for (const layer of layers) if (map.getLayer(layer.id)) map.removeLayer(layer.id);
+            if (map.getSource(source)) map.removeSource(source);
+            failed.delete(source);
+          }
+        }
+        update();
+      };
+      // One set of listeners per map, independent of how often the box is toggled.
+      map.on("style.load", () => { map.floodStyleReady = true; map.syncFloodzones(); });
+      map.on("sourcedata", event => {
+        if (definitions.some(({ source }) => source === event.sourceId) && event.isSourceLoaded) update();
+      });
+      map.on("error", event => {
+        if (layerPreferences.floodzones && definitions.some(({ source }) => source === event.sourceId) && map.getSource(event.sourceId)) { failed.add(event.sourceId); update(); }
+      });
+      map.on("click", event => floodzonePopup(map, event));
+      setFloodzoneAvailability(definitions.length > 0, layerPreferences.floodzones && definitions.length ? "Loading flood zones..." : "");
+    }
+    const floodzoneControl = document.getElementById("layer-floodzones");
+    floodzoneControl.checked = layerPreferences.floodzones;
+    floodzoneControl.addEventListener("change", () => {
+      layerPreferences.floodzones = floodzoneControl.checked;
+      saveLayerPreferences();
+      mapInstance?.syncFloodzones?.();
+    });
     function powerlinePopup(map, event) {
       const feature = event.features?.[0];
       if (!feature) return;
@@ -779,7 +865,7 @@
     }
 
     function librarySignature(state) {
-      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files, state?.obstacle_files || {}, state?.powerline_files || {}]);
+      return JSON.stringify([state?.available_files, state?.invalid_files, state?.state_regions, state?.terrain_files, state?.obstacle_files || {}, state?.powerline_files || {}, state?.floodzone_files || {}]);
     }
 
     function isUsableBounds(header) {
@@ -1046,6 +1132,13 @@
           { id: "mgrs-grid-lines", type: "line", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none" }, paint: { "line-color": colors.line, "line-width": 1.1, "line-opacity": 0.85 } },
           { id: "mgrs-grid-labels", type: "symbol", source: "mgrs-grid", layout: { visibility: layerPreferences.grid ? "visible" : "none", "symbol-placement": "line", "text-field": ["get", "label"], "text-font": ["Noto Sans Medium"], "text-size": 12, "symbol-spacing": 400 }, paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } });
         await addOptionalOverlays(archives, state, sources, layers, colors);
+        const floodDefinitions = floodzoneDefinitions(archives, state, colors);
+        if (layerPreferences.floodzones) {
+          const before = floodzoneBefore(layers);
+          const insertion = before ? layers.findIndex(layer => layer.id === before) : layers.length;
+          for (const { source, specification } of floodDefinitions) sources[source] = specification;
+          layers.splice(insertion, 0, ...floodDefinitions.flatMap(definition => definition.layers));
+        }
         if (mapInstance) mapInstance.remove();
         const map = new maplibregl.Map({
           container: "map",
@@ -1063,6 +1156,7 @@
           }
         });
         mapInstance = map;
+        installFloodzoneControls(map, floodDefinitions);
         // Each new map uses the current flavor; rebuilt styles request missing images.
         map.on("styleimagemissing", event => registerOverlayImages(map, event.id));
         registerOverlayImages(map);
@@ -1100,6 +1194,7 @@
 
         map.on("error", (event) => {
           const message = event.error?.message || "MapLibre could not render the selected map.";
+          if (/^floodzones(?:-|$)/.test(event.sourceId || "")) return;
           if (/^powerlines(?:-|$)/.test(event.sourceId || "")) {
             setPowerlineAvailability(true, "Power lines could not be rendered. Check Settings, under Maps.");
             return;
