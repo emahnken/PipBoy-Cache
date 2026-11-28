@@ -68,6 +68,26 @@ Reading content, maps, and first-run setup need no password. Power, storage, Wi-
 
 MapLibre, PMTiles, and basemaps JavaScript/CSS downloads are verified with SHA-256 before installation. Basemap fonts and sprites are pinned to assets commit `028c18f713baecad011301ff7a69acc39bcc2ae7`; the commit pin controls their source because GitHub zip archives are not byte-stable. Nginx sends `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, including locations with their own headers.
 
+## Secure connection
+
+The device creates its own certificate authority and a server certificate using
+`scripts/manage_tls.sh`. Install the authority certificate on each phone once;
+server certificates can then be renewed without updating the phones. Replacing
+the authority with `renew-authority` requires installing the new authority on clients.
+
+Private keys (`authority.key`, `server.key`) and certificates (`authority.crt`,
+`server.crt`) live in `/etc/preppercache/tls` by default. The public authority
+certificate and `authority.json` status live in `/srv/preppercache/tls-public`.
+These paths can be changed with `PREPPERCACHE_TLS_DIR` and
+`PREPPERCACHE_TLS_PUBLIC_DIR`.
+
+Nginx serves the portal on HTTPS port 443. Port 80 serves only the trust page,
+its theme assets, and public authority downloads; other requests redirect to HTTPS.
+The `preppercache-tls-renew.timer` runs daily and shortly after boot, checking
+certificates and reloading active nginx when renewal changes them. Private keys
+are created on the device and never belong in the repository or a backup shared
+with others.
+
 ## Suggested Install Phases
 
 ### Phase 1

@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Trust this device - PipBoy-Cache</title>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/theme.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px; background: var(--bg-primary, #f3f7f6); color: var(--text-primary, #172b2d); font-family: system-ui, sans-serif; line-height: 1.6; }
+    main { max-width: 880px; margin: auto; }
+    .card { padding: 24px; margin: 20px 0; border: 1px solid var(--border-primary, #a9bfbb); background: var(--bg-card, #fff); border-radius: var(--radius-card, 8px); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    a { color: var(--accent-primary, #006e68); }
+    .button { display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border: 1px solid var(--border-primary, #a9bfbb); border-radius: var(--radius-button, 6px); background: var(--button-secondary-bg, #edf5f3); color: var(--text-primary, #172b2d); font: inherit; text-decoration: none; cursor: pointer; }
+    .button:disabled { opacity: .55; cursor: default; }
+    input { display: block; width: 100%; max-width: 420px; margin: 8px 0 16px; padding: 12px; font: inherit; color: var(--text-primary, #172b2d); background: var(--bg-secondary, #fff); border: 1px solid var(--border-primary, #a9bfbb); }
+    .hidden, [hidden] { display: none !important; }
+    .muted { color: var(--text-secondary, #496163); }
+    .fingerprint { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    dt { font-weight: 700; margin-top: 16px; }
+    dd { margin: 4px 0; overflow-wrap: anywhere; }
+    .warning { border-color: var(--status-warning, #916000); }
+    .danger { border-color: var(--status-error, #b02020); }
+    .brand-link { display: block; max-width: 300px; }
+    .brand-link img { display: block; width: 100%; height: auto; }
+    :focus-visible { outline: 3px solid var(--border-focus, #006e68); outline-offset: 3px; }
+    @media (max-width: 480px) { .card { padding: 16px; } .button { max-width: 100%; white-space: normal; } }
+  </style>
+</head>
+<body>
+<main>
+  <header><a class="button" href="/">Home</a><h1>Trust this device</h1></header>
+  <section class="card">
+    <h2>Why a warning appears</h2>
+    <p>PipBoy-Cache works without the internet, so this device signs its own certificate using its own certificate authority. Your phone or computer does not recognize that authority yet. Install and trust its public certificate once per device to stop the warnings.</p>
+    <p>Before trusting it, compare this SHA-256 fingerprint with the fingerprint on the Security page in Settings or one given to you by the device owner. If they do not match, stop and ask the owner.</p>
+    <p id="trust-fingerprint" class="fingerprint" aria-live="polite">Loading…</p>
+    <p id="trust-authority-name"></p><p id="trust-authority-expires"></p>
+    <a class="button" id="trust-download" href="/trust/authority.crt" download>Download authority certificate</a>
+  </section>
+  <section class="card"><h2>iPhone and iPad</h2><ol>
+    <li>Download the authority certificate on this device.</li>
+    <li>Open Settings &gt; Profile Downloaded &gt; Install and follow the prompts.</li>
+    <li>Open Settings &gt; General &gt; About &gt; Certificate Trust Settings. Turn on full trust for the PipBoy-Cache authority.</li>
+  </ol></section>
+  <section class="card"><h2>Android</h2><ol>
+    <li>Download the authority certificate.</li>
+    <li>Open Settings &gt; Security &gt; Encryption &amp; credentials &gt; Install a certificate &gt; CA certificate.</li>
+    <li>Select the downloaded file and confirm installation. Wording varies by phone; you may need your screen lock code.</li>
+  </ol></section>
+  <section class="card"><h2>Windows</h2><ol>
+    <li>Download and open the certificate file, then select Install Certificate.</li>
+    <li>Choose Local Machine (requires administrator permission) or Current User.</li>
+    <li>Choose to place the certificate in Trusted Root Certification Authorities, then finish the wizard.</li>
+  </ol></section>
+  <section class="card"><h2>Mac</h2><ol>
+    <li>Download the certificate and open it in Keychain Access. Add it to your login or System keychain.</li>
+    <li>Open the certificate in Keychain Access, expand Trust, and set it to Always Trust.</li>
+    <li>Close the certificate window and enter your Mac password if asked.</li>
+  </ol></section>
+  <section class="card"><h2>Firefox</h2><p>Firefox keeps its own certificate list. If it still warns, open Settings &gt; Privacy &amp; Security &gt; Certificates &gt; View Certificates &gt; Import. Select the authority certificate and allow it to identify websites.</p></section>
+  <section class="card"><a class="button" id="trust-continue">Continue to the secure site</a><p>Removing the certificate from your device's settings undoes the trust. If you imported it into Firefox too, remove it there as well.</p></section>
+</main>
+<script>
+(() => {
+  document.getElementById("trust-continue").href = "https://" + location.hostname + "/";
+  const fingerprint = document.getElementById("trust-fingerprint");
+  (async () => {
+    try {
+      const response = await fetch("/trust/authority.json", { credentials: "include", cache: "no-store", signal: AbortSignal.timeout(15000) });
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (!data.present || !data.authority?.fingerprint_sha256) throw new Error();
+      fingerprint.textContent = data.authority.fingerprint_sha256;
+      document.getElementById("trust-authority-name").textContent = data.authority.subject || "";
+      const date = new Date(data.authority.not_after);
+      if (!Number.isNaN(date.getTime())) document.getElementById("trust-authority-expires").textContent = "Authority expires: " + date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    } catch { fingerprint.textContent = "Unavailable"; }
+  })();
+})();
+</script>
+</body>
+</html>

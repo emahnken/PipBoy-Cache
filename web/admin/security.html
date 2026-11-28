@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security - PipBoy-Cache</title>
+  <link rel="stylesheet" href="/theme.css">
+  <script src="/theme.js"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px; background: var(--bg-primary, #f3f7f6); color: var(--text-primary, #172b2d); font-family: system-ui, sans-serif; line-height: 1.6; }
+    main { max-width: 880px; margin: auto; }
+    .card { padding: 24px; margin: 20px 0; border: 1px solid var(--border-primary, #a9bfbb); background: var(--bg-card, #fff); border-radius: var(--radius-card, 8px); }
+    .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+    a { color: var(--accent-primary, #006e68); }
+    .button { display: inline-flex; align-items: center; justify-content: center; padding: 10px 16px; border: 1px solid var(--border-primary, #a9bfbb); border-radius: var(--radius-button, 6px); background: var(--button-secondary-bg, #edf5f3); color: var(--text-primary, #172b2d); font: inherit; text-decoration: none; cursor: pointer; }
+    .button:disabled { opacity: .55; cursor: default; }
+    input { display: block; width: 100%; max-width: 420px; margin: 8px 0 16px; padding: 12px; font: inherit; color: var(--text-primary, #172b2d); background: var(--bg-secondary, #fff); border: 1px solid var(--border-primary, #a9bfbb); }
+    .hidden, [hidden] { display: none !important; }
+    .muted { color: var(--text-secondary, #496163); }
+    .fingerprint { font-family: ui-monospace, monospace; overflow-wrap: anywhere; }
+    dt { font-weight: 700; margin-top: 16px; }
+    dd { margin: 4px 0; overflow-wrap: anywhere; }
+    .warning { border-color: var(--status-warning, #916000); }
+    .danger { border-color: var(--status-error, #b02020); }
+    .brand-link { display: block; max-width: 300px; }
+    .brand-link img { display: block; width: 100%; height: auto; }
+    :focus-visible { outline: 3px solid var(--border-focus, #006e68); outline-offset: 3px; }
+    @media (max-width: 480px) { .card { padding: 16px; } .button { max-width: 100%; white-space: normal; } }
+  </style>
+</head>
+<body>
+<main>
+  <header class="settings-header">
+    <a class="brand-link" href="/"><img src="/images/pipboy-cache-terminal-green.svg" data-logo-base="/images/" alt="PipBoy-Cache" width="1200" height="400"></a>
+    <nav class="actions" aria-label="Navigation"><a class="button home-button" href="/"><span class="home-icon" aria-hidden="true"></span>Home</a><a class="button" href="/admin/">Settings</a></nav>
+    <h1>Security</h1>
+  </header>
+  <aside class="card warning" id="security-insecure-warning" hidden>This page is open without a secure connection. <a id="security-secure-link">Open the secure address</a> before entering your admin password.</aside>
+  <form class="card hidden" id="security-login-form">
+    <h2>Admin sign-in</h2>
+    <label for="security-login-password">Admin password</label>
+    <input id="security-login-password" type="password" autocomplete="current-password" maxlength="128" required>
+    <button class="button" type="submit">Sign In</button>
+  </form>
+  <p id="security-password-required" class="card warning" hidden>Set an admin password in <a href="/admin/">Settings</a> first to regenerate certificates.</p>
+  <section class="card" aria-labelledby="connection-title">
+    <h2 id="connection-title">Secure connection</h2>
+    <p id="security-status" class="status" aria-live="polite">Checking admin access…</p>
+    <dl>
+      <dt>Certificate authority name</dt><dd id="tls-authority-name">Unavailable</dd>
+      <dt>Authority fingerprint (SHA-256)</dt><dd id="tls-authority-fingerprint" class="fingerprint">Unavailable</dd>
+      <dt>Authority expiry</dt><dd id="tls-authority-expires">Unavailable</dd>
+      <dt>Names covered</dt><dd id="tls-server-names">Unavailable</dd>
+      <dt>Server certificate expiry</dt><dd id="tls-server-expires">Unavailable</dd>
+    </dl>
+    <div class="actions"><a class="button" id="tls-download-link" href="/trust/authority.crt" download>Download authority certificate</a><a href="/trust/">How to trust this device</a></div>
+  </section>
+  <section class="card">
+    <h2>Server certificate</h2>
+    <p>Regenerating the server certificate is safe at any time. Devices that already trust the authority keep working. The page may need a reload.</p>
+    <button class="button" id="tls-renew-server-button" type="button" disabled>Regenerate server certificate</button>
+  </section>
+  <section class="card danger" aria-labelledby="danger-title">
+    <h2 id="danger-title">Regenerate the certificate authority</h2>
+    <p>Every phone and computer will show warnings until the new authority certificate is installed on it. This is the way to cut off every device at once.</p>
+    <label for="tls-authority-confirm">Type REGENERATE to confirm</label>
+    <input id="tls-authority-confirm" type="text" autocomplete="off" spellcheck="false" aria-describedby="danger-title">
+    <button class="button" id="tls-renew-authority-button" type="button" disabled>Regenerate certificate authority</button>
+  </section>
+</main>
+<script>
+(() => {
+  const el = (id) => document.getElementById(id);
+  const status = el("security-status");
+  const form = el("security-login-form");
+  const confirmation = el("tls-authority-confirm");
+  let session = null;
+  let busy = false;
+  let certificateChanged = false;
+  const reloadMessage = "The connection certificate may have changed. Reload the page to reconnect and check the new certificate details.";
+  el("security-insecure-warning").hidden = location.protocol === "https:";
+  el("security-secure-link").href = "https://" + location.hostname + "/admin/security.html";
+
+  function updateControls() {
+    const allowed = session && session.enabled && session.authenticated && !busy;
+    el("tls-renew-server-button").disabled = !allowed;
+    el("tls-renew-authority-button").disabled = !allowed || confirmation.value !== "REGENERATE";
+    form.querySelector("button").disabled = busy;
+    confirmation.disabled = busy;
+  }
+  function renderSession(value) {
+    session = value;
+    form.classList.toggle("hidden", !value.enabled || value.authenticated);
+    el("security-password-required").hidden = value.enabled !== false;
+    updateControls();
+  }
+  async function request(path, body) {
+    let response;
+    let data;
+    try {
+      response = await fetch(path, {
+        credentials: "include", cache: "no-store",
+        ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(15000)
+      });
+      data = await response.json();
+    } catch {
+      throw new Error(certificateChanged ? reloadMessage : "Could not reach the device. Reload the page and try again.");
+    }
+    if (!response.ok) {
+      if (response.status === 401) renderSession({ enabled: true, authenticated: false });
+      if (response.status === 403 && data.admin_password_required) renderSession({ enabled: false, authenticated: false });
+      throw new Error(data.error || "The request could not be completed.");
+    }
+    return data;
+  }
+  function expiry(cert) {
+    if (!cert || !cert.not_after) return "Unavailable";
+    const date = new Date(cert.not_after);
+    const readable = Number.isNaN(date.getTime()) ? "Unknown date" : date.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric", timeZone: "UTC" });
+    return readable + (Number.isFinite(cert.days_left) ? " (" + cert.days_left + " days left)" : "");
+  }
+  function render(data) {
+    const authority = data.present ? data.authority || {} : {};
+    const server = data.present ? data.server || {} : {};
+    const cn = (authority.subject || "").match(/(?:^|[,\n/])\s*CN\s*=\s*([^,\n/]+)/);
+    el("tls-authority-name").textContent = cn ? cn[1].trim() : authority.subject || "Unavailable";
+    el("tls-authority-fingerprint").textContent = authority.fingerprint_sha256 || "Unavailable";
+    el("tls-authority-expires").textContent = expiry(authority);
+    el("tls-server-names").textContent = Array.isArray(server.names) ? server.names.join(", ") : "Unavailable";
+    el("tls-server-expires").textContent = expiry(server) + (Number.isFinite(server.days_left) && server.days_left < 60 ? ". The server certificate renews automatically." : "");
+    status.textContent = data.present ? "Certificates are available." : "No certificates were found." + (data.error ? " " + data.error : "");
+  }
+  async function loadStatus() { render(await request("/api/security/tls")); }
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (busy) return;
+    busy = true;
+    updateControls();
+    status.textContent = "Signing in…";
+    try {
+      renderSession(await request("/api/admin/login", { password: el("security-login-password").value }));
+      await loadStatus();
+    } catch (error) { status.textContent = error.message; }
+    finally { el("security-login-password").value = ""; busy = false; updateControls(); }
+  });
+  async function renew(authority) {
+    if (busy || !session?.enabled || !session.authenticated || (authority && confirmation.value !== "REGENERATE")) return;
+    if (!authority && !window.confirm("Regenerate the server certificate? Trusted devices keep working, but this page may need a reload.")) return;
+    busy = true;
+    updateControls();
+    status.textContent = "Regenerating certificate…";
+    // A lost response can mean the new certificate is already active.
+    certificateChanged = true;
+    try {
+      const data = await request(authority ? "/api/security/tls/renew-authority" : "/api/security/tls/renew-server", authority ? { confirm: "REGENERATE" } : {});
+      render(data);
+      status.textContent += authority ? " Certificate authority regenerated. Install the new authority on every device, then reload this page." : " Server certificate regenerated. Reload this page if needed.";
+      confirmation.value = "";
+    } catch (error) { status.textContent = error.message; }
+    finally { busy = false; updateControls(); }
+  }
+  confirmation.addEventListener("input", updateControls);
+  el("tls-renew-server-button").addEventListener("click", () => renew(false));
+  el("tls-renew-authority-button").addEventListener("click", () => renew(true));
+  (async () => {
+    try {
+      renderSession(await request("/api/admin/session"));
+      if (!session.enabled || session.authenticated) await loadStatus();
+      else status.textContent = "Sign in to view certificate details.";
+    } catch (error) { status.textContent = error.message; }
+  })();
+})();
+</script>
+</body>
+</html>

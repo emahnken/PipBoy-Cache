@@ -591,6 +591,7 @@ class MapBuild(NamedTuple):
 
 
 RISKY_POST_PATHS = frozenset({
+    "/api/security/tls/renew-server", "/api/security/tls/renew-authority",
     "/api/system/power", "/api/system/service/restart", "/api/system/access-point",
     "/api/system/gpio", "/api/system/storage/mount", "/api/system/storage/unmount",
     "/api/system/storage/prepare", "/api/system/storage/rename", "/api/files/transfer",
@@ -744,6 +745,7 @@ class PortalState:
         self.content_catalog_cache_file = self.data_dir / "content-catalog-cache.json"
         self.external_maps_links_file = self.data_dir / "external-maps-links.json"
         self.external_zims_links_file = self.data_dir / "external-zims-links.json"
+        self.tls_lock = threading.Lock()
         self.storage_prepare_lock = threading.Lock()
         self.storage_prepare_job: dict = {}
         self.file_transfer_lock = threading.Lock()
@@ -762,6 +764,55 @@ class PortalState:
         self.recover_interrupted_map_sync()
         self.sync_external_content_links()
         self.recover_interrupted_apply()
+
+    def tls_status(self) -> dict:
+        download = {"download_path": "/trust/authority.crt"}
+        script = os.environ.get("PREPPERCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
+        env = os.environ.copy()
+        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+        try:
+            result = subprocess.run(
+                ["bash", str(script), "status"], capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=30, env=env, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            return {"present": False, "error": "Certificate status check timed out.", **download}
+        except OSError:
+            return {"present": False, "error": "Could not start the certificate status script.", **download}
+        if result.returncode != 0:
+            reason = (result.stderr or result.stdout or "Certificate status script failed.").strip()[-300:]
+            return {"present": False, "error": reason, **download}
+        try:
+            status = json.loads(result.stdout)
+            if not isinstance(status, dict):
+                raise ValueError("Expected an object")
+        except ValueError:
+            return {"present": False, "error": "Certificate status script returned invalid JSON.", **download}
+        return {**status, **download}
+
+    def tls_regenerate(self, kind) -> dict:
+        if not isinstance(kind, str) or kind not in {"server", "authority"}:
+            raise ValueError("Choose the server certificate or the certificate authority.")
+        with self.tls_lock:
+            script = os.environ.get("PREPPERCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
+            env = os.environ.copy()
+            env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+            try:
+                result = subprocess.run(
+                    ["bash", str(script), "renew-" + kind, "--reload"], capture_output=True,
+                    text=True, encoding="utf-8", errors="replace", timeout=120, env=env, check=False,
+                )
+            except subprocess.TimeoutExpired as exc:
+                output = exc.stderr or exc.stdout or ""
+                if isinstance(output, bytes):
+                    output = output.decode("utf-8", errors="replace")
+                raise RuntimeError("Could not regenerate the certificate: timed out. " + output[-300:]) from exc
+            except OSError as exc:
+                raise RuntimeError("Could not regenerate the certificate: " + str(exc)[-300:]) from exc
+            if result.returncode != 0:
+                output = result.stderr or result.stdout or "Certificate script failed."
+                raise RuntimeError("Could not regenerate the certificate: " + output[-300:])
+            return self.tls_status()
 
     def wikipedia_catalog(self) -> dict:
         catalog = read_json(
@@ -5607,6 +5658,9 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.portal_state.write_maps_runtime_config()
             self.send_json(self.portal_state.maps_status())
             return
+        if path == "/api/security/tls":
+            self.send_json(self.portal_state.tls_status())
+            return
         if path == "/api/maps/floodzones":
             self.send_json(self.portal_state.floodzones_catalog())
             return
@@ -5682,6 +5736,22 @@ class PortalHandler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             self.send_json({"error": "Invalid JSON"}, status=400)
+            return
+
+        if parsed.path in {"/api/security/tls/renew-server", "/api/security/tls/renew-authority"}:
+            kind = "authority" if parsed.path.endswith("renew-authority") else "server"
+            if kind == "authority" and (not isinstance(payload, dict) or payload.get("confirm") != "REGENERATE"):
+                self.send_json({"error": "Type REGENERATE to replace the certificate authority."}, status=400)
+                return
+            try:
+                state = self.portal_state.tls_regenerate(kind)
+            except ValueError as exc:
+                self.send_json({"error": str(exc)}, status=400)
+                return
+            except RuntimeError as exc:
+                self.send_json({"error": str(exc)}, status=500)
+                return
+            self.send_json(state)
             return
 
         if self.path == "/api/setup":

@@ -25,10 +25,24 @@ load_preppercache_env "$ENV_FILE"
 install -d -m 0755 "$PREPPERCACHE_WEB_ROOT/kiwix-skin"
 install -m 0644 "$REPO_ROOT/web/kiwix-skin/viewer.js" "$PREPPERCACHE_WEB_ROOT/kiwix-skin/viewer.js"
 
+PREPPERCACHE_TLS_DIR="${PREPPERCACHE_TLS_DIR:-/etc/preppercache/tls}"
+PREPPERCACHE_TLS_PUBLIC_DIR="${PREPPERCACHE_TLS_PUBLIC_DIR:-/srv/preppercache/tls-public}"
+export PREPPERCACHE_ENV_FILE="$ENV_FILE"
+# Pass all loaded TLS and host settings to the certificate manager.
+for name in ${!PREPPERCACHE_TLS_@} ${!PREPPERCACHE_HOST_@} PREPPERCACHE_HOSTNAME PREPPERCACHE_AP_ADDRESS; do
+  if [[ -v "$name" ]]; then export "$name"; fi
+done
+bash "$REPO_ROOT/scripts/manage_tls.sh" ensure
+
 cat > /etc/nginx/sites-available/preppercache.conf <<EOF
 server {
-    listen 80 default_server;
-    listen [::]:80 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    ssl_certificate $PREPPERCACHE_TLS_DIR/server.crt;
+    ssl_certificate_key $PREPPERCACHE_TLS_DIR/server.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:preppercache:2m;
+    ssl_session_timeout 1h;
     server_name _;
 
     add_header X-Content-Type-Options "nosniff" always;
@@ -36,6 +50,23 @@ server {
 
     root $PREPPERCACHE_WEB_ROOT;
     index index.html;
+
+    location = /trust/authority.crt {
+        alias $PREPPERCACHE_TLS_PUBLIC_DIR/authority.crt;
+        default_type application/x-x509-ca-cert;
+        add_header Content-Disposition 'attachment; filename="pipboy-cache-authority.crt"';
+        add_header Cache-Control "no-store";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location = /trust/authority.json {
+        alias $PREPPERCACHE_TLS_PUBLIC_DIR/authority.json;
+        default_type application/json;
+        add_header Cache-Control "no-store";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
 
     location = / {
         try_files /index.html =404;
@@ -220,7 +251,76 @@ server {
         try_files \$uri \$uri/ /index.html;
     }
 }
+
+server {
+    listen 80 default_server;
+    listen [::]:80 default_server;
+    server_name _;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "no-referrer" always;
+    root $PREPPERCACHE_WEB_ROOT;
+
+    location = /trust/authority.crt {
+        alias $PREPPERCACHE_TLS_PUBLIC_DIR/authority.crt;
+        default_type application/x-x509-ca-cert;
+        add_header Content-Disposition 'attachment; filename="pipboy-cache-authority.crt"';
+        add_header Cache-Control "no-store";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location = /trust/authority.json {
+        alias $PREPPERCACHE_TLS_PUBLIC_DIR/authority.json;
+        default_type application/json;
+        add_header Cache-Control "no-store";
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "no-referrer" always;
+    }
+
+    location /trust/ {
+        index index.html;
+    }
+
+    location = /theme.css {
+        try_files /theme.css =404;
+    }
+
+    location = /theme.js {
+        try_files /theme.js =404;
+    }
+
+    location / {
+        return 301 https://\$host\$request_uri;
+    }
+}
 EOF
+
+cat > /etc/systemd/system/preppercache-tls-renew.service <<EOF
+[Unit]
+Description=PipBoy-Cache HTTPS certificate renewal
+After=network.target
+
+[Service]
+Type=oneshot
+Environment="PREPPERCACHE_ENV_FILE=$ENV_FILE"
+ExecStart=/usr/bin/env bash "$REPO_ROOT/scripts/manage_tls.sh" ensure --reload
+EOF
+
+cat > /etc/systemd/system/preppercache-tls-renew.timer <<EOF
+[Unit]
+Description=Daily PipBoy-Cache HTTPS certificate check
+
+[Timer]
+OnCalendar=daily
+OnBootSec=2min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+systemctl daemon-reload
+systemctl enable --now preppercache-tls-renew.timer
 
 rm -f /etc/nginx/sites-enabled/default
 ln -sf /etc/nginx/sites-available/preppercache.conf /etc/nginx/sites-enabled/preppercache.conf
