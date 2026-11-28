@@ -184,3 +184,18 @@ place with no zone is not necessarily safe. Removing a map removes its flood
 zone file. `PREPPERCACHE_MAP_FLOODZONES_SOURCE` overrides the HTTPS source.
 The `/api/maps/floodzones` catalog and job routes share map job state;
 `/api/maps/floodzones/remove` requires an admin password.
+
+## Key vault
+
+The portal stores `key-vault.json` and `key-vault-audit.log` in its data directory.
+Radio keys and the device's ECDSA P-256 private key use AES-256-GCM encryption
+under a random master key. Separate scrypt-derived keys wrap that master key
+for the admin password and a one-time recovery code. Recovery rotates the code;
+keep the returned code somewhere safe outside the device. Password changes
+rewrap the master key. The vault is locked after every restart.
+
+The JSON file and audit log use mode 0600. Public key information and radio key
+metadata remain readable while locked. The audit log records actions without
+secret values and retains the newest 1,000 entries. This protects keys at rest
+against SD card theft, subject to password strength; it cannot erase a key
+already loaded into a radio or protect secrets on a compromised running device.

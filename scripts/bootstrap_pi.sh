@@ -32,6 +32,7 @@ PACKAGES=(
   libjs-leaflet
   nginx
   python3
+  python3-cryptography
   python3-pip
   python3-venv
   python3-yaml

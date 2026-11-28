@@ -27,6 +27,13 @@
     .brand-link img { display: block; width: 100%; height: auto; }
     :focus-visible { outline: 3px solid var(--border-focus, #006e68); outline-offset: 3px; }
     @media (max-width: 480px) { .card { padding: 16px; } .button { max-width: 100%; white-space: normal; } }
+    .vault-secret { font: 1.35rem ui-monospace, monospace; overflow-wrap: anywhere; white-space: pre-wrap; user-select: text; }
+    #vault-area select { display: block; padding: 12px; margin: 8px 0 16px; max-width: 100%; background: var(--bg-secondary); color: var(--text-primary); font: inherit; }
+    #vault-area input[type="checkbox"] { display: inline-block; width: auto; margin-right: 8px; }
+    #radio-keys-list { padding-left: 0; list-style: none; }
+    #radio-keys-list > li { padding: 16px 0; border-bottom: 1px solid var(--border-primary); overflow-wrap: anywhere; }
+    #vault-area details { margin: 16px 0; }
+    #vault-area summary { cursor: pointer; }
   </style>
 </head>
 <body>
@@ -68,6 +75,85 @@
     <input id="tls-authority-confirm" type="text" autocomplete="off" spellcheck="false" aria-describedby="danger-title">
     <button class="button" id="tls-renew-authority-button" type="button" disabled>Regenerate certificate authority</button>
   </section>
+  <div id="vault-area" hidden>
+  <section class="card" id="vault-card" aria-labelledby="vault-title">
+    <h2 id="vault-title">Key vault</h2>
+    <p id="vault-status" aria-live="polite">Key vault unavailable.</p>
+    <p id="vault-unavailable" class="warning" hidden>The device needs the python3-cryptography package.</p>
+    <form id="vault-create-form" hidden>
+      <p>The vault unlocks with the admin password. A recovery code will be shown once. Write it down and keep it somewhere safe.</p>
+      <label for="vault-create-password">Admin password</label>
+      <input id="vault-create-password" type="password" autocomplete="current-password" required>
+      <button class="button" type="submit">Create vault</button>
+    </form>
+    <div id="vault-recovery-panel" class="warning" hidden>
+      <p>Write down this recovery code. It will not be shown again.</p>
+      <p id="vault-recovery-code" class="vault-secret"></p>
+      <label><input id="vault-recovery-saved" type="checkbox">I wrote down the recovery code</label>
+      <button id="vault-recovery-done" class="button" type="button" disabled>Done</button>
+    </div>
+    <p id="vault-needs-recovery" hidden>The admin password no longer opens the vault. Use the recovery form below.</p>
+    <form id="vault-unlock-form" hidden>
+      <label for="vault-unlock-password">Admin password</label>
+      <input id="vault-unlock-password" type="password" autocomplete="current-password" required>
+      <button class="button" type="submit">Unlock vault</button>
+    </form>
+    <button id="vault-lock-button" class="button" type="button" hidden>Lock vault</button>
+    <details id="vault-recover-details" hidden><summary>Recover vault</summary>
+      <form id="vault-recover-form">
+        <label for="vault-recover-code">Recovery code</label>
+        <input id="vault-recover-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" required>
+        <label for="vault-recover-password">Current admin password</label>
+        <input id="vault-recover-password" type="password" autocomplete="current-password" required>
+        <button class="button" type="submit">Recover vault</button>
+      </form>
+    </details>
+  </section>
+  <section class="card" id="device-key-card">
+    <h2>Device key pair</h2>
+    <p>The private key never leaves the device. This pair proves that files and key bundles came from this device; later, it can lock keys to individual phones.</p>
+    <dl><dt>Fingerprint (SHA-256)</dt><dd id="device-key-fingerprint" class="fingerprint">Unavailable</dd>
+      <dt>Algorithm</dt><dd id="device-key-algorithm">Unavailable</dd><dt>Created</dt><dd id="device-key-created">Unavailable</dd></dl>
+    <div class="actions"><a id="device-key-download" class="button" href="/api/security/vault/device-key.pem" download>Download public key</a>
+    <button id="device-key-regenerate-button" class="button" type="button">Regenerate device key pair</button></div>
+  </section>
+  <section class="card" id="radio-key-card">
+    <h2>Radio keys</h2>
+    <p>For the Baofeng DM-32, enter the 64 characters in the programming software under "Digital Encrypt" as type AES-256. The key must sit in the same position in the key list on every radio: that position is the slot number here. AES-128 uses 32 characters and requires a compatible radio setting.</p>
+    <p>In the United States, encrypted voice is not allowed on amateur radio frequencies; use only licensed business or public safety frequencies.</p>
+    <ul id="radio-keys-list"></ul>
+    <section id="radio-key-reveal" class="card warning" hidden aria-label="Revealed radio key">
+      <p id="radio-key-reveal-label"></p><p id="radio-key-reveal-value" class="vault-secret"></p>
+      <p id="radio-key-countdown" role="status"></p><p id="radio-key-copy-status" aria-live="polite"></p>
+      <div class="actions"><button id="radio-key-copy-button" class="button" type="button">Copy key</button><button id="radio-key-hide-button" class="button" type="button">Hide key</button></div>
+    </section>
+    <form id="radio-key-generate-form">
+      <h3>Generate radio key</h3>
+      <label for="radio-key-label">Label</label><input id="radio-key-label" type="text" maxlength="32" required>
+      <label for="radio-key-slot">Slot</label><input id="radio-key-slot" type="number" min="1" max="255" value="1" required>
+      <label for="radio-key-algorithm">Algorithm</label><select id="radio-key-algorithm"><option value="aes-256">AES-256</option><option value="aes-128">AES-128</option></select>
+      <label for="radio-key-note">Note</label><input id="radio-key-note" type="text" maxlength="200">
+      <button class="button" type="submit">Generate key</button>
+    </form>
+    <details><summary>Import radio key</summary><form id="radio-key-import-form">
+      <label for="radio-key-import-label">Label</label><input id="radio-key-import-label" type="text" maxlength="32" required>
+      <label for="radio-key-import-slot">Slot</label><input id="radio-key-import-slot" type="number" min="1" max="255" value="1" required>
+      <label for="radio-key-import-hex">Key (32 or 64 hexadecimal characters)</label><input id="radio-key-import-hex" class="fingerprint" type="text" autocomplete="off" spellcheck="false" required>
+      <label for="radio-key-import-note">Note</label><input id="radio-key-import-note" type="text" maxlength="200">
+      <button class="button" type="submit">Import key</button>
+    </form></details>
+  </section>
+  <section class="card"><h2>Activity log</h2><ul id="vault-audit-list"></ul></section>
+  <section class="card danger" id="vault-danger-card">
+    <h2>Destroy key vault</h2>
+    <p>This erases every stored key and the device key pair from this device. It cannot be undone. It does not erase keys already programmed into radios.</p>
+    <form id="vault-destroy-form">
+      <label for="vault-destroy-confirm">Type DESTROY to confirm</label><input id="vault-destroy-confirm" type="text" autocomplete="off" spellcheck="false" required>
+      <label for="vault-destroy-password">Admin password</label><input id="vault-destroy-password" type="password" autocomplete="current-password" required>
+      <button class="button" type="submit" disabled>Destroy vault</button>
+    </form>
+  </section>
+  </div>
 </main>
 <script>
 (() => {
@@ -88,6 +174,7 @@
     el("tls-renew-authority-button").disabled = !allowed || confirmation.value !== "REGENERATE";
     form.querySelector("button").disabled = busy;
     confirmation.disabled = busy;
+    updateVaultControls();
   }
   function renderSession(value) {
     session = value;
@@ -107,11 +194,15 @@
       data = await response.json();
     } catch {
       throw new Error(certificateChanged ? reloadMessage : "Could not reach the device. Reload the page and try again.");
+    } finally {
+      document.querySelectorAll('input[type="password"]').forEach(input => { input.value = ""; });
     }
     if (!response.ok) {
       if (response.status === 401) renderSession({ enabled: true, authenticated: false });
       if (response.status === 403 && data.admin_password_required) renderSession({ enabled: false, authenticated: false });
-      throw new Error(data.error || "The request could not be completed.");
+      const error = new Error(data.error || "The request could not be completed.");
+      error.status = response.status;
+      throw error;
     }
     return data;
   }
@@ -132,7 +223,10 @@
     el("tls-server-expires").textContent = expiry(server) + (Number.isFinite(server.days_left) && server.days_left < 60 ? ". The server certificate renews automatically." : "");
     status.textContent = data.present ? "Certificates are available." : "No certificates were found." + (data.error ? " " + data.error : "");
   }
-  async function loadStatus() { render(await request("/api/security/tls")); }
+  async function loadStatus() {
+    render(await request("/api/security/tls"));
+    if (session?.enabled && session.authenticated) await loadVault();
+  }
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -161,6 +255,217 @@
     } catch (error) { status.textContent = error.message; }
     finally { busy = false; updateControls(); }
   }
+  let vault = null;
+  let revealedKey = "";
+  let revealTimer = null;
+  let countdownTimer = null;
+  let revealDeadline = 0;
+  const vaultArea = el("vault-area");
+  const vaultStatus = el("vault-status");
+  const actionNames = {
+    "vault-created": "Vault created", "vault-unlocked": "Vault unlocked",
+    "vault-unlock-failed": "Vault unlock failed", "vault-locked": "Vault locked",
+    "vault-rewrapped": "Vault updated for the admin password", "vault-recovered": "Vault recovered",
+    "vault-destroyed": "Vault destroyed", "key-generated": "Radio key generated",
+    "key-imported": "Radio key imported", "key-revealed": "Radio key revealed",
+    "key-deleted": "Radio key deleted", "device-key-regenerated": "Device key pair regenerated"
+  };
+  function localTime(value) {
+    const date = new Date(value);
+    return value && !Number.isNaN(date.getTime()) ? date.toLocaleString("en-US") : "Unknown date";
+  }
+  function hideReveal() {
+    clearTimeout(revealTimer);
+    clearInterval(countdownTimer);
+    revealedKey = "";
+    el("radio-key-reveal-value").textContent = "";
+    el("radio-key-reveal-label").textContent = "";
+    el("radio-key-countdown").textContent = "";
+    el("radio-key-copy-status").textContent = "";
+    el("radio-key-reveal").hidden = true;
+  }
+  function clearVaultInputs() {
+    vaultArea.querySelectorAll('input[type="password"]').forEach(input => { input.value = ""; });
+    el("vault-recover-code").value = "";
+    el("radio-key-import-hex").value = "";
+  }
+  function vaultStateText() {
+    return !vault || !vault.available ? "Key vault unavailable" : !vault.exists ? "Key vault not created yet" : vault.needs_recovery ? "Key vault needs the recovery code" : vault.unlocked ? "Key vault unlocked" : "Key vault locked";
+  }
+  function updateVaultControls() {
+    const signedIn = !!(session?.enabled && session.authenticated);
+    const ready = signedIn && !!vault?.available;
+    const unlocked = ready && vault.exists && vault.unlocked;
+    vaultArea.hidden = !signedIn;
+    if (!signedIn) { hideReveal(); clearVaultInputs(); }
+    vaultArea.querySelectorAll("input, select, button").forEach(control => {
+      control.disabled = busy || !ready;
+    });
+    ["radio-key-generate-form", "radio-key-import-form"].forEach(id => {
+      el(id).querySelectorAll("input, select, button").forEach(control => { control.disabled = busy || !unlocked; });
+    });
+    vaultArea.querySelectorAll("[data-unlocked]").forEach(button => { button.disabled = busy || !unlocked; });
+    el("device-key-regenerate-button").disabled = busy || !unlocked;
+    el("vault-recovery-done").disabled = busy || !el("vault-recovery-saved").checked;
+    el("vault-destroy-form").querySelector("button").disabled = busy || !ready || !vault?.exists || el("vault-destroy-confirm").value !== "DESTROY";
+    el("device-key-download").hidden = !ready || !vault?.device_key || busy;
+  }
+  function renderVault(data) {
+    // Keep one-time recovery material outside the retained status object.
+    const { recovery_code, ...metadata } = data;
+    vault = metadata;
+    vaultStatus.textContent = vaultStateText() + "." + (data.error ? " " + data.error : "");
+    el("vault-unavailable").hidden = data.available !== false;
+    el("vault-create-form").hidden = !data.available || data.exists;
+    el("vault-unlock-form").hidden = !data.available || !data.exists || data.unlocked;
+    el("vault-recover-details").hidden = !data.available || !data.exists || data.unlocked;
+    el("vault-needs-recovery").hidden = !data.needs_recovery;
+    el("vault-lock-button").hidden = !data.available || !data.unlocked;
+    el("vault-danger-card").hidden = !data.exists;
+    if (!data.unlocked) hideReveal();
+    if (recovery_code) {
+      el("vault-recovery-code").textContent = recovery_code;
+      el("vault-recovery-saved").checked = false;
+      el("vault-recovery-panel").hidden = false;
+    }
+    const device = data.device_key;
+    el("device-key-fingerprint").textContent = device?.fingerprint_sha256 || "Unavailable";
+    el("device-key-algorithm").textContent = device?.algorithm || "Unavailable";
+    el("device-key-created").textContent = device ? localTime(device.created_at) : "Unavailable";
+    const keys = data.radio_keys || [];
+    const list = el("radio-keys-list");
+    list.replaceChildren();
+    keys.forEach(key => {
+      const row = document.createElement("li");
+      const description = document.createElement("p");
+      description.textContent = "Slot " + key.slot + " · " + key.label + " · " + (key.algorithm === "aes-128" ? "AES-128" : "AES-256") + " · " + localTime(key.created_at) + (key.note ? " · " + key.note : "");
+      row.append(description);
+      const actions = document.createElement("div");
+      actions.className = "actions";
+      ["Reveal", "Delete"].forEach(action => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "button";
+        button.textContent = action;
+        button.dataset.unlocked = "true";
+        button.addEventListener("click", () => {
+          if (action === "Reveal") revealRadioKey(key);
+          else if (window.confirm('Delete "' + key.label + '" (slot ' + key.slot + ')? This cannot be undone.')) {
+            hideReveal();
+            vaultAction("/api/security/vault/radio-keys/delete", { id: key.id, confirm: "DELETE" });
+          }
+        });
+        actions.append(button);
+      });
+      row.append(actions);
+      list.append(row);
+    });
+    if (!keys.length) {
+      const empty = document.createElement("li");
+      empty.textContent = "No radio keys stored.";
+      list.append(empty);
+    }
+    let slot = 1;
+    while (slot <= 255 && keys.some(key => key.slot === slot)) slot++;
+    el("radio-key-slot").value = slot <= 255 ? String(slot) : "";
+    el("radio-key-import-slot").value = slot <= 255 ? String(slot) : "";
+    const audit = el("vault-audit-list");
+    audit.replaceChildren();
+    (data.audit || []).forEach(entry => {
+      const item = document.createElement("li");
+      item.textContent = localTime(entry.time) + " · " + (actionNames[entry.action] || entry.action) + " · " + (entry.detail || "No detail") + " · " + (entry.remote || "Unknown address");
+      audit.append(item);
+    });
+    if (!audit.childElementCount) {
+      const empty = document.createElement("li");
+      empty.textContent = "No activity recorded.";
+      audit.append(empty);
+    }
+    updateVaultControls();
+  }
+  async function loadVault() {
+    try { renderVault(await request("/api/security/vault")); }
+    catch (error) {
+      vaultStatus.textContent = vaultStateText() + ". " + error.message;
+      throw error;
+    }
+  }
+  async function vaultAction(path, body, onResult) {
+    if (busy || !session?.enabled || !session.authenticated) { clearVaultInputs(); return; }
+    busy = true;
+    updateControls();
+    try {
+      const data = await request(path, body);
+      if (onResult) await onResult(data);
+      else renderVault(data.vault || data);
+    } catch (error) {
+      hideReveal();
+      if (error.status === 423 || error.status === 503) {
+        if (vault) { vault.unlocked = false; if (error.status === 503) vault.available = false; }
+        try { await loadVault(); } catch { /* Preserve the original action error. */ }
+      }
+      vaultStatus.textContent = vaultStateText() + ". " + error.message;
+    } finally {
+      Object.keys(body).forEach(key => { if (["password", "recovery_code", "key_hex"].includes(key)) body[key] = ""; });
+      clearVaultInputs();
+      busy = false;
+      updateControls();
+    }
+  }
+  async function revealRadioKey(key) {
+    hideReveal();
+    await vaultAction("/api/security/vault/radio-keys/reveal", { id: key.id }, async data => {
+      // Refresh the activity log before displaying the secret; a concurrent lock clears it.
+      try {
+        await loadVault();
+        if (!vault.unlocked || document.hidden || !session?.authenticated) return;
+        revealedKey = data.key_hex;
+      } finally { data.key_hex = ""; }
+      el("radio-key-reveal-label").textContent = key.label + " (slot " + key.slot + ")";
+      el("radio-key-reveal-value").textContent = revealedKey.match(/.{1,4}/g).join(" ");
+      el("radio-key-reveal").hidden = false;
+      revealDeadline = Date.now() + 60000;
+      const countdown = () => { el("radio-key-countdown").textContent = "Hides in " + Math.max(0, Math.ceil((revealDeadline - Date.now()) / 1000)) + " seconds."; };
+      countdown();
+      countdownTimer = setInterval(countdown, 1000);
+      revealTimer = setTimeout(hideReveal, 60000);
+    });
+  }
+  function bindVaultForm(id, path, makeBody) {
+    el(id).addEventListener("submit", event => {
+      event.preventDefault();
+      vaultAction(path, makeBody());
+    });
+  }
+  bindVaultForm("vault-create-form", "/api/security/vault/create", () => ({ password: el("vault-create-password").value }));
+  bindVaultForm("vault-unlock-form", "/api/security/vault/unlock", () => ({ password: el("vault-unlock-password").value }));
+  bindVaultForm("vault-recover-form", "/api/security/vault/recover", () => ({ recovery_code: el("vault-recover-code").value, password: el("vault-recover-password").value }));
+  bindVaultForm("vault-destroy-form", "/api/security/vault/destroy", () => ({ password: el("vault-destroy-password").value, confirm: el("vault-destroy-confirm").value }));
+  bindVaultForm("radio-key-generate-form", "/api/security/vault/radio-keys/generate", () => ({ label: el("radio-key-label").value, slot: Number(el("radio-key-slot").value), algorithm: el("radio-key-algorithm").value, note: el("radio-key-note").value }));
+  bindVaultForm("radio-key-import-form", "/api/security/vault/radio-keys/import", () => ({ label: el("radio-key-import-label").value, slot: Number(el("radio-key-import-slot").value), key_hex: el("radio-key-import-hex").value, note: el("radio-key-import-note").value }));
+  el("vault-lock-button").addEventListener("click", () => { hideReveal(); vaultAction("/api/security/vault/lock", {}); });
+  el("device-key-regenerate-button").addEventListener("click", () => {
+    if (window.confirm("Regenerate the device key pair? Its fingerprint will change and future signatures will use the new pair.")) vaultAction("/api/security/vault/device-key/regenerate", { confirm: "REGENERATE" });
+  });
+  el("vault-destroy-confirm").addEventListener("input", updateVaultControls);
+  el("vault-recovery-saved").addEventListener("change", updateVaultControls);
+  el("vault-recovery-done").addEventListener("click", () => {
+    if (!el("vault-recovery-saved").checked) return;
+    el("vault-recovery-code").textContent = "";
+    el("vault-recovery-panel").hidden = true;
+    el("vault-recovery-saved").checked = false;
+  });
+  el("radio-key-hide-button").addEventListener("click", hideReveal);
+  el("radio-key-copy-button").addEventListener("click", async () => {
+    if (!revealedKey) return;
+    try {
+      await navigator.clipboard.writeText(revealedKey);
+      if (revealedKey) el("radio-key-copy-status").textContent = "Key copied. Clear your clipboard after programming the radio.";
+    } catch {
+      if (revealedKey) el("radio-key-copy-status").textContent = "Could not copy. Select the visible key to copy it manually.";
+    }
+  });
+  document.addEventListener("visibilitychange", () => { if (document.hidden) { hideReveal(); clearVaultInputs(); } });
   confirmation.addEventListener("input", updateControls);
   el("tls-renew-server-button").addEventListener("click", () => renew(false));
   el("tls-renew-authority-button").addEventListener("click", () => renew(true));

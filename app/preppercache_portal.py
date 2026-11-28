@@ -4,6 +4,7 @@
 # Offline portal, content management, and device services.
 
 import argparse
+import sys
 import csv
 import io
 import math
@@ -31,6 +32,9 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 from urllib import error, parse, request
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from preppercache_vault import KeyVault, VaultError
 
 KIWIX_MIRROR_ROOT = "https://cdimage.debian.org/mirror/kiwix.org/zim/"
 MAP_TERRAIN_SOURCE_DEFAULT = "https://download.mapterhorn.com/planet.pmtiles"
@@ -591,6 +595,17 @@ class MapBuild(NamedTuple):
 
 
 RISKY_POST_PATHS = frozenset({
+    "/api/security/vault/create",
+    "/api/security/vault/unlock",
+    "/api/security/vault/lock",
+    "/api/security/vault/recover",
+    "/api/security/vault/destroy",
+    "/api/security/vault/radio-keys/generate",
+    "/api/security/vault/radio-keys/import",
+    "/api/security/vault/radio-keys/reveal",
+    "/api/security/vault/radio-keys/delete",
+    "/api/security/vault/device-key/regenerate",
+
     "/api/security/tls/renew-server", "/api/security/tls/renew-authority",
     "/api/system/power", "/api/system/service/restart", "/api/system/access-point",
     "/api/system/gpio", "/api/system/storage/mount", "/api/system/storage/unmount",
@@ -736,6 +751,7 @@ class PortalState:
         self.preppercache_env = Path(os.environ.get("PREPPERCACHE_ENV_FILE") or self.repo_root / "config" / "preppercache.env")
         self.install_profile_env = self.repo_root / "config" / "install-profile.env"
         self.admin_access = AdminAccess(self.data_dir / "admin-password.json")
+        self.key_vault = KeyVault(self.data_dir / "key-vault.json", self.data_dir / "key-vault-audit.log")
         self.state_file = self.data_dir / "portal-state.json"
         self.apply_state_file = self.data_dir / "apply-state.json"
         self.apply_log_file = self.data_dir / "apply.log"
@@ -5658,6 +5674,23 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.portal_state.write_maps_runtime_config()
             self.send_json(self.portal_state.maps_status())
             return
+        if path == "/api/security/vault":
+            self.send_json(self.portal_state.key_vault.status())
+            return
+        if path == "/api/security/vault/device-key.pem":
+            try:
+                pem = self.portal_state.key_vault.device_public_pem().encode("utf-8")
+            except VaultError as exc:
+                self.send_json({"error": str(exc)}, status=exc.status)
+                return
+            self.send_response(200)
+            self.send_common_headers()
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="pipboy-cache-device-key.pem"')
+            self.send_header("Content-Length", str(len(pem)))
+            self.end_headers()
+            self.wfile.write(pem)
+            return
         if path == "/api/security/tls":
             self.send_json(self.portal_state.tls_status())
             return
@@ -5736,6 +5769,10 @@ class PortalHandler(BaseHTTPRequestHandler):
             payload = json.loads(raw.decode("utf-8") or "{}")
         except json.JSONDecodeError:
             self.send_json({"error": "Invalid JSON"}, status=400)
+            return
+
+        if parsed.path.startswith("/api/security/vault/"):
+            self.handle_vault_action(parsed.path, payload)
             return
 
         if parsed.path in {"/api/security/tls/renew-server", "/api/security/tls/renew-authority"}:
@@ -6081,6 +6118,57 @@ class PortalHandler(BaseHTTPRequestHandler):
         entry = cookie.get(AdminAccess.COOKIE)
         return entry.value if entry else ""
 
+    def vault_remote(self) -> str:
+        return self.headers.get("X-Real-IP") or getattr(self, "client_address", ("",))[0]
+
+    def handle_vault_action(self, path: str, payload: dict) -> None:
+        vault = self.portal_state.key_vault
+        remote = self.vault_remote()
+        action = path.removeprefix("/api/security/vault/")
+        try:
+            if not isinstance(payload, dict):
+                raise VaultError(400, "Send a JSON object.")
+            if action in {"destroy", "radio-keys/delete", "device-key/regenerate"}:
+                expected = {"destroy": "DESTROY", "radio-keys/delete": "DELETE", "device-key/regenerate": "REGENERATE"}[action]
+                if payload.get("confirm") != expected:
+                    raise VaultError(400, f"Type {expected} to confirm this action.")
+            if action in {"create", "recover", "destroy"}:
+                access = self.portal_state.admin_access
+                with access.lock:
+                    access._verify(payload.get("password"))
+            result = None
+            if action == "create":
+                code = vault.create(payload.get("password"), remote=remote)
+                result = dict(vault.status(), recovery_code=code)
+            elif action == "unlock":
+                if not vault.unlock(payload.get("password"), remote=remote):
+                    raise VaultError(403, "That password does not open the key vault. Use the recovery code if the admin password was reset.")
+            elif action == "lock":
+                vault.lock(remote=remote)
+            elif action == "recover":
+                code = vault.recover(payload.get("recovery_code"), payload.get("password"), remote=remote)
+                result = dict(vault.status(), recovery_code=code)
+            elif action == "destroy":
+                vault.destroy(remote=remote)
+            elif action in {"radio-keys/generate", "radio-keys/import"}:
+                options = dict(label=payload.get("label"), slot=payload.get("slot"), note=payload.get("note", ""), remote=remote)
+                if action.endswith("generate"):
+                    key = vault.generate_radio_key(algorithm=payload.get("algorithm", "aes-256"), **options)
+                else:
+                    key = vault.import_radio_key(key_hex=payload.get("key_hex"), **options)
+                result = {"key": key, "vault": vault.status()}
+            elif action == "radio-keys/reveal":
+                result = {"id": payload.get("id"), "key_hex": vault.reveal_radio_key(payload.get("id"), remote=remote)}
+            elif action == "radio-keys/delete":
+                vault.delete_radio_key(payload.get("id"), remote=remote)
+            elif action == "device-key/regenerate":
+                vault.regenerate_device_key(remote=remote)
+            else:
+                raise VaultError(404, "Not found")
+            self.send_json(result if result is not None else vault.status())
+        except (VaultError, AdminAccessError) as exc:
+            self.send_json({"error": str(exc)}, status=exc.status)
+
     def handle_admin_action(self, path: str, token: str, *, secure: bool) -> None:
         access = self.portal_state.admin_access
         if self.headers.get_content_type() != "application/json":
@@ -6101,13 +6189,35 @@ class PortalHandler(BaseHTTPRequestHandler):
         try:
             if path == "/api/admin/login":
                 token = access.login(payload.get("password"), token)
+                try:
+                    self.portal_state.key_vault.unlock(payload.get("password"), remote=self.vault_remote())
+                except Exception:
+                    pass
             elif path == "/api/admin/logout":
                 access.logout(token)
+                try:
+                    self.portal_state.key_vault.lock(remote=self.vault_remote())
+                except Exception:
+                    pass
                 token = ""
             else:
+                vault = getattr(self.portal_state, "key_vault", None)
+                vault_status = vault.status() if vault is not None else {}
+                vault_exists = isinstance(vault_status, dict) and vault_status.get("exists") is True
+                previously_enabled = access.status(token)["enabled"]
+                if payload.get("enabled") is False and vault_exists:
+                    raise AdminAccessError(400, "Delete the key vault before turning off the admin password.")
                 token = access.configure(
                     token, payload.get("enabled"), payload.get("current_password"), payload.get("new_password")
                 )
+                if vault_exists and previously_enabled and payload.get("enabled") is True:
+                    try:
+                        vault.rewrap(payload.get("current_password"), payload.get("new_password"), remote=self.vault_remote())
+                    except Exception:
+                        try:
+                            vault.lock(remote=self.vault_remote())
+                        except Exception:
+                            pass
         except AdminAccessError as exc:
             self.send_json({"error": str(exc)}, status=exc.status)
             return

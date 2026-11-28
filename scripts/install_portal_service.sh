@@ -26,6 +26,13 @@ install -d -m 0755 "$PREPPERCACHE_ROOT/app"
 install -d -m 0755 "$PREPPERCACHE_DATA_ROOT"
 install -m 0755 "$REPO_ROOT/app/preppercache_portal.py" "$PREPPERCACHE_ROOT/app/preppercache_portal.py"
 
+install -m 0644 "$REPO_ROOT/app/preppercache_vault.py" "$PREPPERCACHE_ROOT/app/preppercache_vault.py"
+if ! python3 -c 'import cryptography' >/dev/null 2>&1; then
+  if ! apt-get install -y python3-cryptography; then
+    echo "Warning: the key vault is unavailable until python3-cryptography is installed."
+  fi
+fi
+
 cat > /etc/systemd/system/preppercache-portal.service <<EOF
 [Unit]
 Description=PipBoy-Cache portal API
