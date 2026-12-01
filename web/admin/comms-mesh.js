@@ -4,6 +4,8 @@
 (() => {
   const MAX_BYTES = 200;
   const POLL_MS = 5000;
+  const CONNECTED_SECONDS = 2 * 3600;
+  const FILTER_KEY = "pipboy-mesh-node-filters";
   const STYLE = `
     #comms-mesh-root h3 { margin: 16px 0 4px; }
     #comms-mesh-root .mesh-error { color: var(--status-error, #b02020); }
@@ -33,6 +35,11 @@
     #comms-mesh-root .mesh-text { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
     #comms-mesh-root .mesh-compose-row { display: flex; flex-wrap: wrap; gap: 0 16px; }
     #comms-mesh-root .mesh-compose-row > div { flex: 1 1 200px; min-width: 0; }
+    #comms-mesh-root .mesh-filters { display: flex; flex-wrap: wrap; gap: 0 24px; }
+    #comms-mesh-root .mesh-top { display: flex; flex-wrap: wrap; gap: 0 20px; align-items: stretch; }
+    #comms-mesh-root .mesh-top > .card { flex: 1 1 380px; min-width: 0; }
+    #comms-mesh-root .mesh-top > .mesh-messages { flex-grow: 1.4; display: flex; flex-direction: column; }
+    #comms-mesh-root .mesh-messages .mesh-log { flex: 1 1 auto; min-height: 160px; max-height: 340px; }
     #comms-mesh-root .mesh-counter.over { color: var(--status-error, #b02020); font-weight: 700; }
   `;
 
@@ -101,6 +108,8 @@
       save: make("button", { className: "button", type: "submit", disabled: true, text: "Save" }),
       settingsStatus: make("p", { className: "status", role: "status" }),
       nodesSummary: make("p", { "aria-live": "polite", text: "Loading nodes…" }),
+      filterTracked: make("input", { id: id("filter-tracked"), type: "checkbox" }),
+      filterConnected: make("input", { id: id("filter-connected"), type: "checkbox" }),
       nodesBody: make("tbody"),
       nodesStatus: make("p", { className: "mesh-error", role: "status" }),
       log: make("ul", { className: "mesh-log", role: "log", "aria-live": "polite", tabindex: "0", "aria-label": "Message log" }),
@@ -150,7 +159,13 @@
         make("dt", { text: "Last error" }), ui.lastError
       ])
     ]);
+    ui.messagesCard = make("section", { className: "card mesh-messages" }, [
+      make("h2", { text: "Messages" }),
+      ui.log,
+      ui.composeForm
+    ]);
     ui.sections = [
+      ui.messagesCard,
       make("section", { className: "card" }, [
         make("h2", { text: "Connection settings" }),
         make("p", { className: "muted", text: "On the radio, set the region, turn on Wi-Fi on the same network as this server, and enter the radio's IP address here. For USB, plug the radio into this server and leave the USB port on \"auto\"." }),
@@ -159,6 +174,10 @@
       make("section", { className: "card" }, [
         make("h2", { text: "Nodes" }),
         make("p", { className: "muted", text: "Track keeps a position history and shows the node on the map. Message allows direct messages to the node." }),
+        make("div", { className: "mesh-filters", role: "group", "aria-label": "Filter nodes" }, [
+          check(ui.filterTracked, "Tracked only"),
+          check(ui.filterConnected, "Connected (heard in the last 2 hours)")
+        ]),
         ui.nodesSummary,
         make("div", { className: "mesh-table-wrap" }, [
           make("table", {}, [
@@ -167,18 +186,28 @@
           ])
         ]),
         ui.nodesStatus
-      ]),
-      make("section", { className: "card" }, [
-        make("h2", { text: "Messages" }),
-        ui.log,
-        ui.composeForm
       ])
     ];
+    // Status and messages share the top row on wide screens and stack on narrow ones.
     root.replaceChildren(
-      make("section", { className: "card" }, [make("h2", { text: "Mesh radio" }), ui.notice, ui.pageError, ui.statusBlock]),
-      ...ui.sections
+      make("div", { className: "mesh-top" }, [
+        make("section", { className: "card mesh-status" }, [make("h2", { text: "Mesh radio" }), ui.notice, ui.pageError, ui.statusBlock]),
+        ui.messagesCard
+      ]),
+      ...ui.sections.slice(1)
     );
 
+    try {
+      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}");
+      ui.filterTracked.checked = saved.tracked === true;
+      ui.filterConnected.checked = saved.connected === true;
+    } catch { /* Filters start off when browser storage is unavailable. */ }
+    [ui.filterTracked, ui.filterConnected].forEach(input => input.addEventListener("change", () => {
+      try {
+        localStorage.setItem(FILTER_KEY, JSON.stringify({ tracked: ui.filterTracked.checked, connected: ui.filterConnected.checked }));
+      } catch { /* The filter still applies for this visit. */ }
+      renderNodes();
+    }));
     ui.transport.addEventListener("change", updateTransportFields);
     ui.settingsForm.addEventListener("submit", saveSettings);
     ui.text.addEventListener("input", () => { ui.composeStatus.textContent = ""; updateCompose(); });
@@ -314,8 +343,15 @@
   function renderNodes() {
     const body = ui.nodesBody;
     const focusKey = document.activeElement?.dataset?.focusKey || "";
-    const sorted = [...nodes].sort((a, b) => (b.is_local ? 1 : 0) - (a.is_local ? 1 : 0) || (b.last_heard || 0) - (a.last_heard || 0));
-    ui.nodesSummary.textContent = sorted.length === 1 ? "1 node heard." : sorted.length + " nodes heard.";
+    const all = [...nodes].sort((a, b) => (b.is_local ? 1 : 0) - (a.is_local ? 1 : 0) || (b.last_heard || 0) - (a.last_heard || 0));
+    const onlyTracked = ui.filterTracked.checked;
+    const onlyConnected = ui.filterConnected.checked;
+    const now = Date.now() / 1000;
+    // This radio and a node opened from the map always stay in the list.
+    const sorted = all.filter(node => node.is_local || (focusNode && String(node.num) === focusNode) ||
+      ((!onlyTracked || node.tracked) && (!onlyConnected || (node.last_heard && now - node.last_heard <= CONNECTED_SECONDS))));
+    const heard = all.length === 1 ? "1 node heard." : all.length + " nodes heard.";
+    ui.nodesSummary.textContent = onlyTracked || onlyConnected ? "Showing " + sorted.length + " of " + all.length + " nodes." : heard;
     body.replaceChildren();
     const cell = (row, text) => { const td = make("td", { text }); row.append(td); return td; };
     let focusRow = null;
@@ -354,7 +390,7 @@
     });
     if (!sorted.length) {
       const row = make("tr");
-      cell(row, "No nodes heard yet.").colSpan = 10;
+      cell(row, all.length ? "No nodes match the filters." : "No nodes heard yet.").colSpan = 10;
       body.append(row);
     }
     if (focusKey) body.querySelector('[data-focus-key="' + CSS.escape(focusKey) + '"]')?.focus();

@@ -1509,6 +1509,8 @@
       grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: .75rem;
     }
+    .dashboard-metrics { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+    #dashboard-mesh-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .dashboard-metric, .dashboard-shortcuts a, .dashboard-card {
       min-width: 0;
       border: 1px solid var(--brand-edge, var(--border));
@@ -1643,6 +1645,7 @@
     @media (max-width: 70rem) {
       main { grid-template-columns: 11rem minmax(0, 1fr); }
       .dashboard-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .dashboard-metrics > :last-child:nth-child(odd) { grid-column: 1 / -1; }
     }
     @media (max-width: 48rem) {
       main {
@@ -1807,6 +1810,7 @@
         <a class="dashboard-metric" href="#maps"><span class="dashboard-icon-mark" aria-hidden="true">◇</span><span><small>Offline Maps</small><strong id="dashboard-maps">Checking…</strong><small id="dashboard-maps-detail">Usable packages</small></span></a>
         <a class="dashboard-metric" href="#storage"><span class="dashboard-icon-mark" aria-hidden="true">▱</span><span><small>System Drive</small><strong id="dashboard-storage">Checking…</strong><small id="dashboard-storage-total">Used space</small></span></a>
         <a class="dashboard-metric" href="#system"><span class="dashboard-icon-mark" aria-hidden="true">⌁</span><span><small>Core Services</small><strong id="dashboard-health">Checking…</strong><small>Portal, Kiwix, and Nginx</small></span></a>
+        <a class="dashboard-metric" href="#comms/mesh"><span class="dashboard-icon-mark" aria-hidden="true">📡</span><span><small>Mesh Radio</small><strong id="dashboard-mesh">Checking…</strong><small id="dashboard-mesh-detail">Meshtastic radio link</small></span></a>
       </div>
       <section class="dashboard-card dashboard-quick-access">
         <h2>Quick Access</h2>
@@ -2864,12 +2868,23 @@
       meter.value = percent;
     }
 
+    function renderDashboardMesh(mesh) {
+      const link = mesh?.transport === "serial" ? "USB" : "Wi-Fi";
+      const [state, detail] = !mesh ? ["Unavailable", "Mesh service is not running"]
+        : !mesh.enabled ? ["Off", "Turned off under Comms"]
+        : mesh.connected ? ["Connected", `${link}${mesh.target ? ` · ${mesh.target}` : ""}${mesh.simulate ? " · Simulation" : ""}`]
+        : ["Disconnected", mesh.last_error ? `${link} · ${mesh.last_error}` : `${link} · Trying to reconnect`];
+      document.getElementById("dashboard-mesh").textContent = state;
+      document.getElementById("dashboard-mesh-detail").textContent = detail;
+      document.getElementById("dashboard-mesh-detail").title = detail;
+    }
+
     async function loadSettingsDashboard() {
       if (dashboardLoading || document.hidden) return;
       dashboardLoading = true;
       try {
-        const [health, content, maps] = await Promise.all(
-          ["/api/system/health", "/api/content", "/api/maps"].map(async (path) => {
+        const [health, content, maps, mesh] = await Promise.all(
+          ["/api/system/health", "/api/content", "/api/maps", "/api/mesh/status"].map(async (path) => {
             try {
               const { response, payload } = await fetchJsonWithTimeout(path, {}, 7500);
               return response.ok ? payload : null;
@@ -2878,6 +2893,7 @@
             }
           })
         );
+        renderDashboardMesh(mesh);
         document.getElementById("dashboard-library").textContent = Number.isFinite(content?.installed_count)
           ? content.installed_count.toLocaleString() : "Unavailable";
         renderDashboardRecent(content);
