@@ -38,7 +38,39 @@ TOPIC_PATTERNS = {
     ),
 }
 TOPICS = {tag: re.compile(rf"^(?:{pattern})(?:[_\.]|$)") for tag, pattern in TOPIC_PATTERNS.items()}
+# Books whose file names the patterns above do not know (the PipBoy-Cache
+# manuals, for example) join a dashboard topic through their own subject tags.
+TOPIC_SUBJECT_TAGS = {
+    "preppercache-survival-shelter": {"survival", "shelter", "mountaineering", "navigation"},
+    "preppercache-communication": {"radio", "communications"},
+    "preppercache-food-water": {"water", "food", "food-water"},
+    "preppercache-repair": {"tools", "repair"},
+    "preppercache-power-energy": {"electricity", "power", "energy"},
+}
 MANAGED_TAGS = {"preppercache-medical", "preppercache-sustainment", *TOPICS}
+# Kiwix fills its category drop-down from a "_category:<name>" tag. Books that
+# ship without one get a category from their other tags; the first match wins.
+CATEGORY_RULES = (
+    ("medical", {"preppercache-medical", "medical", "medicine"}),
+    ("navigation", {"navigation"}),
+    ("mountaineering", {"mountaineering"}),
+    ("survival", {"preppercache-survival-shelter", "survival"}),
+    ("communications", {"preppercache-communication", "radio", "communications"}),
+    ("repair", {"preppercache-repair"}),
+    ("power", {"preppercache-power-energy"}),
+    ("food-water", {"preppercache-food-water"}),
+    ("manuals", {"manuals"}),
+)
+
+
+def category_for(tags: list[str]) -> str | None:
+    if any(tag.startswith("_category:") for tag in tags):
+        return None
+    present = set(tags)
+    for category, triggers in CATEGORY_RULES:
+        if present & triggers:
+            return category
+    return None
 
 
 def tag_library(path: Path) -> None:
@@ -48,7 +80,15 @@ def tag_library(path: Path) -> None:
         tags = [tag for tag in book.get("tags", "").split(";") if tag and tag not in MANAGED_TAGS]
         if MEDICAL.match(name) or "medical" in tags or "medicine" in tags:
             tags.append("preppercache-medical")
-        tags.extend(tag for tag, pattern in TOPICS.items() if pattern.match(name))
+        subjects = set(tags)
+        tags.extend(
+            tag
+            for tag, pattern in TOPICS.items()
+            if pattern.match(name) or subjects & TOPIC_SUBJECT_TAGS.get(tag, set())
+        )
+        category = category_for(tags)
+        if category:
+            tags.append(f"_category:{category}")
         book.set("tags", ";".join(tags))
 
     # Replace the index atomically so readers never encounter a partial XML file.

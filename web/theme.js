@@ -18,6 +18,18 @@
     if (select) select.value = theme;
   }
 
+  // The Kiwix library index has no way back to the portal, so add one.
+  function addLibraryHomeLink() {
+    const nav = document.querySelector(".kiwixNav");
+    if (!nav || nav.querySelector(".pipboy-home-link")) return;
+    const link = document.createElement("a");
+    link.className = "pipboy-home-link";
+    link.href = "/";
+    link.textContent = "← Home";
+    link.setAttribute("aria-label", "Back to the PipBoy-Cache home page");
+    nav.insertBefore(link, nav.querySelector(".kiwixNav__filters"));
+  }
+
   let theme = defaultTheme;
   try {
     const saved = localStorage.getItem(preferenceKey);
@@ -29,6 +41,7 @@
 
   document.addEventListener("DOMContentLoaded", () => {
     applyTheme(document.documentElement.dataset.theme);
+    addLibraryHomeLink();
     const select = document.getElementById("portal-theme");
     select?.addEventListener("change", () => {
       if (!validTheme(select.value)) return;
