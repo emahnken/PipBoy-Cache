@@ -1,0 +1,121 @@
+# Mesh radio (Cardputer ADV + Meshtastic)
+
+Status: design, not built yet.
+
+PipBoy-Cache talks to an M5Stack Cardputer ADV fitted with the Cap LoRa-1262
+(SX1262 LoRa radio plus GPS) running stock Meshtastic firmware. The Cardputer
+stays a normal Meshtastic node: people can still use it as a handheld, and it
+works with any other Meshtastic radio. PipBoy-Cache adds a map of the mesh, a
+message log and a browser compose box.
+
+## Decisions (November 30, 2026)
+
+- Firmware: stock Meshtastic. No custom firmware.
+- Link: Wi-Fi (Meshtastic TCP API, port 4403) and USB serial are both supported.
+  Development and testing use Wi-Fi, because the Proxmox test container has no
+  USB passthrough. USB matters on the Raspberry Pi.
+- First features: device status, nodes on the offline map, track history, a
+  message log with sending, and an admin choice of which nodes are tracked and
+  which may be messaged.
+
+## Parts
+
+```
+ Cardputer ADV (Meshtastic) --Wi-Fi TCP 4403 or USB serial--> pipboy-mesh service
+                                                               |  SQLite: nodes, positions, messages
+                                                               |  HTTP on 127.0.0.1:8095 (local only)
+ browser --HTTPS--> nginx --/api/--> portal --admin check--> /api/mesh/* proxied to pipboy-mesh
+```
+
+1. **`app/pipboy_mesh.py`** (new service, `pipboy-mesh.service`). Holds the one
+   connection to the radio through the Debian package `python3-meshtastic`
+   (2.6 in Debian 13), reconnects with backoff, and records what it hears.
+   Runs as its own unprivileged user in the `dialout` group, never as root.
+   `--simulate` replaces the radio with a few fake moving nodes so the rest of
+   the system can be built and tested without hardware.
+2. **Portal routes** in `app/preppercache_portal.py`: `/api/mesh/*` is
+   forwarded to the service only for a signed-in admin. Location history and
+   messages are personal data, so nothing under `/api/mesh/` is public until
+   user accounts exist.
+3. **Mesh page** `web/mesh/index.html`: connection settings and status, the
+   node list with Track and Message switches, and the message log with a
+   compose box. Linked from the dashboard and the admin pages.
+4. **Map layer** in `web/maps/index.html`: tracked nodes as markers (name, last
+   heard, battery, signal), with optional breadcrumb trails. The layer appears
+   only when the admin is signed in.
+5. **Installer** `scripts/install_mesh_service.sh`: installs the package,
+   creates the user and data folder, writes the systemd unit.
+
+## Stored data (`$PREPPERCACHE_DATA_ROOT/mesh/`)
+
+- `settings.json`: `enabled`, `transport` (`tcp` or `serial`), `host`, `port`
+  (default 4403), `serial_port` (default `auto`), `retention_days` (default 30),
+  `show_untracked` (default false).
+- `mesh.db` (SQLite):
+  - `nodes`: number, id, long and short name, hardware model, last heard,
+    SNR, RSSI, hops, battery, latest position, `tracked`, `messaging`.
+  - `positions`: node, time, latitude, longitude, altitude, satellites.
+    Written only for tracked nodes; pruned after `retention_days`.
+  - `messages`: time, from, to, channel index, text, direction (in or out),
+    delivery state.
+
+## Service API (127.0.0.1:8095, JSON)
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/status` | connected or not, transport, local node, firmware version, region, channel names, last error |
+| GET | `/nodes` | all heard nodes with flags and latest position |
+| POST | `/nodes/<num>` | set `tracked` and/or `messaging` |
+| GET | `/tracks?node=&since=` | position history for tracked nodes |
+| GET | `/messages?since=&limit=` | message log |
+| POST | `/send` | `{to: "broadcast" or node number, channel, text}`; direct messages only to nodes with `messaging` on; text at most 200 bytes |
+| GET/POST | `/settings` | read or change `settings.json`; a change reconnects |
+
+The portal exposes the same paths under `/api/mesh` (for example
+`GET /api/mesh/status`). Errors are `{"error": "<plain sentence>"}`.
+
+### Response shapes
+
+- `GET /status` -> `{"enabled", "simulate", "connected", "transport": "tcp"|"serial",
+  "target": "host:port" | serial path | null, "local_node": {"num", "id", "long_name",
+  "short_name", "hw_model"} | null, "firmware_version", "region",
+  "channels": [{"index", "name", "role": "PRIMARY"|"SECONDARY"}], "last_error",
+  "last_connect": epoch | null, "node_count"}`
+- `GET /nodes` -> `{"nodes": [{"num", "id": "!hex", "long_name", "short_name",
+  "hw_model", "last_heard", "snr", "rssi", "hops_away", "battery", "lat", "lon", "alt",
+  "position_time", "tracked", "messaging", "is_local"}]}` (unknown values are null)
+- `POST /nodes/<num>` with `{"tracked"?: bool, "messaging"?: bool}` -> the updated
+  node; 400 for a non-boolean or no field; 404 for an unknown node.
+- `GET /tracks?node=<num>&since=<epoch>` -> `{"tracks": {"<num>": [[time, lat, lon,
+  alt], ...]}}`; `node` optional (all tracked nodes); `since` defaults to 24 hours
+  ago; at most 5,000 points per node, oldest first.
+- `GET /messages?since=<epoch>&limit=<n>` -> `{"messages": [{"id", "time", "from",
+  "from_name", "to": num | "broadcast", "channel", "text", "direction": "in"|"out",
+  "delivery": "received"|"sent"|"delivered"|"failed"}]}`, oldest first; `limit`
+  defaults to 200, at most 1,000.
+- `POST /send` with `{"to": "broadcast" | num, "channel": 0-7 (default 0), "text"}`
+  -> `{"message": {...}}`; 400 for empty text or more than 200 UTF-8 bytes; 403 for a
+  direct message to a node whose `messaging` flag is off; 503 when not connected.
+- `GET /settings` -> `{"enabled": false, "transport": "tcp", "host": "", "port": 4403,
+  "serial_port": "auto", "retention_days": 30, "show_untracked": false}` (defaults);
+  `POST /settings` with any subset -> the full settings; 400 for unknown keys or bad
+  values.
+- Request bodies above 16 KB get 413.
+
+## Security rules
+
+- Channel encryption keys (PSKs) are never read out, stored, logged or sent to
+  the browser. Only channel names and indexes are shown. Later, keys can come
+  from the radio-key vault, but that is a separate step.
+- The service listens on 127.0.0.1 only. The portal enforces the admin check.
+- Message text is stored unencrypted in `mesh.db` on the device, the same as
+  on the radio. Retention applies to positions now and can extend to messages.
+- No firmware flashing, region or channel changes from PipBoy-Cache in this
+  first version; those stay on the radio or the Meshtastic app.
+
+## Radio setup for testing (done by hand on the Cardputer)
+
+1. Region set to `US`, Meshtastic up to date.
+2. Network: Wi-Fi on, joined to the same network as the server; note its IP
+   address. (On ESP32 Meshtastic, Wi-Fi turns Bluetooth off.)
+3. GPS on, with a position broadcast interval suitable for tracking.

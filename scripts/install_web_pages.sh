@@ -19,6 +19,8 @@ install -m 0644 "$REPO_ROOT/web/admin/index.html" "$PREPPERCACHE_ADMIN_ROOT/inde
 install -m 0644 "$REPO_ROOT/web/admin/security.html" "$PREPPERCACHE_ADMIN_ROOT/security.html"
 install -d -m 0755 "$PREPPERCACHE_WEB_ROOT/trust"
 install -m 0644 "$REPO_ROOT/web/trust/index.html" "$PREPPERCACHE_WEB_ROOT/trust/index.html"
+install -d -m 0755 "$PREPPERCACHE_WEB_ROOT/mesh"
+install -m 0644 "$REPO_ROOT/web/mesh/index.html" "$PREPPERCACHE_WEB_ROOT/mesh/index.html"
 version=""
 if [[ -e "$REPO_ROOT/.git" ]]; then
   version="$(git -c safe.directory="$REPO_ROOT" -C "$REPO_ROOT" describe --tags --always --dirty=-local 2>/dev/null || true)"

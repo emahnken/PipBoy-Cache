@@ -389,6 +389,8 @@
         <p id="floodzones-note" class="muted" hidden></p>
         <p id="floodzones-caution" class="muted" hidden>Blue is high risk (1% chance each year; darker blue is the floodway). Orange is moderate risk (0.2% chance each year). FEMA has not mapped every area, so no shading does not mean no flood risk.</p>
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
+        <div class="field" id="mesh-layer-field" hidden><label><input id="layer-mesh" type="checkbox" checked>Mesh radios</label></div>
+        <div class="field" id="mesh-trails-field" hidden style="padding-left: 24px;"><label><input id="layer-mesh-trails" type="checkbox">Trails</label></div>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
         <p id="mgrs-readout" aria-live="off"></p>
@@ -557,7 +559,7 @@
     }
     function floodzonePopup(map, event) {
       const layers = map.getStyle()?.layers || [];
-      const priority = layers.filter(layer => /^(obstacle-(towers|points)|powerline-)/.test(layer.id)).map(layer => layer.id);
+      const priority = layers.filter(layer => /^(obstacle-(towers|points)|powerline-|mesh-nodes)/.test(layer.id)).map(layer => layer.id);
       if (priority.length && map.queryRenderedFeatures(event.point, { layers: priority }).length) return;
       const fills = layers.filter(layer => layer.id.startsWith("floodzone-fill")).map(layer => layer.id);
       if (!fills.length) return;
@@ -661,6 +663,145 @@
         }
       });
     }
+    // Mesh radio overlay: shown only to a signed-in admin while the mesh service answers.
+    const meshControl = document.getElementById("layer-mesh");
+    const meshTrailsControl = document.getElementById("layer-mesh-trails");
+    const meshFocusNode = Number.parseInt(new URLSearchParams(window.location.search).get("node") || "", 10);
+    const mesh = { ready: null, active: false, settings: null, nodes: [], tracks: {}, tracksLoaded: false, focused: false };
+    async function meshFetch(path) {
+      const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw Object.assign(new Error("The mesh radio request failed."), { status: response.status });
+      return response.json();
+    }
+    async function meshCheck() {
+      const session = await meshFetch("/api/admin/session");
+      if (session?.authenticated !== true || session?.enabled !== true) throw new Error("Not signed in.");
+      const [settings, nodes] = await Promise.all([meshFetch("/api/mesh/settings"), meshFetch("/api/mesh/nodes")]);
+      if (!Array.isArray(nodes?.nodes)) throw new Error("Unexpected mesh node list.");
+      mesh.settings = settings || {};
+      mesh.nodes = nodes.nodes;
+      mesh.active = true;
+      document.getElementById("mesh-layer-field").hidden = false;
+      document.getElementById("mesh-trails-field").hidden = false;
+    }
+    function meshColors() {
+      return ["dark", "black"].includes(currentMapFlavor) ? { node: "#7dff9a", local: "#ffd84d", trail: "#7dff9a" } : { node: "#0a7a2f", local: "#b05a00", trail: "#0a7a2f" };
+    }
+    function meshHasPosition(node) {
+      return typeof node.lat === "number" && typeof node.lon === "number" && Number.isFinite(node.lat) && Number.isFinite(node.lon);
+    }
+    function meshNodeData() {
+      const now = Date.now() / 1000;
+      // The local radio has no Track switch, so it is always drawn when it reports a position.
+      const shown = mesh.nodes.filter(node => meshHasPosition(node) && (node.tracked || node.is_local || mesh.settings?.show_untracked));
+      return { type: "FeatureCollection", features: shown.map(node => ({ type: "Feature", geometry: { type: "Point", coordinates: [node.lon, node.lat] },
+        properties: { num: node.num, local: Boolean(node.is_local), stale: !(typeof node.last_heard === "number" && now - node.last_heard <= 7200) } })) };
+    }
+    function meshTrackData() {
+      const features = [];
+      for (const [num, points] of Object.entries(mesh.tracks || {})) {
+        const coordinates = (Array.isArray(points) ? points : []).filter(point => Number.isFinite(point?.[1]) && Number.isFinite(point?.[2])).map(point => [point[2], point[1]]);
+        if (coordinates.length > 1) features.push({ type: "Feature", geometry: { type: "LineString", coordinates }, properties: { num: Number(num) } });
+      }
+      return { type: "FeatureCollection", features };
+    }
+    function meshAgo(epoch) {
+      if (typeof epoch !== "number" || !Number.isFinite(epoch)) return "Unknown";
+      const seconds = Math.max(0, Date.now() / 1000 - epoch);
+      if (seconds < 60) return "Just now";
+      if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
+      if (seconds < 86400) return Math.floor(seconds / 3600) + " hr ago";
+      const days = Math.floor(seconds / 86400);
+      return days + (days === 1 ? " day ago" : " days ago");
+    }
+    function meshPopup(map, event) {
+      const feature = event.features?.[0];
+      const node = feature && mesh.nodes.find(item => item.num === feature.properties?.num);
+      if (!node) return;
+      const root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const item = document.createElement(tag); item.textContent = text; item.className = className; root.append(item); };
+      row((node.long_name || node.short_name || node.id || "Unknown radio") + (node.short_name && node.long_name ? " (" + node.short_name + ")" : ""), "strong");
+      if (node.is_local) row("This server's radio", "p", "muted");
+      row("Last heard: " + meshAgo(node.last_heard));
+      row("Battery: " + (typeof node.battery === "number" ? (node.battery > 100 ? "Plugged in" : node.battery + "%") : "Unknown"));
+      row("SNR: " + (typeof node.snr === "number" ? node.snr.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " dB" : "Unknown"));
+      const link = document.createElement("a");
+      link.href = "/mesh/";
+      link.textContent = "Open the mesh radio page";
+      root.append(link);
+      new maplibregl.Popup().setLngLat(feature.geometry.coordinates.slice()).setDOMContent(root).addTo(map);
+    }
+    function syncMeshLayers() {
+      const map = mapInstance;
+      if (!map || !mesh.active) return;
+      try {
+        map.getSource("mesh-nodes")?.setData(meshNodeData());
+        map.getSource("mesh-tracks")?.setData(meshTrackData());
+        if (map.getLayer("mesh-nodes-points")) map.setLayoutProperty("mesh-nodes-points", "visibility", meshControl.checked ? "visible" : "none");
+        if (map.getLayer("mesh-tracks-lines")) map.setLayoutProperty("mesh-tracks-lines", "visibility", meshControl.checked && meshTrailsControl.checked ? "visible" : "none");
+      } catch (_error) { /* The map may be rebuilding; the next load adds the layers again. */ }
+    }
+    function addMeshLayers(map) {
+      if (map !== mapInstance || !mesh.active || map.getSource("mesh-nodes")) return;
+      const colors = meshColors(), halo = mapLayerColors().halo;
+      map.addSource("mesh-tracks", { type: "geojson", data: meshTrackData() });
+      map.addSource("mesh-nodes", { type: "geojson", data: meshNodeData() });
+      map.addLayer({ id: "mesh-tracks-lines", type: "line", source: "mesh-tracks", layout: { visibility: meshControl.checked && meshTrailsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": colors.trail, "line-width": 2.5, "line-opacity": 0.75 } });
+      map.addLayer({ id: "mesh-nodes-points", type: "circle", source: "mesh-nodes", layout: { visibility: meshControl.checked ? "visible" : "none" },
+        paint: { "circle-radius": ["case", ["get", "local"], 8, 7], "circle-color": ["case", ["get", "local"], colors.local, colors.node],
+          "circle-opacity": ["case", ["get", "stale"], 0.35, 1], "circle-stroke-color": halo, "circle-stroke-width": 2, "circle-stroke-opacity": ["case", ["get", "stale"], 0.35, 1] } });
+      map.on("click", "mesh-nodes-points", event => meshPopup(map, event));
+      map.on("mouseenter", "mesh-nodes-points", () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", "mesh-nodes-points", () => { map.getCanvas().style.cursor = ""; });
+      const focus = Number.isFinite(meshFocusNode) && !mesh.focused ? mesh.nodes.find(node => node.num === meshFocusNode) : null;
+      if (focus && meshHasPosition(focus)) {
+        mesh.focused = true;
+        map.jumpTo({ center: [focus.lon, focus.lat], zoom: Math.max(map.getZoom(), 13) });
+      }
+    }
+    function stopMeshOverlay() {
+      mesh.active = false;
+      mesh.ready = null;
+      document.getElementById("mesh-layer-field").hidden = true;
+      document.getElementById("mesh-trails-field").hidden = true;
+      try {
+        for (const id of ["mesh-nodes-points", "mesh-tracks-lines"]) if (mapInstance?.getLayer(id)) mapInstance.removeLayer(id);
+        for (const id of ["mesh-nodes", "mesh-tracks"]) if (mapInstance?.getSource(id)) mapInstance.removeSource(id);
+      } catch (_error) { /* Leave the base map untouched. */ }
+    }
+    async function installMeshOverlay(map) {
+      try {
+        mesh.ready = mesh.ready || meshCheck();
+        await mesh.ready;
+        addMeshLayers(map);
+        if (meshTrailsControl.checked && !mesh.tracksLoaded) refreshMeshTracks();
+      } catch (_error) {
+        // Not signed in, mesh service off, or offline: the overlay simply does not appear.
+        mesh.ready = null;
+      }
+    }
+    async function refreshMeshNodes() {
+      try {
+        const data = await meshFetch("/api/mesh/nodes");
+        if (Array.isArray(data?.nodes)) mesh.nodes = data.nodes;
+        syncMeshLayers();
+      } catch (error) { if (error.status === 401 || error.status === 403) stopMeshOverlay(); }
+    }
+    async function refreshMeshTracks() {
+      try {
+        const since = Math.floor(Date.now() / 1000) - 86400;
+        const data = await meshFetch("/api/mesh/tracks?since=" + since);
+        mesh.tracks = data?.tracks && typeof data.tracks === "object" ? data.tracks : {};
+        mesh.tracksLoaded = true;
+        syncMeshLayers();
+      } catch (error) { if (error.status === 401 || error.status === 403) stopMeshOverlay(); }
+    }
+    meshControl.addEventListener("change", () => { syncMeshLayers(); if (meshControl.checked) refreshMeshNodes(); });
+    meshTrailsControl.addEventListener("change", () => { syncMeshLayers(); if (meshTrailsControl.checked) refreshMeshTracks(); });
+    window.setInterval(() => { if (mesh.active && meshControl.checked && !document.hidden) refreshMeshNodes(); }, 15000);
+    window.setInterval(() => { if (mesh.active && meshControl.checked && meshTrailsControl.checked && !document.hidden) refreshMeshTracks(); }, 60000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && mesh.active && meshControl.checked) refreshMeshNodes(); });
     function setTerrainAvailability(available, missing, problem) {
       for (const key of ["hillshade", "contours"]) document.getElementById(`layer-${key}`).disabled = !available;
       const note = document.getElementById("terrain-note");
@@ -1172,6 +1313,7 @@
         }
         map.demSource = demSource;
         map.on("load", () => { rebuildContours(map); updateGrid(map); });
+        map.on("load", () => installMeshOverlay(map));
         map.on("move", () => updateCameraControls(map));
         map.on("moveend", () => updateGrid(map));
         map.addControl(new maplibregl.NavigationControl(), "top-right");

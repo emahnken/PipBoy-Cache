@@ -620,6 +620,16 @@ def admin_password_required(path: str, password_enabled: bool) -> bool:
     return not password_enabled and path.split("?", 1)[0] in RISKY_POST_PATHS
 
 
+MESH_PATH = re.compile(r"/api/mesh/(status|nodes|nodes/[0-9]{1,10}|tracks|messages|send|settings)")
+MESH_MAX_BODY = 16384
+# The mesh service is always local, so never route it through a proxy from the environment.
+MESH_OPENER = request.build_opener(request.ProxyHandler({}))
+
+
+def mesh_service_url() -> str:
+    return os.environ.get("PIPBOY_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
+
+
 def validate_ap_passphrase(value: object) -> str:
     if (not isinstance(value, str) or not 12 <= len(value) <= 63
             or not value.strip() or value.lower() == "prepperlocal"):
@@ -5615,6 +5625,10 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Enter the admin password to unlock Settings."}, status=401)
             return
 
+        if path.startswith("/api/mesh/"):
+            if self.mesh_request_allowed(path, access):
+                self.proxy_mesh("GET", parsed, None)
+            return
         if path == "/api/state":
             self.send_json(self.portal_state.load_state())
             return
@@ -5751,6 +5765,22 @@ class PortalHandler(BaseHTTPRequestHandler):
             return
         if not self.portal_state.admin_access.status(token)["authenticated"]:
             self.send_json({"error": "Enter the admin password to unlock Settings."}, status=401)
+            return
+
+        if parsed.path.startswith("/api/mesh/"):
+            if not self.mesh_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.send_json({"error": "Invalid JSON"}, status=400)
+                return
+            if length > MESH_MAX_BODY:
+                self.send_json({"error": "That request is too large."}, status=413)
+                return
+            self.proxy_mesh("POST", parsed, self.rfile.read(length))
             return
 
         if admin_password_required(parsed.path, self.portal_state.admin_access.status(token)["enabled"]):
@@ -6252,6 +6282,42 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Unable to finish the upload. Check the drive and try again."}, status=500)
         else:
             self.send_json(result, status=201)
+
+    def mesh_request_allowed(self, path: str, access: dict) -> bool:
+        if not MESH_PATH.fullmatch(path):
+            self.send_json({"error": "Not found"}, status=404)
+            return False
+        if not access["enabled"]:
+            self.send_json({
+                "error": "Set an admin password in Settings before using the mesh radio.",
+                "admin_password_required": True,
+            }, status=403)
+            return False
+        return True
+
+    def proxy_mesh(self, method: str, parsed, body: bytes | None) -> None:
+        url = mesh_service_url() + parsed.path[len("/api/mesh"):]
+        if parsed.query:
+            url += "?" + parsed.query
+        upstream = request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
+        try:
+            try:
+                with MESH_OPENER.open(upstream, timeout=5) as response:
+                    status, raw = response.status, response.read()
+            except error.HTTPError as exc:
+                with exc:
+                    status, raw = exc.code, exc.read()
+        except (OSError, ValueError):
+            self.send_json({
+                "error": "The mesh service is not running. Turn it on under Mesh radio settings or check the pipboy-mesh service.",
+            }, status=502)
+            return
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"error": "The mesh service returned an unexpected response."}, status=502)
+            return
+        self.send_json(payload, status=status)
 
     def send_json(self, payload: dict, status: int = 200, *, cookie: str | None = None) -> None:
         encoded = json.dumps(payload).encode("utf-8")

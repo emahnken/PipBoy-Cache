@@ -63,6 +63,9 @@ echo "Installing portal API service..."
 echo "Installing Raspberry Pi GPIO support..."
 bash "$REPO_ROOT/scripts/install_gpio_service.sh"
 
+echo "Installing mesh radio service..."
+bash "$REPO_ROOT/scripts/install_mesh_service.sh"
+
 echo "Installing Kiwix service..."
 "$REPO_ROOT/scripts/install_kiwix_service.sh"
 
