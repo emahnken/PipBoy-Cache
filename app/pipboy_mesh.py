@@ -783,13 +783,27 @@ class MeshService:
                 return meshtastic.serial_interface.SerialInterface(devPath=dev)
             if not settings["host"]:
                 raise RuntimeError("Enter the radio's IP address in the mesh radio settings.")
-            # Fail fast with a clear message; the library's own connect can hang for minutes.
+            # Open the socket here with a timeout (the library's own connect can hang for minutes)
+            # and hand it to the library. The radio accepts one API client at a time and resets
+            # a second connection made right after a test connection, so connect only once.
             try:
-                socket.create_connection((settings["host"], settings["port"]), timeout=10).close()
+                sock = socket.create_connection((settings["host"], settings["port"]), timeout=10)
             except OSError as exc:
                 raise RuntimeError("Could not reach the radio at %s (%s)." % (
                     self._target(settings), exc.strerror or type(exc).__name__))
-            return meshtastic.tcp_interface.TCPInterface(hostname=settings["host"], portNumber=settings["port"])
+            sock.settimeout(None)
+            iface = meshtastic.tcp_interface.TCPInterface(
+                hostname=settings["host"], portNumber=settings["port"], connectNow=False)
+            iface.socket = sock
+            try:
+                iface.connect()
+            except BaseException:
+                try:
+                    iface.close()
+                except Exception:
+                    sock.close()
+                raise
+            return iface
         except SystemExit:
             raise RuntimeError("No Meshtastic radio was found.")
 

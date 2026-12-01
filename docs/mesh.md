@@ -1,6 +1,7 @@
 # Mesh radio (Cardputer ADV + Meshtastic)
 
-Status: design, not built yet.
+Status: built. Without a radio, it can be tested end to end with the
+service's `--simulate` mode.
 
 PipBoy-Cache talks to an M5Stack Cardputer ADV fitted with the Cap LoRa-1262
 (SX1262 LoRa radio plus GPS) running stock Meshtastic firmware. The Cardputer
@@ -37,11 +38,13 @@ message log and a browser compose box.
    forwarded to the service only for a signed-in admin. Location history and
    messages are personal data, so nothing under `/api/mesh/` is public until
    user accounts exist.
-3. **Mesh page** `web/mesh/index.html`: connection settings and status, the
-   node list with Track and Message switches, and the message log with a
-   compose box. Linked from the dashboard and the admin pages.
+3. **Mesh page** Settings → Comms → Mesh (`/admin/#comms/mesh`), implemented
+   in `web/admin/comms-mesh.js`: connection settings and status, the node list
+   with Track and Message switches, and the message log with a compose box.
+   `#comms/mesh?node=<num>` highlights that node. The old address `/mesh/`
+   (`web/mesh/index.html`) is kept as a redirect, carrying `?node=` along.
 4. **Map layer** in `web/maps/index.html`: tracked nodes as markers (name, last
-   heard, battery, signal), with optional breadcrumb trails. The layer appears
+   heard, battery, signal), with an optional "Movement history" line for each tracked node. The layer appears
    only when the admin is signed in.
 5. **Installer** `scripts/install_mesh_service.sh`: installs the package,
    creates the user and data folder, writes the systemd unit.

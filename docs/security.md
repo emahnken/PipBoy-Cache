@@ -24,7 +24,7 @@ Regenerate the certificate authority to cut off every device at once, for exampl
 
 ## Key vault
 
-The Key vault area on Security protects radio encryption keys and the device's private key at rest on the SD card. Set an admin password, sign in over HTTPS, and create the vault using that password. Unlocking follows the admin password; lock the vault when finished. If a password change leaves the vault unable to open, use Recover vault with the recovery code and the current admin password.
+The key vault protects radio encryption keys and the device's private key at rest on the SD card. Its controls are in Settings > Comms: the vault, device key pair, activity log, and Destroy key vault are under Settings > Comms > Security, and radio keys are under Settings > Comms > Radio. The Security page links to both. Set an admin password, sign in over HTTPS, and create the vault using that password. Unlocking follows the admin password; lock the vault when finished. If a password change leaves the vault unable to open, use Recover vault with the recovery code and the current admin password.
 
 The recovery code is shown once after creation. Write it down somewhere safe before checking the acknowledgment and pressing Done. Recovery replaces it with a new code, also shown once; replace your saved copy. Losing both the password that opens the vault and its recovery code means losing access to the stored keys.
 

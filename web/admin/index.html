@@ -1713,6 +1713,30 @@
     }
     #admin-password-required-banner h2 { color: inherit; }
     #admin-password-required-banner .button { white-space: normal; max-width: 100%; }
+    .comms-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: .5rem;
+      margin: 0 0 1rem;
+      padding-bottom: .5rem;
+      border-bottom: 1px solid var(--border-primary, #8da9a5);
+    }
+    .comms-tabs .comms-tab {
+      flex: 1 1 0;
+      width: auto;
+      min-width: 0;
+      padding: 10px 12px;
+      box-shadow: none;
+      white-space: nowrap;
+    }
+    .comms-tabs .comms-tab[aria-selected="true"] {
+      color: var(--text);
+      background: var(--accent-subtle, #e1f2ee);
+      border-color: var(--accent);
+      box-shadow: inset 0 -3px var(--accent);
+      font-weight: 700;
+    }
+    .comms-view { min-width: 0; }
   </style>
 </head>
 <body>
@@ -1761,6 +1785,7 @@
       <a class="button tab-button" data-icon="⌖" href="#maps" data-panel="maps">Maps</a>
       <a class="button tab-button" data-icon="🗂" href="#files" data-panel="files">Files</a>
       <a class="button tab-button" data-icon="🖴" href="#storage" data-panel="storage">Storage</a>
+      <a class="button tab-button" data-icon="📡" href="#comms" data-panel="comms">Comms</a>
       <a class="button tab-button" data-icon="ⓘ" href="#about" data-panel="about">About</a>
     </nav>
 
@@ -1877,8 +1902,8 @@
           </section>
           <section class="card" id="security-card">
             <h2>Security</h2>
-            <p>View and regenerate secure connection certificates. Radio encryption keys will be managed here later.</p>
-            <div class="actions"><a class="button" href="/admin/security.html">Open Security</a><a class="button" href="/mesh/">Mesh radio</a></div>
+            <p>View and regenerate secure connection certificates. Radio keys, the key vault and the mesh radio are under Comms.</p>
+            <div class="actions"><a class="button" href="/admin/security.html">Open Security</a><a class="button" href="#comms">Comms</a></div>
           </section>
           <section class="card">
             <h2>GPIO Accessories</h2>
@@ -2492,6 +2517,23 @@
         </ul>
       </section>
     </section>
+    <section class="panel-group" data-panel-group="comms" aria-labelledby="comms-title">
+      <h2 id="comms-title">Comms</h2>
+      <nav class="comms-tabs" role="tablist" aria-label="Comms sections">
+        <a class="button comms-tab" role="tab" id="comms-tab-radio" data-comms-tab="radio" href="#comms/radio" aria-controls="comms-view-radio" aria-selected="true">Radio</a>
+        <a class="button comms-tab" role="tab" id="comms-tab-mesh" data-comms-tab="mesh" href="#comms/mesh" aria-controls="comms-view-mesh" aria-selected="false">Mesh</a>
+        <a class="button comms-tab" role="tab" id="comms-tab-security" data-comms-tab="security" href="#comms/security" aria-controls="comms-view-security" aria-selected="false">Security</a>
+      </nav>
+      <div class="comms-view" role="tabpanel" id="comms-view-radio" data-comms-view="radio" aria-labelledby="comms-tab-radio">
+        <div id="comms-radio-root"></div>
+      </div>
+      <div class="comms-view" role="tabpanel" id="comms-view-mesh" data-comms-view="mesh" aria-labelledby="comms-tab-mesh" hidden>
+        <div id="comms-mesh-root"></div>
+      </div>
+      <div class="comms-view" role="tabpanel" id="comms-view-security" data-comms-view="security" aria-labelledby="comms-tab-security" hidden>
+        <div id="comms-security-root"></div>
+      </div>
+    </section>
     </div>
   </main>
   <script>
@@ -2585,7 +2627,35 @@
       } else if (panelName === "about") {
         loadAboutBuildInfo();
       }
+      if (panelName === "comms") showCommsView();
+      else hideComms();
       updatePolling();
+    }
+
+    function commsRoute() {
+      const [path, query] = window.location.hash.slice(1).split("?");
+      const view = path.trim().toLowerCase().split("/")[1];
+      return {
+        view: ["radio", "mesh", "security"].includes(view) ? view : "radio",
+        params: new URLSearchParams(query || ""),
+      };
+    }
+
+    function showCommsView() {
+      const { view, params } = commsRoute();
+      document.querySelectorAll("[data-comms-tab]").forEach((tab) => {
+        tab.setAttribute("aria-selected", String(tab.dataset.commsTab === view));
+      });
+      document.querySelectorAll("[data-comms-view]").forEach((panel) => {
+        panel.hidden = panel.dataset.commsView !== view;
+      });
+      window.PipBoyComms?.[view === "mesh" ? "vault" : "mesh"]?.hide();
+      window.PipBoyComms?.[view === "mesh" ? "mesh" : "vault"]?.show(view, document.getElementById("comms-" + view + "-root"), params);
+    }
+
+    function hideComms() {
+      window.PipBoyComms?.mesh?.hide();
+      window.PipBoyComms?.vault?.hide();
     }
 
     function renderApplyState(apply) {
@@ -6461,6 +6531,7 @@
     function initialPanelFromLocation() {
       const hash = window.location.hash.slice(1).split("?")[0].trim().toLowerCase();
       if (hash === "content-log") return "content";
+      if (hash === "comms" || hash.startsWith("comms/")) return "comms";
       if (["wifi", "system", "content", "maps", "storage", "files", "about"].includes(hash)) {
         return hash;
       }
@@ -6558,6 +6629,7 @@
         routeSettings();
       } else if (!session.authenticated && changed) {
         currentPanel = "";
+        hideComms();
         updatePolling();
         adminGateStatus.textContent = "Enter the admin password to unlock Settings.";
         document.getElementById("admin-login-password").focus();
@@ -6638,10 +6710,15 @@
       });
     });
     document.getElementById("admin-sign-out").addEventListener("click", () => {
+      hideComms();
       submitAdminAction("logout", adminPasswordForm, adminPasswordStatus, {});
     });
     adminCheckAgain.addEventListener("click", checkAdminSession);
     window.addEventListener("hashchange", routeSettings);
+    // The Comms modules load deferred; show the open view once they have registered.
+    document.addEventListener("DOMContentLoaded", () => {
+      if (currentPanel === "comms" && adminSession?.authenticated) showCommsView();
+    });
     window.addEventListener("pageshow", checkAdminSession);
     window.setInterval(() => { if (!document.hidden) checkAdminSession(); }, 10000);
     checkAdminSession();
@@ -6650,5 +6727,7 @@
     setContentProgressVisibility(false);
   </script>
   <script defer src="/job-status.js"></script>
+  <script src="/admin/comms-mesh.js" defer></script>
+  <script src="/admin/comms-vault.js" defer></script>
 </body>
 </html>

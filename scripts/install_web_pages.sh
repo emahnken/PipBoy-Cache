@@ -17,6 +17,8 @@ install -m 0644 "$REPO_ROOT/web/job-status.js" "$PREPPERCACHE_WEB_ROOT/job-statu
 install -m 0644 "$REPO_ROOT/web/index.html" "$PREPPERCACHE_WEB_ROOT/index.html"
 install -m 0644 "$REPO_ROOT/web/admin/index.html" "$PREPPERCACHE_ADMIN_ROOT/index.html"
 install -m 0644 "$REPO_ROOT/web/admin/security.html" "$PREPPERCACHE_ADMIN_ROOT/security.html"
+install -m 0644 "$REPO_ROOT/web/admin/comms-mesh.js" "$PREPPERCACHE_ADMIN_ROOT/comms-mesh.js"
+install -m 0644 "$REPO_ROOT/web/admin/comms-vault.js" "$PREPPERCACHE_ADMIN_ROOT/comms-vault.js"
 install -d -m 0755 "$PREPPERCACHE_WEB_ROOT/trust"
 install -m 0644 "$REPO_ROOT/web/trust/index.html" "$PREPPERCACHE_WEB_ROOT/trust/index.html"
 install -d -m 0755 "$PREPPERCACHE_WEB_ROOT/mesh"

@@ -390,7 +390,7 @@
         <p id="floodzones-caution" class="muted" hidden>Blue is high risk (1% chance each year; darker blue is the floodway). Orange is moderate risk (0.2% chance each year). FEMA has not mapped every area, so no shading does not mean no flood risk.</p>
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field" id="mesh-layer-field" hidden><label><input id="layer-mesh" type="checkbox" checked>Mesh radios</label></div>
-        <div class="field" id="mesh-trails-field" hidden style="padding-left: 24px;"><label><input id="layer-mesh-trails" type="checkbox">Trails</label></div>
+        <div class="field" id="mesh-trails-field" hidden style="padding-left: 24px;"><label><input id="layer-mesh-trails" type="checkbox">Movement history</label></div>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
         <p id="mgrs-readout" aria-live="off"></p>
@@ -726,7 +726,7 @@
       row("Battery: " + (typeof node.battery === "number" ? (node.battery > 100 ? "Plugged in" : node.battery + "%") : "Unknown"));
       row("SNR: " + (typeof node.snr === "number" ? node.snr.toLocaleString("en-US", { maximumFractionDigits: 1 }) + " dB" : "Unknown"));
       const link = document.createElement("a");
-      link.href = "/mesh/";
+      link.href = "/admin/#comms/mesh?node=" + encodeURIComponent(node.num);
       link.textContent = "Open the mesh radio page";
       root.append(link);
       new maplibregl.Popup().setLngLat(feature.geometry.coordinates.slice()).setDOMContent(root).addTo(map);

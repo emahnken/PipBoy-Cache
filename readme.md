@@ -204,6 +204,8 @@ Use [release checklist](docs/release-checklist.md) when validating a fresh PipBo
 
 Configure a physical shutdown button or a 0.91-inch OLED under **Settings → System → GPIO Accessories**. See the [wiring and setup guide](docs/gpio.md).
 
+Radio keys, the key vault, and the Meshtastic mesh radio are in **Settings → Comms**, under the **Radio**, **Mesh**, and **Security** tabs. See the [mesh radio guide](docs/mesh.md) and the [security guide](docs/security.md).
+
 ## License
 
 PipBoy-Cache's original code and documentation are available under the [MIT License](LICENSE). Third-party software, datasets, and downloaded content retain their own licenses.
