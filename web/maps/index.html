@@ -391,6 +391,11 @@
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field" id="mesh-layer-field" hidden><label><input id="layer-mesh" type="checkbox" checked>Mesh radios</label></div>
         <div class="field" id="mesh-trails-field" hidden style="padding-left: 24px;"><label><input id="layer-mesh-trails" type="checkbox">Movement history</label></div>
+        <div class="field" id="aircraft-layer-field" hidden><label><input id="layer-aircraft" type="checkbox" checked>Aircraft</label></div>
+        <div class="field" id="aircraft-paths-field" hidden style="padding-left: 24px;"><label><input id="layer-aircraft-paths" type="checkbox">Flight paths</label></div>
+        <div class="field" id="repeaters-layer-field" hidden><label><input id="layer-repeaters" type="checkbox" checked>Repeaters</label></div>
+        <div class="field" id="repeaters-analog-field" hidden style="padding-left: 24px;"><label><input id="layer-repeaters-analog" type="checkbox" checked>Analog (FM)</label></div>
+        <div class="field" id="repeaters-digital-field" hidden style="padding-left: 24px;"><label><input id="layer-repeaters-digital" type="checkbox" checked>Digital</label></div>
         <div class="field"><label for="contour-units">Contour units</label><select id="contour-units"><option value="m">Meters</option><option value="ft">Feet</option></select></div>
         <p id="terrain-note" class="muted" hidden>Terrain is not installed for this map. Add it in <a href="/admin#maps">Map Settings</a>.</p>
         <p id="mgrs-readout" aria-live="off"></p>
@@ -559,7 +564,7 @@
     }
     function floodzonePopup(map, event) {
       const layers = map.getStyle()?.layers || [];
-      const priority = layers.filter(layer => /^(obstacle-(towers|points)|powerline-|mesh-nodes)/.test(layer.id)).map(layer => layer.id);
+      const priority = layers.filter(layer => /^(obstacle-(towers|points)|powerline-|mesh-nodes|aircraft-points)/.test(layer.id)).map(layer => layer.id);
       if (priority.length && map.queryRenderedFeatures(event.point, { layers: priority }).length) return;
       const fills = layers.filter(layer => layer.id.startsWith("floodzone-fill")).map(layer => layer.id);
       if (!fills.length) return;
@@ -802,6 +807,361 @@
     window.setInterval(() => { if (mesh.active && meshControl.checked && !document.hidden) refreshMeshNodes(); }, 15000);
     window.setInterval(() => { if (mesh.active && meshControl.checked && meshTrailsControl.checked && !document.hidden) refreshMeshTracks(); }, 60000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && mesh.active && meshControl.checked) refreshMeshNodes(); });
+    // Aircraft overlay (ADS-B from the PortaPack): shown only to a signed-in admin while the sigint service answers.
+    const aircraftControl = document.getElementById("layer-aircraft");
+    const aircraftPathsControl = document.getElementById("layer-aircraft-paths");
+    const aircraftFocus = (new URLSearchParams(window.location.search).get("aircraft") || "").trim().toLowerCase();
+    const aircraft = { ready: null, active: false, list: [], tracks: {}, tracksLoaded: false, focused: false };
+    const aircraftBands = ["low", "mid", "high", "unknown"];
+    async function aircraftFetch(path) {
+      const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw Object.assign(new Error("The aircraft request failed."), { status: response.status });
+      return response.json();
+    }
+    async function aircraftCheck() {
+      const session = await aircraftFetch("/api/admin/session");
+      if (session?.authenticated !== true || session?.enabled !== true) throw new Error("Not signed in.");
+      const data = await aircraftFetch("/api/sigint/aircraft");
+      if (!Array.isArray(data?.aircraft)) throw new Error("Unexpected aircraft list.");
+      aircraft.list = data.aircraft;
+      aircraft.active = true;
+      document.getElementById("aircraft-layer-field").hidden = false;
+      document.getElementById("aircraft-paths-field").hidden = false;
+    }
+    function aircraftColors() {
+      return ["dark", "black"].includes(currentMapFlavor)
+        ? { low: "#4fd1ff", mid: "#ffd84d", high: "#ff8ad8", unknown: "#b8b8b8", path: "#4fd1ff" }
+        : { low: "#00658f", mid: "#9a5b00", high: "#8a1c9e", unknown: "#5f5f5f", path: "#00658f" };
+    }
+    function aircraftBand(altitude) {
+      if (typeof altitude !== "number" || !Number.isFinite(altitude)) return "unknown";
+      return altitude < 10000 ? "low" : altitude <= 25000 ? "mid" : "high";
+    }
+    function registerAircraftImages(map) {
+      const colors = aircraftColors(), halo = mapLayerColors().halo;
+      for (const band of aircraftBands) {
+        const id = "aircraft-" + band;
+        if (map.hasImage(id)) continue;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 32;
+        const ctx = canvas.getContext("2d");
+        ctx.lineJoin = ctx.lineCap = "round";
+        // A plane pointing north (up), so icon-rotate can use the heading directly.
+        const points = [16, 2, 18, 5, 18, 12, 29, 19, 29, 22, 18, 18, 18, 25, 22, 28, 22, 30, 16, 28, 10, 30, 10, 28, 14, 25, 14, 18, 3, 22, 3, 19, 14, 12, 14, 5];
+        ctx.beginPath();
+        ctx.moveTo(points[0], points[1]);
+        for (let i = 2; i < points.length; i += 2) ctx.lineTo(points[i], points[i + 1]);
+        ctx.closePath();
+        ctx.strokeStyle = halo; ctx.lineWidth = 3; ctx.stroke();
+        ctx.fillStyle = colors[band]; ctx.fill();
+        map.addImage(id, ctx.getImageData(0, 0, 32, 32));
+      }
+    }
+    function aircraftHasPosition(plane) {
+      return typeof plane.lat === "number" && typeof plane.lon === "number" && Number.isFinite(plane.lat) && Number.isFinite(plane.lon);
+    }
+    function aircraftLabel(plane) {
+      return String(plane.callsign || "").trim() || String(plane.icao || "").toUpperCase();
+    }
+    function aircraftData() {
+      const now = Date.now() / 1000;
+      // The service drops aircraft older than 5 minutes; do the same if refreshes stop answering.
+      const shown = aircraft.list.filter(plane => aircraftHasPosition(plane) && typeof plane.last_seen === "number" && now - plane.last_seen <= 300);
+      return { type: "FeatureCollection", features: shown.map(plane => ({ type: "Feature", geometry: { type: "Point", coordinates: [plane.lon, plane.lat] },
+        properties: { icao: String(plane.icao || ""), label: aircraftLabel(plane), band: aircraftBand(plane.alt_ft),
+          heading: typeof plane.heading === "number" && Number.isFinite(plane.heading) ? plane.heading : 0, stale: now - plane.last_seen > 60 } })) };
+    }
+    function aircraftTrackData() {
+      const features = [];
+      for (const [icao, points] of Object.entries(aircraft.tracks || {})) {
+        const coordinates = (Array.isArray(points) ? points : []).filter(point => Number.isFinite(point?.[1]) && Number.isFinite(point?.[2])).map(point => [point[2], point[1]]);
+        if (coordinates.length > 1) features.push({ type: "Feature", geometry: { type: "LineString", coordinates }, properties: { icao } });
+      }
+      return { type: "FeatureCollection", features };
+    }
+    function aircraftAgo(epoch) {
+      if (typeof epoch !== "number" || !Number.isFinite(epoch)) return "Unknown";
+      const seconds = Math.max(0, Math.round(Date.now() / 1000 - epoch));
+      if (seconds < 60) return seconds + " s ago";
+      if (seconds < 3600) return Math.floor(seconds / 60) + " min ago";
+      return meshAgo(epoch);
+    }
+    function aircraftPopup(map, event) {
+      const feature = event.features?.[0];
+      const plane = feature && aircraft.list.find(item => item.icao === feature.properties?.icao);
+      if (!plane) return;
+      const number = (value, unit) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US", { maximumFractionDigits: 0 }) + unit : "Unknown";
+      const root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const item = document.createElement(tag); item.textContent = text; item.className = className; root.append(item); };
+      row(aircraftLabel(plane) || "Unknown aircraft", "strong");
+      row("Callsign: " + (String(plane.callsign || "").trim() || "Unknown"));
+      row("ICAO: " + (String(plane.icao || "").toUpperCase() || "Unknown"));
+      row("Squawk: " + (plane.squawk ? String(plane.squawk) : "Unknown"));
+      row("Altitude: " + number(plane.alt_ft, " ft"));
+      const speedType = ({ ground: "ground speed", ias: "indicated airspeed", tas: "true airspeed" })[plane.speed_type];
+      row("Speed: " + number(plane.speed_kt, " kt") + (speedType && typeof plane.speed_kt === "number" ? " (" + speedType + ")" : ""));
+      row("Heading: " + number(plane.heading, "°"));
+      row("Vertical rate: " + (typeof plane.vrate === "number" && Number.isFinite(plane.vrate) ? (plane.vrate > 0 ? "+" : "") + number(plane.vrate, " ft/min") : "Unknown"));
+      row("Last seen: " + aircraftAgo(plane.last_seen));
+      row("Source: PortaPack ADS-B log", "p", "muted");
+      new maplibregl.Popup().setLngLat(feature.geometry.coordinates.slice()).setDOMContent(root).addTo(map);
+    }
+    function focusAircraft(map) {
+      if (!aircraftFocus || aircraft.focused || !map) return;
+      const plane = aircraft.list.find(item => String(item.icao || "").toLowerCase() === aircraftFocus);
+      if (!plane || !aircraftHasPosition(plane)) return;
+      aircraft.focused = true;
+      map.jumpTo({ center: [plane.lon, plane.lat], zoom: Math.max(map.getZoom(), 10) });
+    }
+    function syncAircraftLayers() {
+      const map = mapInstance;
+      if (!map || !aircraft.active) return;
+      try {
+        map.getSource("aircraft")?.setData(aircraftData());
+        map.getSource("aircraft-tracks")?.setData(aircraftTrackData());
+        if (map.getLayer("aircraft-points")) map.setLayoutProperty("aircraft-points", "visibility", aircraftControl.checked ? "visible" : "none");
+        if (map.getLayer("aircraft-tracks-lines")) map.setLayoutProperty("aircraft-tracks-lines", "visibility", aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none");
+        if (map.getSource("aircraft")) focusAircraft(map);
+      } catch (_error) { /* The map may be rebuilding; the next load adds the layers again. */ }
+    }
+    function addAircraftLayers(map) {
+      if (map !== mapInstance || !aircraft.active || map.getSource("aircraft")) return;
+      const colors = aircraftColors();
+      registerAircraftImages(map);
+      map.addSource("aircraft-tracks", { type: "geojson", data: aircraftTrackData() });
+      map.addSource("aircraft", { type: "geojson", data: aircraftData() });
+      map.addLayer({ id: "aircraft-tracks-lines", type: "line", source: "aircraft-tracks", layout: { visibility: aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": colors.path, "line-width": 2, "line-opacity": 0.7, "line-dasharray": [2, 1.5] } });
+      map.addLayer({ id: "aircraft-points", type: "symbol", source: "aircraft", layout: { visibility: aircraftControl.checked ? "visible" : "none",
+          "icon-image": ["concat", "aircraft-", ["get", "band"]], "icon-size": 0.8, "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map",
+          "icon-allow-overlap": true, "icon-ignore-placement": true,
+          "text-field": ["get", "label"], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 1.2], "text-optional": true },
+        paint: { "icon-opacity": ["case", ["get", "stale"], 0.4, 1], "text-opacity": ["case", ["get", "stale"], 0.4, 1],
+          "text-color": ["match", ["get", "band"], "low", colors.low, "mid", colors.mid, "high", colors.high, colors.unknown], "text-halo-color": mapLayerColors().halo, "text-halo-width": 1.5 } });
+      map.on("click", "aircraft-points", event => aircraftPopup(map, event));
+      map.on("mouseenter", "aircraft-points", () => { map.getCanvas().style.cursor = "pointer"; });
+      map.on("mouseleave", "aircraft-points", () => { map.getCanvas().style.cursor = ""; });
+      focusAircraft(map);
+    }
+    function stopAircraftOverlay() {
+      aircraft.active = false;
+      aircraft.ready = null;
+      document.getElementById("aircraft-layer-field").hidden = true;
+      document.getElementById("aircraft-paths-field").hidden = true;
+      try {
+        for (const id of ["aircraft-points", "aircraft-tracks-lines"]) if (mapInstance?.getLayer(id)) mapInstance.removeLayer(id);
+        for (const id of ["aircraft", "aircraft-tracks"]) if (mapInstance?.getSource(id)) mapInstance.removeSource(id);
+      } catch (_error) { /* Leave the base map untouched. */ }
+    }
+    function aircraftRefreshFailed(error) {
+      // Signed out or the service route is gone: remove the overlay. Service down (502/503) or offline:
+      // keep quiet; aircraft fade and drop off after 5 minutes without updates.
+      if ([401, 403, 404].includes(error?.status)) stopAircraftOverlay();
+      else syncAircraftLayers();
+    }
+    async function installAircraftOverlay(map) {
+      try {
+        aircraft.ready = aircraft.ready || aircraftCheck();
+        await aircraft.ready;
+        addAircraftLayers(map);
+        if (aircraftPathsControl.checked && !aircraft.tracksLoaded) refreshAircraftPaths();
+      } catch (_error) {
+        // Not signed in, sigint service off, or offline: the overlay simply does not appear.
+        aircraft.ready = null;
+      }
+    }
+    async function refreshAircraft() {
+      try {
+        const data = await aircraftFetch("/api/sigint/aircraft");
+        if (Array.isArray(data?.aircraft)) aircraft.list = data.aircraft;
+        syncAircraftLayers();
+      } catch (error) { aircraftRefreshFailed(error); }
+    }
+    async function refreshAircraftPaths() {
+      try {
+        const since = Math.floor(Date.now() / 1000) - 3600;
+        const data = await aircraftFetch("/api/sigint/aircraft/tracks?since=" + since);
+        aircraft.tracks = data?.tracks && typeof data.tracks === "object" ? data.tracks : {};
+        aircraft.tracksLoaded = true;
+        syncAircraftLayers();
+      } catch (error) { aircraftRefreshFailed(error); }
+    }
+    aircraftControl.addEventListener("change", () => { syncAircraftLayers(); if (aircraftControl.checked) refreshAircraft(); });
+    aircraftPathsControl.addEventListener("change", () => { syncAircraftLayers(); if (aircraftPathsControl.checked) refreshAircraftPaths(); });
+    window.setInterval(() => { if (aircraft.active && aircraftControl.checked && !document.hidden) refreshAircraft(); }, 5000);
+    window.setInterval(() => { if (aircraft.active && aircraftControl.checked && aircraftPathsControl.checked && !document.hidden) refreshAircraftPaths(); }, 30000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden && aircraft.active && aircraftControl.checked) refreshAircraft(); });
+    // Repeaters overlay (the admin's imported repeater lists): shown only to a signed-in admin while the repeaters service answers.
+    const repeaterControl = document.getElementById("layer-repeaters");
+    const repeaterAnalogControl = document.getElementById("layer-repeaters-analog");
+    const repeaterDigitalControl = document.getElementById("layer-repeaters-digital");
+    const repeaterFields = ["repeaters-layer-field", "repeaters-analog-field", "repeaters-digital-field"];
+    const REPEATER_REFRESH_MS = 300000;
+    const repeaters = { ready: null, active: false, data: { type: "FeatureCollection", features: [] }, credits: "", loadedAt: 0 };
+    async function repeaterFetch(path) {
+      const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw Object.assign(new Error("The repeaters request failed."), { status: response.status });
+      return response.json();
+    }
+    function repeaterStore(data) {
+      if (data?.type !== "FeatureCollection" || !Array.isArray(data.features)) throw new Error("Unexpected repeater map data.");
+      const features = data.features.filter(feature => feature?.geometry?.type === "Point" && Array.isArray(feature.geometry.coordinates) && feature.properties)
+        .map(feature => ({ ...feature, properties: { ...feature.properties, digital: feature.properties.digital === true } }));
+      repeaters.data = { type: "FeatureCollection", features };
+      const credits = Array.isArray(data.credits) ? data.credits.filter(text => typeof text === "string" && text.trim()) : [];
+      repeaters.credits = credits.join(" | ");
+      repeaters.loadedAt = Date.now();
+    }
+    async function repeaterCheck() {
+      const session = await repeaterFetch("/api/admin/session");
+      if (session?.authenticated !== true || session?.enabled !== true) throw new Error("Not signed in.");
+      repeaterStore(await repeaterFetch("/api/repeaters/repeaters/map"));
+      repeaters.active = true;
+      for (const id of repeaterFields) document.getElementById(id).hidden = false;
+    }
+    function repeaterColors() {
+      return ["dark", "black"].includes(currentMapFlavor) ? { analog: "#7ee081", digital: "#ffb44d" } : { analog: "#1f6f1f", digital: "#a64b00" };
+    }
+    function registerRepeaterImages(map) {
+      const colors = repeaterColors(), halo = mapLayerColors().halo;
+      for (const kind of ["analog", "digital"]) {
+        const id = "repeater-" + kind;
+        if (map.hasImage(id)) continue;
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = 24;
+        const ctx = canvas.getContext("2d");
+        ctx.lineJoin = ctx.lineCap = "round";
+        // A small lattice tower with radio waves on both sides of its top.
+        const draw = () => {
+          ctx.beginPath();
+          ctx.moveTo(7, 22); ctx.lineTo(12, 6); ctx.lineTo(17, 22);
+          ctx.moveTo(9, 16); ctx.lineTo(15, 16);
+          ctx.moveTo(10, 11); ctx.lineTo(14, 11);
+          ctx.stroke();
+          ctx.beginPath(); ctx.arc(12, 6, 5, Math.PI * 0.8, Math.PI * 1.2); ctx.stroke();
+          ctx.beginPath(); ctx.arc(12, 6, 5, Math.PI * -0.2, Math.PI * 0.2); ctx.stroke();
+        };
+        ctx.strokeStyle = halo; ctx.lineWidth = 4.5; draw();
+        ctx.strokeStyle = colors[kind]; ctx.lineWidth = 2; draw();
+        ctx.fillStyle = colors[kind];
+        ctx.beginPath(); ctx.arc(12, 6, 2, 0, Math.PI * 2); ctx.fill();
+        map.addImage(id, ctx.getImageData(0, 0, 24, 24));
+      }
+    }
+    function repeaterFilter() {
+      const kinds = [];
+      if (repeaterAnalogControl.checked) kinds.push(false);
+      if (repeaterDigitalControl.checked) kinds.push(true);
+      return ["in", ["get", "digital"], ["literal", kinds]];
+    }
+    function repeaterNumber(value, digits) {
+      return typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits }) : "";
+    }
+    function repeaterPopup(map, event) {
+      const feature = event.features?.[0];
+      const id = feature?.properties?.id;
+      const item = repeaters.data.features.find(entry => entry.properties.id === id)?.properties;
+      if (!item) return;
+      const root = document.createElement("div");
+      const row = (text, tag = "p", className = "") => { const node = document.createElement(tag); node.textContent = text; node.className = className; root.append(node); return node; };
+      row(item.callsign || item.location || "Repeater", "strong");
+      row("Output: " + (repeaterNumber(item.output_mhz, 4) || "Unknown") + " MHz");
+      if (typeof item.input_mhz === "number") {
+        const offset = typeof item.offset_mhz === "number" ? (item.offset_mhz > 0 ? "+" : "") + repeaterNumber(item.offset_mhz, 4) + " MHz, " : "";
+        row("Offset: " + offset + "input " + repeaterNumber(item.input_mhz, 4) + " MHz");
+      } else row("Offset: None (simplex or unknown)");
+      const tone = [item.tone_up ? "up " + item.tone_up : "", item.tone_down ? "down " + item.tone_down : ""].filter(Boolean).join(", ");
+      row("Tone: " + (tone || "None"));
+      row("Mode: " + (item.mode || "Unknown") + (item.digital ? " (digital)" : ""));
+      if (item.color_code !== null && item.color_code !== undefined && item.color_code !== "") row("Color code: " + item.color_code);
+      row("Access: " + (item.access ? item.access.charAt(0).toUpperCase() + item.access.slice(1) : "Unknown"));
+      if (item.location) row("Location: " + item.location);
+      if (item.notes) row("Notes: " + item.notes);
+      if (item.credit) row("Source: " + item.credit, "p", "muted");
+      const link = document.createElement("a");
+      link.href = "/admin/#comms/repeaters?id=" + encodeURIComponent(item.id);
+      link.textContent = "Open in Settings";
+      row("").append(link);
+      new maplibregl.Popup().setLngLat(feature.geometry.coordinates.slice()).setDOMContent(root).addTo(map);
+    }
+    function removeRepeaterLayers(map) {
+      if (map?.getLayer("repeaters-points")) map.removeLayer("repeaters-points");
+      if (map?.getSource("repeaters")) map.removeSource("repeaters");
+    }
+    function syncRepeaterLayers() {
+      const map = mapInstance;
+      if (!map || !repeaters.active) return;
+      try {
+        const source = map.getSource("repeaters");
+        // The attribution is fixed when a source is added, so new credits mean adding the source again.
+        if (source && map.repeaterCredits !== repeaters.credits) {
+          removeRepeaterLayers(map);
+          addRepeaterLayers(map);
+          return;
+        }
+        source?.setData(repeaters.data);
+        if (map.getLayer("repeaters-points")) {
+          map.setLayoutProperty("repeaters-points", "visibility", repeaterControl.checked ? "visible" : "none");
+          map.setFilter("repeaters-points", repeaterFilter());
+        }
+      } catch (_error) { /* The map may be rebuilding; the next load adds the layers again. */ }
+    }
+    function addRepeaterLayers(map) {
+      if (map !== mapInstance || !repeaters.active || map.getSource("repeaters")) return;
+      const colors = repeaterColors();
+      registerRepeaterImages(map);
+      map.addSource("repeaters", { type: "geojson", data: repeaters.data, ...(repeaters.credits ? { attribution: repeaters.credits } : {}) });
+      map.repeaterCredits = repeaters.credits;
+      const name = ["coalesce", ["get", "callsign"], ["get", "location"], ""];
+      const frequency = ["number-format", ["get", "output_mhz"], { "locale": "en-US", "min-fraction-digits": 3, "max-fraction-digits": 4 }];
+      map.addLayer({ id: "repeaters-points", type: "symbol", source: "repeaters", filter: repeaterFilter(),
+        layout: { visibility: repeaterControl.checked ? "visible" : "none",
+          "icon-image": ["case", ["get", "digital"], "repeater-digital", "repeater-analog"], "icon-allow-overlap": true, "icon-ignore-placement": true,
+          "text-field": ["step", ["zoom"], "", 9, ["concat", name, "\n", frequency]], "text-font": ["Noto Sans Medium"], "text-size": 11,
+          "text-anchor": "top", "text-offset": [0, 1.1], "text-optional": true },
+        paint: { "text-color": ["case", ["get", "digital"], colors.digital, colors.analog], "text-halo-color": mapLayerColors().halo, "text-halo-width": 1.5 } });
+      if (!map.repeaterEvents) {
+        map.repeaterEvents = true;
+        map.on("click", "repeaters-points", event => repeaterPopup(map, event));
+        map.on("mouseenter", "repeaters-points", () => { map.getCanvas().style.cursor = "pointer"; });
+        map.on("mouseleave", "repeaters-points", () => { map.getCanvas().style.cursor = ""; });
+      }
+    }
+    function stopRepeaterOverlay() {
+      repeaters.active = false;
+      repeaters.ready = null;
+      for (const id of repeaterFields) document.getElementById(id).hidden = true;
+      try { removeRepeaterLayers(mapInstance); } catch (_error) { /* Leave the base map untouched. */ }
+    }
+    async function installRepeaterOverlay(map) {
+      try {
+        repeaters.ready = repeaters.ready || repeaterCheck();
+        await repeaters.ready;
+        addRepeaterLayers(map);
+      } catch (_error) {
+        // Not signed in, repeaters service off, or offline: the overlay simply does not appear.
+        repeaters.ready = null;
+      }
+    }
+    async function refreshRepeaters() {
+      try {
+        repeaterStore(await repeaterFetch("/api/repeaters/repeaters/map"));
+        syncRepeaterLayers();
+      } catch (_error) {
+        // Any error hides the overlay quietly; the other layers are not affected.
+        stopRepeaterOverlay();
+      }
+    }
+    repeaterControl.addEventListener("change", () => {
+      repeaterAnalogControl.disabled = repeaterDigitalControl.disabled = !repeaterControl.checked;
+      syncRepeaterLayers();
+    });
+    repeaterAnalogControl.addEventListener("change", syncRepeaterLayers);
+    repeaterDigitalControl.addEventListener("change", syncRepeaterLayers);
+    window.setInterval(() => { if (repeaters.active && repeaterControl.checked && !document.hidden) refreshRepeaters(); }, REPEATER_REFRESH_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden && repeaters.active && repeaterControl.checked && Date.now() - repeaters.loadedAt >= REPEATER_REFRESH_MS) refreshRepeaters();
+    });
     function setTerrainAvailability(available, missing, problem) {
       for (const key of ["hillshade", "contours"]) document.getElementById(`layer-${key}`).disabled = !available;
       const note = document.getElementById("terrain-note");
@@ -1299,7 +1659,7 @@
         mapInstance = map;
         installFloodzoneControls(map, floodDefinitions);
         // Each new map uses the current flavor; rebuilt styles request missing images.
-        map.on("styleimagemissing", event => registerOverlayImages(map, event.id));
+        map.on("styleimagemissing", event => event.id?.startsWith("aircraft-") ? registerAircraftImages(map) : registerOverlayImages(map, event.id));
         registerOverlayImages(map);
         for (const layer of layers.filter(layer => /^obstacle-(towers|points)/.test(layer.id))) {
           map.on("click", layer.id, event => obstaclePopup(map, event));
@@ -1314,6 +1674,8 @@
         map.demSource = demSource;
         map.on("load", () => { rebuildContours(map); updateGrid(map); });
         map.on("load", () => installMeshOverlay(map));
+        map.on("load", () => installAircraftOverlay(map));
+        map.on("load", () => installRepeaterOverlay(map));
         map.on("move", () => updateCameraControls(map));
         map.on("moveend", () => updateGrid(map));
         map.addControl(new maplibregl.NavigationControl(), "top-right");

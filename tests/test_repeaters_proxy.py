@@ -1,0 +1,183 @@
+# PrepperCache
+# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Regression checks for the admin-only /api/repeaters/* proxy to the pipboy-repeaters service.
+
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+
+from test_kiwix_catalog import portal
+
+
+class FakeRepeaters(BaseHTTPRequestHandler):
+    seen = []
+    reply_status = 200
+    reply_body = None
+
+    def handle_request(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        FakeRepeaters.seen.append({
+            "method": self.command,
+            "path": self.path,
+            "body": self.rfile.read(length),
+            "headers": dict(self.headers),
+        })
+        raw = FakeRepeaters.reply_body
+        if raw is None:
+            raw = json.dumps({"path": self.path, "method": self.command}).encode()
+        self.send_response(FakeRepeaters.reply_status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = handle_request
+
+    def log_message(self, fmt, *args):
+        return
+
+
+class StubAccess:
+    def __init__(self):
+        self.enabled = True
+        self.authenticated = True
+
+    def status(self, token):
+        return {"enabled": self.enabled, "authenticated": self.authenticated}
+
+
+class StubState:
+    def __init__(self):
+        self.admin_access = StubAccess()
+
+
+def serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class RepeatersProxyTests(unittest.TestCase):
+    def setUp(self):
+        FakeRepeaters.seen = []
+        FakeRepeaters.reply_status = 200
+        FakeRepeaters.reply_body = None
+        self.upstream = serve(FakeRepeaters)
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+        env = patch.dict(os.environ, {"PIPBOY_REPEATERS_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
+        env.start()
+        self.addCleanup(env.stop)
+        self.state = StubState()
+        handler = type("Handler", (portal.PortalHandler,), {"portal_state": self.state})
+        self.portal = serve(handler)
+        self.addCleanup(self.portal.server_close)
+        self.addCleanup(self.portal.shutdown)
+
+    def send(self, method, path, body=None, headers=None):
+        connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
+        self.addCleanup(connection.close)
+        sent = {"Content-Type": "application/json", "Cookie": "preppercache_admin=abc", "Authorization": "Bearer x"}
+        sent.update(headers or {})
+        if isinstance(body, dict):
+            body = json.dumps(body).encode()
+        connection.request(method, path, body=body, headers=sent)
+        return connection.getresponse()
+
+    def call(self, method, path, body=None, headers=None):
+        response = self.send(method, path, body, headers)
+        return response.status, json.loads(response.read() or b"{}")
+
+    def test_default_url(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PIPBOY_REPEATERS_URL", None)
+            self.assertEqual(portal.repeaters_service_url(), "http://127.0.0.1:8097")
+
+    def test_get_paths_are_forwarded(self):
+        for path in ("status", "lists", "repeaters", "repeaters/map"):
+            with self.subTest(path=path):
+                status, payload = self.call("GET", "/api/repeaters/" + path)
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "GET"}))
+        status, payload = self.call("GET", "/api/repeaters/repeaters?band=2m&q=mesa&limit=50")
+        self.assertEqual((status, payload["path"]), (200, "/repeaters?band=2m&q=mesa&limit=50"))
+
+    def test_post_paths_forward_body_without_client_headers(self):
+        for path in ("import/preview", "import", "lists/delete", "repeaters/save", "repeaters/delete", "freqman"):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/repeaters/" + path, {"id": 3}, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "POST"}))
+                request = FakeRepeaters.seen[-1]
+                self.assertEqual(json.loads(request["body"]), {"id": 3})
+                self.assertEqual(request["headers"].get("Content-Type"), "application/json")
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_two_megabyte_file_is_forwarded(self):
+        text = "Frequency,Call\n" + "146.520,N0CALL\n" * (2_000_000 // 15)
+        status, payload = self.call("POST", "/api/repeaters/import", {"name": "Big", "text": text, "format": "auto"})
+        self.assertEqual((status, payload["path"]), (200, "/import"))
+        self.assertEqual(json.loads(FakeRepeaters.seen[-1]["body"])["text"], text)
+
+    def test_upstream_status_and_errors_pass_through(self):
+        FakeRepeaters.reply_status = 400
+        FakeRepeaters.reply_body = b'{"error": "Enter a list name."}'
+        status, payload = self.call("POST", "/api/repeaters/import", {"name": ""})
+        self.assertEqual((status, payload), (400, {"error": "Enter a list name."}))
+        FakeRepeaters.reply_status = 200
+        FakeRepeaters.reply_body = b"<html>"
+        status, payload = self.call("GET", "/api/repeaters/status")
+        self.assertEqual(status, 502)
+        self.assertIn("unexpected response", payload["error"])
+
+    def test_unlisted_paths_are_not_found(self):
+        for path in ("/api/repeaters/", "/api/repeaters/x", "/api/repeaters/statusx", "/api/repeaters/status/",
+                     "/api/repeaters/../sigint/status", "/api/repeaters/repeaters/1", "/api/repeaters/lists/1",
+                     "/api/repeaters/import/x", "/api/repeaters/repeaters/map/x", "/api/repeaters/freqman/x"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeRepeaters.seen, [])
+
+    def test_signed_out_is_rejected(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/repeaters/repeaters")[0], 401)
+        self.assertEqual(self.call("GET", "/api/repeaters/repeaters/map")[0], 401)
+        self.assertEqual(self.call("POST", "/api/repeaters/import", {"name": "A", "text": "x"})[0], 401)
+        self.assertEqual(FakeRepeaters.seen, [])
+
+    def test_admin_password_is_required(self):
+        self.state.admin_access.enabled = False
+        for method, path in (("GET", "/api/repeaters/status"), ("POST", "/api/repeaters/repeaters/save")):
+            with self.subTest(method=method, path=path):
+                status, payload = self.call(method, path, {} if method == "POST" else None)
+                self.assertEqual(status, 403)
+                self.assertTrue(payload["admin_password_required"])
+        self.assertEqual(FakeRepeaters.seen, [])
+
+    def test_oversized_body_is_rejected(self):
+        status, payload = self.call("POST", "/api/repeaters/import", b"x" * (portal.REPEATERS_MAX_BODY + 1))
+        self.assertEqual((status, payload), (413, {"error": "That request is too large."}))
+        self.assertEqual(FakeRepeaters.seen, [])
+
+    def test_cross_origin_post_is_rejected(self):
+        status, _ = self.call("POST", "/api/repeaters/repeaters/delete", {"id": 1}, {"Origin": "http://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertEqual(FakeRepeaters.seen, [])
+
+    def test_service_down_is_bad_gateway(self):
+        self.upstream.shutdown()
+        self.upstream.server_close()
+        status, payload = self.call("GET", "/api/repeaters/status")
+        self.assertEqual((status, payload), (502, {
+            "error": "The repeater service is not running. Check the pipboy-repeaters service.",
+        }))
+
+
+if __name__ == "__main__":
+    unittest.main()

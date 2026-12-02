@@ -13,7 +13,7 @@ PREPPERCACHE_MAPS_ROOT="$stage/www/maps"
 EOF
 PREPPERCACHE_ENV_FILE="$stage/config.env" bash scripts/install_web_pages.sh
 
-for file in index.html admin/index.html admin/security.html admin/comms-mesh.js admin/comms-vault.js trust/index.html mesh/index.html maps/index.html maps/grid.js theme.css theme.js job-status.js; do
+for file in index.html admin/index.html admin/security.html admin/comms-mesh.js admin/comms-vault.js admin/comms-repeaters.js admin/sigint-portapack.js admin/sigint-frequencies.js admin/sigint-frequencies.json trust/index.html mesh/index.html maps/index.html maps/grid.js theme.css theme.js job-status.js; do
   cmp "web/$file" "$stage/www/$file"
 done
 cmp web/kiwix-skin/pipboy-kiwix.css "$stage/www/kiwix-skin/pipboy-kiwix.css"

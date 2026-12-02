@@ -622,12 +622,35 @@ def admin_password_required(path: str, password_enabled: bool) -> bool:
 
 MESH_PATH = re.compile(r"/api/mesh/(status|nodes|nodes/[0-9]{1,10}|tracks|messages|send|settings)")
 MESH_MAX_BODY = 16384
-# The mesh service is always local, so never route it through a proxy from the environment.
+# The mesh and sigint services are always local, so never route them through a proxy from the environment.
 MESH_OPENER = request.build_opener(request.ProxyHandler({}))
+
+SIGINT_PATH = re.compile(
+    r"/api/sigint/(status|settings|clock/sync|files|copy|job|job/cancel|copies|copies/download|copies/delete|freqman|gps|screenshot"
+    r"|aircraft|aircraft/tracks|aircraft/import)"
+)
+SIGINT_MAX_BODY = 131072
+SIGINT_DOWN_ERROR = "The PortaPack service is not running. Check the pipboy-sigint service."
+PROXY_CHUNK = 65536
+REPEATERS_PATH = re.compile(
+    r"/api/repeaters/(status|lists|import/preview|import|lists/delete|repeaters|repeaters/map|repeaters/save"
+    r"|repeaters/delete|freqman)"
+)
+# A 2 MB file sent as one JSON string, with room for escapes.
+REPEATERS_MAX_BODY = 2_400_000
+REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
 
 
 def mesh_service_url() -> str:
     return os.environ.get("PIPBOY_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
+
+
+def sigint_service_url() -> str:
+    return os.environ.get("PIPBOY_SIGINT_URL", "http://127.0.0.1:8096").rstrip("/")
+
+
+def repeaters_service_url() -> str:
+    return os.environ.get("PIPBOY_REPEATERS_URL", "http://127.0.0.1:8097").rstrip("/")
 
 
 def validate_ap_passphrase(value: object) -> str:
@@ -5629,6 +5652,17 @@ class PortalHandler(BaseHTTPRequestHandler):
             if self.mesh_request_allowed(path, access):
                 self.proxy_mesh("GET", parsed, None)
             return
+        if path.startswith("/api/sigint/"):
+            if self.sigint_request_allowed(path, access):
+                if path == "/api/sigint/copies/download":
+                    self.stream_sigint_download(parsed)
+                else:
+                    self.proxy_sigint("GET", parsed, None)
+            return
+        if path.startswith("/api/repeaters/"):
+            if self.repeaters_request_allowed(path, access):
+                self.proxy_repeaters("GET", parsed, None)
+            return
         if path == "/api/state":
             self.send_json(self.portal_state.load_state())
             return
@@ -5770,17 +5804,23 @@ class PortalHandler(BaseHTTPRequestHandler):
         if parsed.path.startswith("/api/mesh/"):
             if not self.mesh_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
                 return
-            try:
-                length = int(self.headers.get("Content-Length", "0"))
-            except ValueError:
-                length = -1
-            if length < 0:
-                self.send_json({"error": "Invalid JSON"}, status=400)
+            body = self.read_proxy_body(MESH_MAX_BODY)
+            if body is not None:
+                self.proxy_mesh("POST", parsed, body)
+            return
+        if parsed.path.startswith("/api/sigint/"):
+            if not self.sigint_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
                 return
-            if length > MESH_MAX_BODY:
-                self.send_json({"error": "That request is too large."}, status=413)
+            body = self.read_proxy_body(SIGINT_MAX_BODY)
+            if body is not None:
+                self.proxy_sigint("POST", parsed, body)
+            return
+        if parsed.path.startswith("/api/repeaters/"):
+            if not self.repeaters_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
                 return
-            self.proxy_mesh("POST", parsed, self.rfile.read(length))
+            body = self.read_proxy_body(REPEATERS_MAX_BODY)
+            if body is not None:
+                self.proxy_repeaters("POST", parsed, body)
             return
 
         if admin_password_required(parsed.path, self.portal_state.admin_access.status(token)["enabled"]):
@@ -6283,41 +6323,108 @@ class PortalHandler(BaseHTTPRequestHandler):
         else:
             self.send_json(result, status=201)
 
-    def mesh_request_allowed(self, path: str, access: dict) -> bool:
-        if not MESH_PATH.fullmatch(path):
+    def local_service_allowed(self, pattern, path: str, access: dict, feature: str) -> bool:
+        if not pattern.fullmatch(path):
             self.send_json({"error": "Not found"}, status=404)
             return False
         if not access["enabled"]:
             self.send_json({
-                "error": "Set an admin password in Settings before using the mesh radio.",
+                "error": f"Set an admin password in Settings before using {feature}.",
                 "admin_password_required": True,
             }, status=403)
             return False
         return True
 
-    def proxy_mesh(self, method: str, parsed, body: bytes | None) -> None:
-        url = mesh_service_url() + parsed.path[len("/api/mesh"):]
+    def read_proxy_body(self, max_body: int) -> bytes | None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = -1
+        if length < 0:
+            self.send_json({"error": "Invalid JSON"}, status=400)
+            return None
+        if length > max_body:
+            self.send_json({"error": "That request is too large."}, status=413)
+            return None
+        return self.rfile.read(length)
+
+    def local_service_request(self, base_url: str, prefix: str, method: str, parsed, body: bytes | None):
+        url = base_url + parsed.path[len(prefix):]
         if parsed.query:
             url += "?" + parsed.query
-        upstream = request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
+        return request.Request(url, data=body, method=method, headers={"Content-Type": "application/json"})
+
+    def proxy_local_json(self, upstream, timeout: float, down_error: str, bad_reply_error: str) -> None:
         try:
             try:
-                with MESH_OPENER.open(upstream, timeout=5) as response:
+                with MESH_OPENER.open(upstream, timeout=timeout) as response:
                     status, raw = response.status, response.read()
             except error.HTTPError as exc:
                 with exc:
                     status, raw = exc.code, exc.read()
         except (OSError, ValueError):
-            self.send_json({
-                "error": "The mesh service is not running. Turn it on under Mesh radio settings or check the pipboy-mesh service.",
-            }, status=502)
+            self.send_json({"error": down_error}, status=502)
             return
         try:
             payload = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
-            self.send_json({"error": "The mesh service returned an unexpected response."}, status=502)
+            self.send_json({"error": bad_reply_error}, status=502)
             return
         self.send_json(payload, status=status)
+
+    def mesh_request_allowed(self, path: str, access: dict) -> bool:
+        return self.local_service_allowed(MESH_PATH, path, access, "the mesh radio")
+
+    def proxy_mesh(self, method: str, parsed, body: bytes | None) -> None:
+        self.proxy_local_json(
+            self.local_service_request(mesh_service_url(), "/api/mesh", method, parsed, body), 5,
+            "The mesh service is not running. Turn it on under Mesh radio settings or check the pipboy-mesh service.",
+            "The mesh service returned an unexpected response.",
+        )
+
+    def sigint_request_allowed(self, path: str, access: dict) -> bool:
+        return self.local_service_allowed(SIGINT_PATH, path, access, "the PortaPack")
+
+    def proxy_sigint(self, method: str, parsed, body: bytes | None) -> None:
+        self.proxy_local_json(
+            self.local_service_request(sigint_service_url(), "/api/sigint", method, parsed, body), 15,
+            SIGINT_DOWN_ERROR, "The PortaPack service returned an unexpected response.",
+        )
+
+    def repeaters_request_allowed(self, path: str, access: dict) -> bool:
+        return self.local_service_allowed(REPEATERS_PATH, path, access, "repeaters")
+
+    def proxy_repeaters(self, method: str, parsed, body: bytes | None) -> None:
+        self.proxy_local_json(
+            self.local_service_request(repeaters_service_url(), "/api/repeaters", method, parsed, body), 30,
+            REPEATERS_DOWN_ERROR, "The repeater service returned an unexpected response.",
+        )
+
+    def stream_sigint_download(self, parsed) -> None:
+        # Captures can be hundreds of MB, so copy them through in chunks instead of reading them into memory.
+        upstream = self.local_service_request(sigint_service_url(), "/api/sigint", "GET", parsed, None)
+        try:
+            try:
+                response = MESH_OPENER.open(upstream, timeout=60)
+                status = response.status
+            except error.HTTPError as exc:
+                response, status = exc, exc.code
+        except (OSError, ValueError):
+            self.send_json({"error": SIGINT_DOWN_ERROR}, status=502)
+            return
+        with response:
+            self.send_response(status)
+            self.send_common_headers()
+            for name in ("Content-Type", "Content-Length", "Content-Disposition"):
+                value = response.headers.get(name)
+                if value is not None:
+                    self.send_header(name, value)
+            self.end_headers()
+            try:
+                while chunk := response.read(PROXY_CHUNK):
+                    self.wfile.write(chunk)
+            except OSError:
+                self.close_connection = True
 
     def send_json(self, payload: dict, status: int = 200, *, cookie: str | None = None) -> None:
         encoded = json.dumps(payload).encode("utf-8")

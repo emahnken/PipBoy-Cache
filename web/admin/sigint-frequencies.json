@@ -1,0 +1,1127 @@
+{
+ "version": 1,
+ "region": "United States",
+ "updated": "2026-12-01",
+ "notes": [
+  "Receive only. Listening is generally lawful in the United States, but the Electronic Communications Privacy Act forbids intercepting some communications (for example cellular calls) and sharing or using what was intercepted. Transmitting needs the right license or an approved device for that service.",
+  "Local public safety, business and utility frequencies vary by area and are not listed here.",
+  "The HackRF One covers about 1 MHz to 6 GHz. Below about 10 MHz its sensitivity is poor without an upconverter or a good antenna."
+ ],
+ "categories": [
+  {
+   "id": "weather",
+   "name": "Weather",
+   "color": "#4fc3f7"
+  },
+  {
+   "id": "aviation",
+   "name": "Aviation",
+   "color": "#ffb74d"
+  },
+  {
+   "id": "marine",
+   "name": "Marine",
+   "color": "#4db6ac"
+  },
+  {
+   "id": "amateur",
+   "name": "Amateur radio",
+   "color": "#ba68c8"
+  },
+  {
+   "id": "personal",
+   "name": "Personal radio (FRS, GMRS, MURS, CB)",
+   "color": "#aed581"
+  },
+  {
+   "id": "space",
+   "name": "Space and navigation",
+   "color": "#f06292"
+  },
+  {
+   "id": "time",
+   "name": "Time signals",
+   "color": "#e0e0e0"
+  },
+  {
+   "id": "ism",
+   "name": "Sensors and unlicensed (ISM)",
+   "color": "#fff176"
+  },
+  {
+   "id": "broadcast",
+   "name": "Broadcast",
+   "color": "#90a4ae"
+  }
+ ],
+ "map_layers": [
+  {
+   "id": "aircraft",
+   "name": "Aircraft",
+   "description": "Positions from ADS-B on the map",
+   "status": "planned"
+  },
+  {
+   "id": "ships",
+   "name": "Ships",
+   "description": "Vessel positions from AIS on the map",
+   "status": "planned"
+  },
+  {
+   "id": "stations",
+   "name": "APRS stations",
+   "description": "Amateur radio station positions from APRS on the map",
+   "status": "planned"
+  },
+  {
+   "id": "balloons",
+   "name": "Weather balloons",
+   "description": "Radiosonde flight tracks on the map",
+   "status": "planned"
+  },
+  {
+   "id": "weather-imagery",
+   "name": "Weather satellite images",
+   "description": "Cloud images from weather satellites laid over the map",
+   "status": "planned"
+  }
+ ],
+ "bands": [
+  {
+   "name": "CB radio",
+   "low_mhz": 26.965,
+   "high_mhz": 27.405,
+   "category": "personal"
+  },
+  {
+   "name": "6 m amateur",
+   "low_mhz": 50.0,
+   "high_mhz": 54.0,
+   "category": "amateur"
+  },
+  {
+   "name": "FM broadcast",
+   "low_mhz": 88.0,
+   "high_mhz": 108.0,
+   "category": "broadcast"
+  },
+  {
+   "name": "Air navigation (VOR, ILS)",
+   "low_mhz": 108.0,
+   "high_mhz": 117.975,
+   "category": "aviation"
+  },
+  {
+   "name": "Airband voice (AM)",
+   "low_mhz": 118.0,
+   "high_mhz": 137.0,
+   "category": "aviation"
+  },
+  {
+   "name": "Weather satellites",
+   "low_mhz": 137.0,
+   "high_mhz": 138.0,
+   "category": "weather"
+  },
+  {
+   "name": "2 m amateur",
+   "low_mhz": 144.0,
+   "high_mhz": 148.0,
+   "category": "amateur"
+  },
+  {
+   "name": "MURS",
+   "low_mhz": 151.82,
+   "high_mhz": 154.6,
+   "category": "personal"
+  },
+  {
+   "name": "Marine VHF",
+   "low_mhz": 156.0,
+   "high_mhz": 162.025,
+   "category": "marine"
+  },
+  {
+   "name": "NOAA Weather Radio",
+   "low_mhz": 162.4,
+   "high_mhz": 162.55,
+   "category": "weather"
+  },
+  {
+   "name": "1.25 m amateur",
+   "low_mhz": 222.0,
+   "high_mhz": 225.0,
+   "category": "amateur"
+  },
+  {
+   "name": "Military airband (UHF)",
+   "low_mhz": 225.0,
+   "high_mhz": 400.0,
+   "category": "aviation"
+  },
+  {
+   "name": "Radiosondes (400 MHz)",
+   "low_mhz": 400.15,
+   "high_mhz": 406.0,
+   "category": "weather"
+  },
+  {
+   "name": "Distress beacons",
+   "low_mhz": 406.0,
+   "high_mhz": 406.1,
+   "category": "space"
+  },
+  {
+   "name": "70 cm amateur",
+   "low_mhz": 420.0,
+   "high_mhz": 450.0,
+   "category": "amateur"
+  },
+  {
+   "name": "ISM 433 MHz",
+   "low_mhz": 433.05,
+   "high_mhz": 434.79,
+   "category": "ism"
+  },
+  {
+   "name": "FRS and GMRS",
+   "low_mhz": 462.55,
+   "high_mhz": 467.725,
+   "category": "personal"
+  },
+  {
+   "name": "33 cm amateur",
+   "low_mhz": 902.0,
+   "high_mhz": 928.0,
+   "category": "amateur"
+  },
+  {
+   "name": "ISM 915 MHz (LoRa, Meshtastic)",
+   "low_mhz": 902.0,
+   "high_mhz": 928.0,
+   "category": "ism"
+  },
+  {
+   "name": "UAT (ADS-B, US)",
+   "low_mhz": 977.5,
+   "high_mhz": 978.5,
+   "category": "aviation"
+  },
+  {
+   "name": "ADS-B 1090",
+   "low_mhz": 1089.0,
+   "high_mhz": 1091.0,
+   "category": "aviation"
+  },
+  {
+   "name": "23 cm amateur",
+   "low_mhz": 1240.0,
+   "high_mhz": 1300.0,
+   "category": "amateur"
+  },
+  {
+   "name": "GPS L1",
+   "low_mhz": 1574.4,
+   "high_mhz": 1576.4,
+   "category": "space"
+  },
+  {
+   "name": "Radiosondes (1680 MHz)",
+   "low_mhz": 1675.0,
+   "high_mhz": 1683.0,
+   "category": "weather"
+  },
+  {
+   "name": "GOES weather satellites",
+   "low_mhz": 1690.0,
+   "high_mhz": 1698.0,
+   "category": "weather"
+  },
+  {
+   "name": "ISM 2.4 GHz (Wi-Fi, Bluetooth)",
+   "low_mhz": 2400.0,
+   "high_mhz": 2483.5,
+   "category": "ism"
+  },
+  {
+   "name": "Wi-Fi 5 GHz (U-NII-1, U-NII-2A)",
+   "low_mhz": 5150.0,
+   "high_mhz": 5350.0,
+   "category": "ism"
+  },
+  {
+   "name": "Wi-Fi 5 GHz (U-NII-2C, radar-shared)",
+   "low_mhz": 5470.0,
+   "high_mhz": 5725.0,
+   "category": "ism"
+  },
+  {
+   "name": "Airport weather radar (TDWR)",
+   "low_mhz": 5600.0,
+   "high_mhz": 5650.0,
+   "category": "weather"
+  },
+  {
+   "name": "ISM 5.8 GHz (Wi-Fi U-NII-3, drone video)",
+   "low_mhz": 5725.0,
+   "high_mhz": 5875.0,
+   "category": "ism"
+  },
+  {
+   "name": "Vehicle safety radio (C-V2X)",
+   "low_mhz": 5895.0,
+   "high_mhz": 5925.0,
+   "category": "ism"
+  }
+ ],
+ "frequencies": [
+  {
+   "id": "noaa-wx1",
+   "mhz": 162.55,
+   "name": "NOAA Weather Radio WX1",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx2",
+   "mhz": 162.4,
+   "name": "NOAA Weather Radio WX2",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx3",
+   "mhz": 162.475,
+   "name": "NOAA Weather Radio WX3",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx4",
+   "mhz": 162.425,
+   "name": "NOAA Weather Radio WX4",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx5",
+   "mhz": 162.45,
+   "name": "NOAA Weather Radio WX5",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx6",
+   "mhz": 162.5,
+   "name": "NOAA Weather Radio WX6",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "noaa-wx7",
+   "mhz": 162.525,
+   "name": "NOAA Weather Radio WX7",
+   "category": "weather",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Continuous local forecasts and emergency alerts from the National Weather Service.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "meteor-1379",
+   "mhz": 137.9,
+   "name": "Meteor-M LRPT 137.9",
+   "category": "weather",
+   "mode": "LRPT (digital QPSK, 72k)",
+   "bandwidth_khz": 150,
+   "use": "Cloud images from the Russian Meteor-M N2-3 and N2-4 polar weather satellites during passes overhead. The operator sometimes switches between 137.1 and 137.9 MHz.",
+   "mayhem_app": "Meteor",
+   "map": "weather-imagery",
+   "status": "active",
+   "lna": true,
+   "antenna_note": "Satellites pass overhead, so a V-dipole or QFH antenna works far better; the whip can catch strong passes."
+  },
+  {
+   "id": "meteor-1371",
+   "mhz": 137.1,
+   "name": "Meteor-M LRPT 137.1",
+   "category": "weather",
+   "mode": "LRPT (digital QPSK, 72k)",
+   "bandwidth_khz": 150,
+   "use": "Alternate channel for Meteor-M N2-3 and N2-4 cloud images.",
+   "mayhem_app": "Meteor",
+   "map": "weather-imagery",
+   "status": "active",
+   "lna": true,
+   "antenna_note": "Satellites pass overhead, so a V-dipole or QFH antenna works far better; the whip can catch strong passes."
+  },
+  {
+   "id": "noaa15-apt",
+   "mhz": 137.62,
+   "name": "NOAA-15 APT (retired)",
+   "category": "weather",
+   "mode": "APT (FM, 2.4 kHz subcarrier)",
+   "bandwidth_khz": 40,
+   "use": "Analog weather pictures. NOAA-15 was decommissioned on August 19, 2025; listed for reference only.",
+   "mayhem_app": "NOAA",
+   "map": null,
+   "status": "inactive"
+  },
+  {
+   "id": "noaa18-apt",
+   "mhz": 137.9125,
+   "name": "NOAA-18 APT (retired)",
+   "category": "weather",
+   "mode": "APT (FM, 2.4 kHz subcarrier)",
+   "bandwidth_khz": 40,
+   "use": "Analog weather pictures. NOAA-18 was decommissioned on June 6, 2025; listed for reference only.",
+   "mayhem_app": "NOAA",
+   "map": null,
+   "status": "inactive"
+  },
+  {
+   "id": "noaa19-apt",
+   "mhz": 137.1,
+   "name": "NOAA-19 APT (retired)",
+   "category": "weather",
+   "mode": "APT (FM, 2.4 kHz subcarrier)",
+   "bandwidth_khz": 40,
+   "use": "Analog weather pictures. NOAA-19 was decommissioned on August 13, 2025; listed for reference only.",
+   "mayhem_app": "NOAA",
+   "map": null,
+   "status": "inactive"
+  },
+  {
+   "id": "goes-hrit",
+   "mhz": 1694.1,
+   "name": "GOES HRIT",
+   "category": "weather",
+   "mode": "HRIT (digital BPSK)",
+   "bandwidth_khz": 1200,
+   "use": "Full-disk images and weather products from the GOES geostationary satellites. Needs a dish of about 1 m and a filtered low-noise amplifier.",
+   "mayhem_app": null,
+   "map": "weather-imagery",
+   "status": "active",
+   "lna": true,
+   "antenna_note": "GOES needs a small dish or grid antenna aimed at the satellite plus the LNA; none of the kit antennas will receive it alone."
+  },
+  {
+   "id": "sonde-400",
+   "mhz": 403.0,
+   "name": "Radiosondes (400 MHz band)",
+   "category": "weather",
+   "mode": "GFSK / FSK telemetry",
+   "bandwidth_khz": 12,
+   "use": "Weather balloons sending temperature, humidity, pressure and GPS position. Exact frequency varies by launch site within 400.15 to 406 MHz.",
+   "mayhem_app": "Radiosonde",
+   "map": "balloons",
+   "status": "varies",
+   "lna": true
+  },
+  {
+   "id": "sonde-1680",
+   "mhz": 1680.0,
+   "name": "NWS radiosondes (1680 MHz)",
+   "category": "weather",
+   "mode": "Telemetry",
+   "bandwidth_khz": 200,
+   "use": "Many National Weather Service balloon launches use 1675 to 1683 MHz.",
+   "mayhem_app": null,
+   "map": "balloons",
+   "status": "varies",
+   "lna": true
+  },
+  {
+   "id": "adsb-1090",
+   "mhz": 1090.0,
+   "name": "ADS-B 1090 (Mode S)",
+   "category": "aviation",
+   "mode": "PPM (Mode S extended squitter)",
+   "bandwidth_khz": 2000,
+   "use": "Aircraft broadcast identity, position, altitude, speed and heading. The main source for an overflight map.",
+   "mayhem_app": "ADS-B",
+   "map": "aircraft",
+   "status": "active",
+   "lna": true,
+   "antenna_note": "Place it high with a clear view of the sky; the LNA extends the range."
+  },
+  {
+   "id": "uat-978",
+   "mhz": 978.0,
+   "name": "UAT 978 (US)",
+   "category": "aviation",
+   "mode": "CPFSK digital",
+   "bandwidth_khz": 1300,
+   "use": "US general aviation ADS-B below 18,000 feet, plus weather and traffic broadcasts to aircraft.",
+   "mayhem_app": null,
+   "map": "aircraft",
+   "status": "active",
+   "lna": true
+  },
+  {
+   "id": "air-emergency",
+   "mhz": 121.5,
+   "name": "Aviation emergency",
+   "category": "aviation",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "International aircraft distress and guard frequency.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "mil-guard",
+   "mhz": 243.0,
+   "name": "Military air emergency",
+   "category": "aviation",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Military aircraft distress and guard frequency.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "acars-13155",
+   "mhz": 131.55,
+   "name": "ACARS 131.550",
+   "category": "aviation",
+   "mode": "AM-MSK data",
+   "bandwidth_khz": 8,
+   "use": "Short text and data messages between airliners and ground stations (primary channel).",
+   "mayhem_app": "ACARS",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "acars-130025",
+   "mhz": 130.025,
+   "name": "ACARS 130.025",
+   "category": "aviation",
+   "mode": "AM-MSK data",
+   "bandwidth_khz": 8,
+   "use": "Secondary US ACARS channel.",
+   "mayhem_app": "ACARS",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "acars-13045",
+   "mhz": 130.45,
+   "name": "ACARS 130.450",
+   "category": "aviation",
+   "mode": "AM-MSK data",
+   "bandwidth_khz": 8,
+   "use": "Secondary US ACARS channel.",
+   "mayhem_app": "ACARS",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "acars-129125",
+   "mhz": 129.125,
+   "name": "ACARS 129.125",
+   "category": "aviation",
+   "mode": "AM-MSK data",
+   "bandwidth_khz": 8,
+   "use": "Secondary US ACARS channel.",
+   "mayhem_app": "ACARS",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "vdl2-136975",
+   "mhz": 136.975,
+   "name": "VDL Mode 2",
+   "category": "aviation",
+   "mode": "D8PSK data",
+   "bandwidth_khz": 25,
+   "use": "Faster digital successor to ACARS used by airliners.",
+   "mayhem_app": "VDL2 RX",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "ais-1",
+   "mhz": 161.975,
+   "name": "AIS 1 (channel 87B)",
+   "category": "marine",
+   "mode": "GMSK data, 9600 bit/s",
+   "bandwidth_khz": 25,
+   "use": "Ships broadcast identity (MMSI), position, course and speed.",
+   "mayhem_app": "AIS Boats",
+   "map": "ships",
+   "status": "active"
+  },
+  {
+   "id": "ais-2",
+   "mhz": 162.025,
+   "name": "AIS 2 (channel 88B)",
+   "category": "marine",
+   "mode": "GMSK data, 9600 bit/s",
+   "bandwidth_khz": 25,
+   "use": "Second AIS channel; ships alternate between the two.",
+   "mayhem_app": "AIS Boats",
+   "map": "ships",
+   "status": "active"
+  },
+  {
+   "id": "marine-16",
+   "mhz": 156.8,
+   "name": "Marine channel 16",
+   "category": "marine",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "International distress, safety and calling channel, monitored by the Coast Guard.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "marine-9",
+   "mhz": 156.45,
+   "name": "Marine channel 9",
+   "category": "marine",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Recreational boater calling channel.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "marine-22a",
+   "mhz": 157.1,
+   "name": "Marine channel 22A",
+   "category": "marine",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "US Coast Guard liaison and safety broadcasts.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "marine-70",
+   "mhz": 156.525,
+   "name": "Marine channel 70 (DSC)",
+   "category": "marine",
+   "mode": "Digital selective calling",
+   "bandwidth_khz": 16,
+   "use": "Digital distress alerts and calls; no voice.",
+   "mayhem_app": null,
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "aprs-14439",
+   "mhz": 144.39,
+   "name": "APRS (North America)",
+   "category": "amateur",
+   "mode": "AFSK 1200 (packet)",
+   "bandwidth_khz": 16,
+   "use": "Amateur stations, vehicles, weather stations and digipeaters report positions and short messages.",
+   "mayhem_app": "APRS RX",
+   "map": "stations",
+   "status": "active"
+  },
+  {
+   "id": "ham-2m-call",
+   "mhz": 146.52,
+   "name": "2 m national simplex calling",
+   "category": "amateur",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Common meeting frequency for amateur radio operators; often used in emergencies.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "ham-70cm-call",
+   "mhz": 446.0,
+   "name": "70 cm national simplex calling",
+   "category": "amateur",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "UHF amateur calling frequency.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "ham-125m-call",
+   "mhz": 223.5,
+   "name": "1.25 m simplex calling",
+   "category": "amateur",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "1.25 m amateur calling frequency.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "ham-6m-fm-call",
+   "mhz": 52.525,
+   "name": "6 m FM calling",
+   "category": "amateur",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "6 m amateur FM simplex calling frequency.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "iss-voice",
+   "mhz": 145.8,
+   "name": "ISS voice and SSTV downlink",
+   "category": "space",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "International Space Station crew contacts and slow-scan TV image events during passes.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "varies"
+  },
+  {
+   "id": "iss-aprs",
+   "mhz": 145.825,
+   "name": "ISS APRS digipeater",
+   "category": "space",
+   "mode": "AFSK 1200 (packet)",
+   "bandwidth_khz": 16,
+   "use": "Packet relay on the International Space Station; heard during passes.",
+   "mayhem_app": "APRS RX",
+   "map": "stations",
+   "status": "varies"
+  },
+  {
+   "id": "beacon-406",
+   "mhz": 406.04,
+   "name": "406 MHz distress beacons",
+   "category": "space",
+   "mode": "Digital bursts (BPSK)",
+   "bandwidth_khz": 3,
+   "use": "Emergency locator beacons (ELT, EPIRB, PLB) relayed by COSPAS-SARSAT satellites. Bursts every 50 seconds only when activated.",
+   "mayhem_app": null,
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "gps-l1",
+   "mhz": 1575.42,
+   "name": "GPS L1",
+   "category": "space",
+   "mode": "Spread spectrum (C/A)",
+   "bandwidth_khz": 2046,
+   "use": "Satellite navigation signal; useful to check an antenna and the sky view.",
+   "mayhem_app": null,
+   "map": null,
+   "status": "active",
+   "lna": true,
+   "antenna_note": "GPS signals are below the noise; an active GPS patch antenna works best."
+  },
+  {
+   "id": "frs-1",
+   "mhz": 462.5625,
+   "name": "FRS/GMRS channel 1",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 12.5,
+   "use": "License-free family radios; channel 1 is a common default.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "frs-3",
+   "mhz": 462.6125,
+   "name": "FRS/GMRS channel 3",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 12.5,
+   "use": "Widely used preparedness check-in channel.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "gmrs-20",
+   "mhz": 462.675,
+   "name": "GMRS channel 20",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 16,
+   "use": "Traditional GMRS emergency and traveler assistance channel (GMRS license needed to transmit).",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "murs-1",
+   "mhz": 151.82,
+   "name": "MURS channel 1",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 11.25,
+   "use": "License-free VHF radios, longer range than FRS.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "murs-2",
+   "mhz": 151.88,
+   "name": "MURS channel 2",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 11.25,
+   "use": "License-free VHF radios.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "murs-3",
+   "mhz": 151.94,
+   "name": "MURS channel 3",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 11.25,
+   "use": "License-free VHF radios.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "murs-4",
+   "mhz": 154.57,
+   "name": "MURS channel 4",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 20,
+   "use": "License-free VHF radios (wide channel).",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "murs-5",
+   "mhz": 154.6,
+   "name": "MURS channel 5",
+   "category": "personal",
+   "mode": "NFM",
+   "bandwidth_khz": 20,
+   "use": "License-free VHF radios (wide channel).",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "cb-9",
+   "mhz": 27.065,
+   "name": "CB channel 9",
+   "category": "personal",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Citizens band emergency channel.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "cb-19",
+   "mhz": 27.185,
+   "name": "CB channel 19",
+   "category": "personal",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Highway and trucker channel; road conditions and traffic.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "wwv-5",
+   "mhz": 5.0,
+   "name": "WWV / WWVH 5 MHz",
+   "category": "time",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Official US time signal from NIST, also useful for checking shortwave propagation.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "wwv-10",
+   "mhz": 10.0,
+   "name": "WWV / WWVH 10 MHz",
+   "category": "time",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Official US time signal from NIST.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "wwv-15",
+   "mhz": 15.0,
+   "name": "WWV / WWVH 15 MHz",
+   "category": "time",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Official US time signal from NIST; best during daytime.",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "wwv-20",
+   "mhz": 20.0,
+   "name": "WWV 20 MHz",
+   "category": "time",
+   "mode": "AM",
+   "bandwidth_khz": 8,
+   "use": "Official US time signal from NIST (WWV only).",
+   "mayhem_app": "Audio",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "ism-43392",
+   "mhz": 433.92,
+   "name": "433.92 MHz sensors",
+   "category": "ism",
+   "mode": "OOK / FSK bursts",
+   "bandwidth_khz": 200,
+   "use": "Home weather stations, thermometers and other low-power sensors.",
+   "mayhem_app": "Weather",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "meshtastic-us",
+   "mhz": 906.875,
+   "name": "Meshtastic US default (LongFast)",
+   "category": "ism",
+   "mode": "LoRa (chirp)",
+   "bandwidth_khz": 250,
+   "use": "Default channel for Meshtastic radios in the US, including this system's mesh radio.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "wifi-5-ch36",
+   "mhz": 5180.0,
+   "name": "Wi-Fi 5 GHz channel 36",
+   "category": "ism",
+   "mode": "Wi-Fi (OFDM)",
+   "bandwidth_khz": 20000,
+   "use": "Lowest common 5 GHz Wi-Fi channel. The PortaPack shows the activity but cannot decode Wi-Fi.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "tdwr",
+   "mhz": 5625.0,
+   "name": "Airport weather radar (TDWR)",
+   "category": "weather",
+   "mode": "Pulsed Doppler radar",
+   "bandwidth_khz": 1000,
+   "use": "Terminal Doppler Weather Radar near major airports watches for wind shear and storms. Each site uses its own frequency between 5600 and 5650 MHz; the pulses show as short bursts.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "varies"
+  },
+  {
+   "id": "wifi-5-ch149",
+   "mhz": 5745.0,
+   "name": "Wi-Fi 5 GHz channel 149",
+   "category": "ism",
+   "mode": "Wi-Fi (OFDM)",
+   "bandwidth_khz": 20000,
+   "use": "First channel of the upper 5 GHz Wi-Fi band, popular for outdoor links. The PortaPack shows the activity but cannot decode Wi-Fi.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "fpv-5800",
+   "mhz": 5800.0,
+   "name": "FPV drone video (5.8 GHz)",
+   "category": "ism",
+   "mode": "Analog FM video",
+   "bandwidth_khz": 18000,
+   "use": "Common channel for analog first-person-view drone video (channels run about 5645 to 5945 MHz). A strong signal here usually means a drone is nearby. Digital drone video looks similar but cannot be watched.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "active"
+  },
+  {
+   "id": "cv2x",
+   "mhz": 5915.0,
+   "name": "Vehicle safety radio (C-V2X)",
+   "category": "ism",
+   "mode": "LTE sidelink",
+   "bandwidth_khz": 20000,
+   "use": "Cellular vehicle-to-everything messages between cars and roadside units (5895 to 5925 MHz since the FCC's 2020 change). Mostly quiet until more vehicles carry it.",
+   "mayhem_app": "Looking Glass",
+   "map": null,
+   "status": "active"
+  }
+ ],
+ "antenna_fallback": "telescopic",
+ "antennas": [
+  {
+   "id": "blade",
+   "name": "Blade antenna (2.4/5/5.8 GHz)",
+   "kind": "antenna",
+   "picture": "blade",
+   "ranges": [
+    [
+     2400,
+     2500
+    ],
+    [
+     5150,
+     5850
+    ]
+   ],
+   "gain_dbi": 8,
+   "connector": "SMA (check: some blades are RP-SMA)",
+   "prefer": 1,
+   "looks_like": "Flat black paddle on a hinged connector, about 20 cm long.",
+   "best_for": "Wi-Fi, Bluetooth and 5.8 GHz drone video.",
+   "tips": "Stand it vertical. It is tuned for 2.4 and 5 GHz only and is nearly deaf elsewhere."
+  },
+  {
+   "id": "whip-40-860",
+   "name": "5 dBi whip (40-860 MHz)",
+   "kind": "antenna",
+   "picture": "whip-coil",
+   "ranges": [
+    [
+     40,
+     860
+    ]
+   ],
+   "gain_dbi": 5,
+   "connector": "SMA",
+   "prefer": 2,
+   "looks_like": "Thin whip with a coil partway up, on a small magnetic base with a long cable.",
+   "best_for": "VHF and UHF: NOAA weather radio, aviation voice, marine, APRS, AIS, FRS and GMRS, 433 MHz sensors.",
+   "tips": "Set the magnetic base on a metal surface (a car roof or a cookie sheet) for a better ground plane."
+  },
+  {
+   "id": "mag-35",
+   "name": "35 dBi antenna (700-2700 MHz)",
+   "kind": "antenna",
+   "picture": "mag-tall",
+   "ranges": [
+    [
+     700,
+     2700
+    ]
+   ],
+   "gain_dbi": 35,
+   "connector": "SMA",
+   "prefer": 3,
+   "looks_like": "Tall, thick black antenna on a large magnetic base.",
+   "best_for": "ADS-B and UAT aircraft, Meshtastic at 915 MHz, GPS, radiosondes at 1680 MHz.",
+   "tips": "The 35 dBi figure is advertising; an antenna this size gives roughly 3 to 6 dBi. Mount it high and vertical."
+  },
+  {
+   "id": "whip-700-2700",
+   "name": "12 dBi whip (700-2700 MHz)",
+   "kind": "antenna",
+   "picture": "whip-coil",
+   "ranges": [
+    [
+     700,
+     2700
+    ]
+   ],
+   "gain_dbi": 12,
+   "connector": "SMA",
+   "prefer": 4,
+   "looks_like": "Thin whip with a coil, on a small magnetic base; shorter than the 40-860 MHz whip.",
+   "best_for": "A second antenna for 700-2700 MHz, such as a spare for ADS-B or Meshtastic.",
+   "tips": "The 12 dBi figure is advertising; expect about 3 to 5 dBi. Check the label on the cable to tell it apart from the other whip."
+  },
+  {
+   "id": "telescopic",
+   "name": "Telescopic antenna (40 MHz-6 GHz)",
+   "kind": "antenna",
+   "picture": "telescopic",
+   "ranges": [
+    [
+     40,
+     6000
+    ]
+   ],
+   "gain_dbi": null,
+   "connector": "SMA",
+   "prefer": 5,
+   "looks_like": "Silver collapsible rod that screws straight onto the HackRF.",
+   "best_for": "Anything, as a general-purpose antenna; the only kit antenna for 2.7 to 5.1 GHz and below 40 MHz.",
+   "tips": "Length sets the tuning: about 7,500 divided by the frequency in MHz gives the length in centimeters (about 46 cm for 162 MHz). Below 40 MHz extend it fully; a long wire works better there."
+  },
+  {
+   "id": "lna",
+   "name": "20 dB LNA (50 MHz-6 GHz)",
+   "kind": "amplifier",
+   "picture": "lna",
+   "ranges": [
+    [
+     50,
+     6000
+    ]
+   ],
+   "gain_db": 20,
+   "connector": "SMA in and out",
+   "prefer": null,
+   "looks_like": "Small circuit board or metal box with two SMA connectors.",
+   "best_for": "Weak signals: satellites, distant aircraft and radiosondes, GPS.",
+   "tips": "Connect antenna, then LNA, then HackRF (match the IN and OUT markings). If it is powered from the antenna port, turn on antenna power (bias-T) on the PortaPack only while the LNA is attached. Lower the HackRF gain to avoid overload, and leave it out near strong transmitters such as FM broadcast towers."
+  }
+ ]
+}

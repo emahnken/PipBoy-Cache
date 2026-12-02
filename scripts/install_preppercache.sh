@@ -66,6 +66,12 @@ bash "$REPO_ROOT/scripts/install_gpio_service.sh"
 echo "Installing mesh radio service..."
 bash "$REPO_ROOT/scripts/install_mesh_service.sh"
 
+echo "Installing PortaPack (Sigint) service..."
+bash "$REPO_ROOT/scripts/install_sigint_service.sh"
+
+echo "Installing repeater service..."
+bash "$REPO_ROOT/scripts/install_repeaters_service.sh"
+
 echo "Installing Kiwix service..."
 "$REPO_ROOT/scripts/install_kiwix_service.sh"
 

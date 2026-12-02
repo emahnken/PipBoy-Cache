@@ -1789,6 +1789,7 @@
       <a class="button tab-button" data-icon="🗂" href="#files" data-panel="files">Files</a>
       <a class="button tab-button" data-icon="🖴" href="#storage" data-panel="storage">Storage</a>
       <a class="button tab-button" data-icon="📡" href="#comms" data-panel="comms">Comms</a>
+      <a class="button tab-button" data-icon="🎧" href="#sigint" data-panel="sigint">Sigint</a>
       <a class="button tab-button" data-icon="ⓘ" href="#about" data-panel="about">About</a>
     </nav>
 
@@ -2526,6 +2527,7 @@
       <nav class="comms-tabs" role="tablist" aria-label="Comms sections">
         <a class="button comms-tab" role="tab" id="comms-tab-radio" data-comms-tab="radio" href="#comms/radio" aria-controls="comms-view-radio" aria-selected="true">Radio</a>
         <a class="button comms-tab" role="tab" id="comms-tab-mesh" data-comms-tab="mesh" href="#comms/mesh" aria-controls="comms-view-mesh" aria-selected="false">Mesh</a>
+        <a class="button comms-tab" role="tab" id="comms-tab-repeaters" data-comms-tab="repeaters" href="#comms/repeaters" aria-controls="comms-view-repeaters" aria-selected="false">Repeaters</a>
         <a class="button comms-tab" role="tab" id="comms-tab-security" data-comms-tab="security" href="#comms/security" aria-controls="comms-view-security" aria-selected="false">Security</a>
       </nav>
       <div class="comms-view" role="tabpanel" id="comms-view-radio" data-comms-view="radio" aria-labelledby="comms-tab-radio">
@@ -2534,8 +2536,39 @@
       <div class="comms-view" role="tabpanel" id="comms-view-mesh" data-comms-view="mesh" aria-labelledby="comms-tab-mesh" hidden>
         <div id="comms-mesh-root"></div>
       </div>
+      <div class="comms-view" role="tabpanel" id="comms-view-repeaters" data-comms-view="repeaters" aria-labelledby="comms-tab-repeaters" hidden>
+        <div id="comms-repeaters-root"></div>
+      </div>
       <div class="comms-view" role="tabpanel" id="comms-view-security" data-comms-view="security" aria-labelledby="comms-tab-security" hidden>
         <div id="comms-security-root"></div>
+      </div>
+    </section>
+    <section class="panel-group" data-panel-group="sigint" aria-labelledby="sigint-title">
+      <h2 id="sigint-title">Sigint</h2>
+      <nav class="comms-tabs" role="tablist" aria-label="Sigint sections">
+        <a class="button comms-tab" role="tab" id="sigint-tab-portapack" data-sigint-tab="portapack" href="#sigint/portapack" aria-controls="sigint-view-portapack" aria-selected="true">PortaPack</a>
+        <a class="button comms-tab" role="tab" id="sigint-tab-frequencies" data-sigint-tab="frequencies" href="#sigint/frequencies" aria-controls="sigint-view-frequencies" aria-selected="false">Frequencies</a>
+      </nav>
+      <div class="comms-view" role="tabpanel" id="sigint-view-portapack" data-sigint-view="portapack" aria-labelledby="sigint-tab-portapack">
+        <div id="sigint-portapack-root">
+          <section class="card">
+            <h2>PortaPack</h2>
+            <p class="status" id="sigint-portapack-status">Not set up yet. The PortaPack service is still being built.</p>
+            <p>This page will work with a HackRF One and PortaPack H4M running the Mayhem firmware, plugged into this server by USB. Keep the PortaPack in normal mode, not HackRF mode.</p>
+            <h3>Planned</h3>
+            <ul>
+              <li>Status: connection, firmware, uptime and the device clock</li>
+              <li>Set the PortaPack clock from this server</li>
+              <li>Browse the SD card and copy captures, recordings, logs and screenshots into PipBoy-Cache</li>
+              <li>Upload frequency lists</li>
+              <li>Send this server's or the mesh radio's GPS position to the PortaPack</li>
+            </ul>
+            <p class="muted">Receive only: PipBoy-Cache will never make the PortaPack transmit. Commands that could start a transmitter, change firmware or reset the device are refused.</p>
+          </section>
+        </div>
+      </div>
+      <div class="comms-view" role="tabpanel" id="sigint-view-frequencies" data-sigint-view="frequencies" aria-labelledby="sigint-tab-frequencies" hidden>
+        <div id="sigint-frequencies-root"></div>
       </div>
     </section>
     </div>
@@ -2633,6 +2666,8 @@
       }
       if (panelName === "comms") showCommsView();
       else hideComms();
+      if (panelName === "sigint") showSigintView();
+      else hideSigint();
       updatePolling();
     }
 
@@ -2640,7 +2675,7 @@
       const [path, query] = window.location.hash.slice(1).split("?");
       const view = path.trim().toLowerCase().split("/")[1];
       return {
-        view: ["radio", "mesh", "security"].includes(view) ? view : "radio",
+        view: ["radio", "mesh", "repeaters", "security"].includes(view) ? view : "radio",
         params: new URLSearchParams(query || ""),
       };
     }
@@ -2653,13 +2688,36 @@
       document.querySelectorAll("[data-comms-view]").forEach((panel) => {
         panel.hidden = panel.dataset.commsView !== view;
       });
-      window.PipBoyComms?.[view === "mesh" ? "vault" : "mesh"]?.hide();
-      window.PipBoyComms?.[view === "mesh" ? "mesh" : "vault"]?.show(view, document.getElementById("comms-" + view + "-root"), params);
+      // Radio and Security belong to the vault module; Mesh and Repeaters have their own.
+      const module = view === "mesh" || view === "repeaters" ? view : "vault";
+      ["vault", "mesh", "repeaters"].forEach((name) => {
+        if (name !== module) window.PipBoyComms?.[name]?.hide();
+      });
+      window.PipBoyComms?.[module]?.show(view, document.getElementById("comms-" + view + "-root"), params);
     }
 
     function hideComms() {
       window.PipBoyComms?.mesh?.hide();
       window.PipBoyComms?.vault?.hide();
+      window.PipBoyComms?.repeaters?.hide();
+    }
+
+    function showSigintView() {
+      const [path, query] = window.location.hash.slice(1).split("?");
+      const view = path.trim().toLowerCase().split("/")[1] === "frequencies" ? "frequencies" : "portapack";
+      document.querySelectorAll("[data-sigint-tab]").forEach((tab) => {
+        tab.setAttribute("aria-selected", String(tab.dataset.sigintTab === view));
+      });
+      document.querySelectorAll("[data-sigint-view]").forEach((panel) => {
+        panel.hidden = panel.dataset.sigintView !== view;
+      });
+      window.PipBoySigint?.[view === "frequencies" ? "portapack" : "frequencies"]?.hide();
+      window.PipBoySigint?.[view]?.show(view, document.getElementById("sigint-" + view + "-root"), new URLSearchParams(query || ""));
+    }
+
+    function hideSigint() {
+      window.PipBoySigint?.portapack?.hide();
+      window.PipBoySigint?.frequencies?.hide();
     }
 
     function renderApplyState(apply) {
@@ -6548,6 +6606,7 @@
       const hash = window.location.hash.slice(1).split("?")[0].trim().toLowerCase();
       if (hash === "content-log") return "content";
       if (hash === "comms" || hash.startsWith("comms/")) return "comms";
+      if (hash === "sigint" || hash.startsWith("sigint/")) return "sigint";
       if (["wifi", "system", "content", "maps", "storage", "files", "about"].includes(hash)) {
         return hash;
       }
@@ -6646,6 +6705,7 @@
       } else if (!session.authenticated && changed) {
         currentPanel = "";
         hideComms();
+        hideSigint();
         updatePolling();
         adminGateStatus.textContent = "Enter the admin password to unlock Settings.";
         document.getElementById("admin-login-password").focus();
@@ -6727,13 +6787,15 @@
     });
     document.getElementById("admin-sign-out").addEventListener("click", () => {
       hideComms();
+      hideSigint();
       submitAdminAction("logout", adminPasswordForm, adminPasswordStatus, {});
     });
     adminCheckAgain.addEventListener("click", checkAdminSession);
     window.addEventListener("hashchange", routeSettings);
-    // The Comms modules load deferred; show the open view once they have registered.
+    // The Comms and Sigint modules load deferred; show the open view once they have registered.
     document.addEventListener("DOMContentLoaded", () => {
       if (currentPanel === "comms" && adminSession?.authenticated) showCommsView();
+      if (currentPanel === "sigint" && adminSession?.authenticated) showSigintView();
     });
     window.addEventListener("pageshow", checkAdminSession);
     window.setInterval(() => { if (!document.hidden) checkAdminSession(); }, 10000);
@@ -6745,5 +6807,8 @@
   <script defer src="/job-status.js"></script>
   <script src="/admin/comms-mesh.js" defer></script>
   <script src="/admin/comms-vault.js" defer></script>
+  <script src="/admin/comms-repeaters.js" defer></script>
+  <script src="/admin/sigint-portapack.js" defer></script>
+  <script src="/admin/sigint-frequencies.js" defer></script>
 </body>
 </html>
