@@ -27,6 +27,8 @@
   const RB_SERVICES = { amateur: "Amateur", gmrs: "GMRS" };
   const RB_MODES = { any: "Any mode", analog: "Analog", tetra: "Tetra" };
   const RB_STATUS = { "on-air": "On air", "off-air": "Off air", unknown: "Unknown" };
+  const CHIRP_RECEIVE_HINT = "The radio will not transmit on these channels. Transmitting needs a license for that service and a radio certified for it.";
+  const CHIRP_REQUEST = { timeout: 60000 };
   const STYLE = `
     #comms-repeaters-root [hidden] { display: none !important; }
     #comms-repeaters-root h3 { margin: 16px 0 4px; }
@@ -101,6 +103,8 @@
   let rbSearching = false;
   let rbStateTouched = false;
   let rbResults = [];
+  let chirpRadios = [];
+  let chirpSeq = 0;
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -241,8 +245,27 @@
       rbPicked: make("p", { "aria-live": "polite" }),
       rbListName: make("input", { id: id("rb-list-name"), type: "text", maxlength: "32", autocomplete: "off", spellcheck: "false", placeholder: "REPEATERBOOK" }),
       rbSaveList: make("button", { className: "button", type: "submit", text: "Save to PortaPack" }),
-      rbSaveStatus: make("p", { className: "status", role: "status" })
+      rbSaveStatus: make("p", { className: "status", role: "status" }),
+      chirpRadio: make("select", { id: id("chirp-radio") }),
+      chirpStart: make("input", { id: id("chirp-start"), type: "number", min: "0", step: "1", inputmode: "numeric" }),
+      chirpReceive: make("input", { id: id("chirp-receive"), type: "checkbox", checked: true, "aria-describedby": id("chirp-receive-hint") }),
+      chirpButton: make("button", { className: "button", type: "submit", text: "Download CHIRP file" }),
+      chirpStatus: make("p", { className: "status", role: "status" }),
+      rbChirpRadio: make("select", { id: id("rb-chirp-radio") }),
+      rbChirpStart: make("input", { id: id("rb-chirp-start"), type: "number", min: "0", step: "1", inputmode: "numeric" }),
+      rbChirpReceive: make("input", { id: id("rb-chirp-receive"), type: "checkbox", checked: true, "aria-describedby": id("rb-chirp-receive-hint") }),
+      rbChirpButton: make("button", { className: "button", type: "button", text: "Download CHIRP file" })
     };
+    const chirpFields = (prefix, radio, start, receive) => [
+      make("div", { className: "rp-grid" }, [
+        make("div", {}, field(id(prefix + "radio"), "Radio", radio)),
+        make("div", {}, field(id(prefix + "start"), "First memory location", start))
+      ]),
+      make("label", { className: "rp-check", for: id(prefix + "receive") }, [receive, make("span", { text: "Receive only (recommended until you are licensed)" })]),
+      make("p", { id: id(prefix + "receive-hint"), className: "muted", text: CHIRP_RECEIVE_HINT })
+    ];
+    ui.chirp = { radio: ui.chirpRadio, start: ui.chirpStart, receive: ui.chirpReceive, button: ui.chirpButton, status: ui.chirpStatus };
+    ui.rbChirp = { radio: ui.rbChirpRadio, start: ui.rbChirpStart, receive: ui.rbChirpReceive, button: ui.rbChirpButton, status: ui.rbSaveStatus };
 
     ui.importForm = make("form", { className: "rp-form" }, [
       ...field(id("file"), "Repeater file (.csv or .txt, up to 2 MB)", ui.file),
@@ -326,7 +349,8 @@
     ui.rbSaveForm = make("form", { className: "rp-form" }, [
       ui.rbPicked,
       ...field(id("rb-list-name"), "List name on the PortaPack (1-32 letters, digits, _ or -)", ui.rbListName),
-      make("div", { className: "actions" }, [ui.rbSaveList, ui.rbAnalog]),
+      ...chirpFields("rb-chirp-", ui.rbChirpRadio, ui.rbChirpStart, ui.rbChirpReceive),
+      make("div", { className: "actions" }, [ui.rbSaveList, ui.rbChirpButton, ui.rbAnalog]),
       ui.rbSaveStatus
     ]);
     ui.rbResultsBox.append(
@@ -347,6 +371,11 @@
       ...field(id("list-name"), "List name on the PortaPack (1-32 letters, digits, _ or -)", ui.listName),
       make("div", { className: "actions" }, [ui.saveButton, ui.clearButton]),
       ui.saveStatus
+    ]);
+    ui.chirpForm = make("form", { className: "rp-form" }, [
+      ...chirpFields("chirp-", ui.chirpRadio, ui.chirpStart, ui.chirpReceive),
+      make("div", { className: "actions" }, [ui.chirpButton]),
+      ui.chirpStatus
     ]);
     ui.sections = [
       make("section", { className: "card" }, [
@@ -403,6 +432,11 @@
         make("h2", { text: "Save to PortaPack" }),
         make("p", { className: "muted", text: "Check repeaters in the table above, then save them as a frequency list on the PortaPack's SD card. The PortaPack receives analog (FM and AM) repeaters only; digital ones are skipped." }),
         ui.saveForm
+      ]),
+      make("section", { className: "card" }, [
+        make("h2", { text: "Export for CHIRP" }),
+        make("p", { className: "muted", text: "Check repeaters in the table above, then download a CHIRP file. In CHIRP, read your radio (Radio → Download from radio), then use File → Import to add this file, and write it back to the radio." }),
+        ui.chirpForm
       ])
     ];
     root.replaceChildren(
@@ -471,6 +505,17 @@
       updateRbPicked();
     });
     ui.rbSaveForm.addEventListener("submit", saveRbToPortaPack);
+    for (const parts of [ui.chirp, ui.rbChirp]) {
+      parts.radio.addEventListener("change", () => applyRadio(parts, true));
+    }
+    ui.chirpForm.addEventListener("submit", exportChirp);
+    ui.rbChirpButton.addEventListener("click", exportRbChirp);
+    // Enter in the location field downloads the file instead of saving to the PortaPack.
+    ui.rbChirpStart.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      exportRbChirp();
+    });
     updateSelected();
   }
   function externalLink(href, text) {
@@ -522,7 +567,7 @@
       await loadStatus();
       hideNotice();
       setPageError("");
-      await Promise.all([loadLists(), loadRepeaters(), loadSources(), loadRepeaterBook()]);
+      await Promise.all([loadLists(), loadRepeaters(), loadSources(), loadRepeaterBook(), loadChirpRadios()]);
     } catch (error) {
       if (!error.access) setPageError(error.message);
     }
@@ -1478,13 +1523,7 @@
       const list = await request("/api/repeaters/freqman", { ids: chosen.map(entry => entry.id) });
       const count = Number(list.count) || 0;
       const skipped = Array.isArray(list.skipped) ? list.skipped : [];
-      const byId = new Map(chosen.map(entry => [String(entry.id), entry]));
-      const skippedText = skipped.length
-        ? " Skipped: " + skipped.map(item => {
-          const entry = byId.get(String(item.id));
-          return (entry ? entryName(entry) : "Repeater " + item.id) + (item.reason ? " (" + item.reason.replace(/\.$/, "") + ")" : "");
-        }).join("; ") + "."
-        : "";
+      const skippedText = skippedSentence(skipped, idName(chosen));
       if (!count || !list.text) {
         ui.saveStatus.textContent = "None of the checked repeaters can be saved to the PortaPack." + skippedText;
         return;
@@ -1511,6 +1550,129 @@
     status.textContent = "Saving " + name + ".TXT…";
     await request("/api/sigint/freqman", { name, text }, { ...service, timeout: 60000 });
     return true;
+  }
+  // " Skipped: <name> (<reason>); …." for the skipped items of a PortaPack or CHIRP reply, or "".
+  function skippedSentence(skipped, nameOf) {
+    return skipped.length
+      ? " Skipped: " + skipped.map(item => nameOf(item) + (item.reason ? " (" + String(item.reason).replace(/\.$/, "") + ")" : "")).join("; ") + "."
+      : "";
+  }
+  function idName(chosen) {
+    const byId = new Map(chosen.map(entry => [String(entry.id), entry]));
+    return item => {
+      const entry = byId.get(String(item.id));
+      return entry ? entryName(entry) : "Repeater " + item.id;
+    };
+  }
+
+  // Export for CHIRP (the file is made by the repeaters service; this page only downloads it)
+
+  async function loadChirpRadios() {
+    const sequence = ++chirpSeq;
+    try {
+      const data = await request("/api/repeaters/chirp/radios");
+      if (sequence !== chirpSeq) return;
+      chirpRadios = (Array.isArray(data.radios) ? data.radios : []).filter(radio => radio && known(radio.id));
+      for (const parts of [ui.chirp, ui.rbChirp]) {
+        const previous = parts.radio.value;
+        parts.radio.replaceChildren(...chirpRadios.map(radio => option(String(radio.id), radio.label || String(radio.id))));
+        const keep = chirpRadios.some(radio => String(radio.id) === previous);
+        if (keep) parts.radio.value = previous;
+        applyRadio(parts, !keep || !parts.start.value);
+      }
+      if (ui.chirpStatus.dataset.radios) ui.chirpStatus.textContent = "";
+      delete ui.chirpStatus.dataset.radios;
+    } catch (error) {
+      if (sequence !== chirpSeq || error.access) return;
+      ui.chirpStatus.textContent = error.message;
+      ui.chirpStatus.dataset.radios = "1";
+    }
+  }
+  function chosenRadio(parts) {
+    return chirpRadios.find(radio => String(radio.id) === parts.radio.value) || null;
+  }
+  function applyRadio(parts, reset) {
+    const radio = chosenRadio(parts);
+    if (!radio) return;
+    parts.start.min = String(radio.first);
+    parts.start.max = String(radio.last);
+    if (reset) parts.start.value = String(radio.default_start);
+  }
+  function localDate() {
+    const now = new Date();
+    return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+  }
+  function saveFile(name, text) {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+    const link = make("a", { href: url, hidden: true });
+    link.download = name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // Give the browser a moment to start the download before the address is released.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  // Posts one CHIRP export and downloads the file. body holds ids or entries; nameOf names a skipped item.
+  async function downloadChirp(parts, count, body, nameOf) {
+    if (parts.button.disabled) return;
+    const radio = chosenRadio(parts);
+    if (!radio) {
+      parts.status.textContent = chirpRadios.length ? "Choose a radio." : "The radio list could not be loaded.";
+      if (!chirpRadios.length) loadChirpRadios();
+      return;
+    }
+    if (!count) {
+      parts.status.textContent = "Check at least one repeater in the table first.";
+      return;
+    }
+    if (count > MAX_FREQMAN_IDS) {
+      parts.status.textContent = "Check at most " + MAX_FREQMAN_IDS + " repeaters for one file.";
+      return;
+    }
+    const raw = parts.start.value.trim();
+    const start = raw ? Number(raw) : Number(radio.default_start);
+    if (parts.start.validity?.badInput || !Number.isInteger(start) || start < Number(radio.first) || start > Number(radio.last)) {
+      parts.status.textContent = "Enter a first memory location from " + radio.first + " to " + radio.last + ".";
+      parts.start.focus();
+      return;
+    }
+    parts.button.disabled = true;
+    parts.status.textContent = "Preparing the CHIRP file…";
+    try {
+      const data = await request("/api/repeaters/chirp", { radio: String(radio.id), start, receive_only: parts.receive.checked, ...body }, CHIRP_REQUEST);
+      const exported = Number(data.count) || 0;
+      const skippedText = skippedSentence(Array.isArray(data.skipped) ? data.skipped : [], nameOf);
+      if (!exported || typeof data.text !== "string") {
+        parts.status.textContent = "None of the checked repeaters can be exported for this radio." + skippedText;
+        return;
+      }
+      const file = "pipboy-" + String(radio.id).replace(/[^A-Za-z0-9_-]/g, "") + "-" + localDate() + ".csv";
+      saveFile(file, data.text);
+      parts.status.textContent = "Downloaded " + plural(exported, "repeater", "repeaters") + " (locations " + data.first + " to " + data.last + ") as " + file + "." + skippedText;
+    } catch (error) {
+      if (!error.access) parts.status.textContent = error.message || "The CHIRP file could not be made.";
+    } finally {
+      parts.button.disabled = false;
+    }
+  }
+  function exportChirp(event) {
+    event.preventDefault();
+    const chosen = [...selected.values()];
+    downloadChirp(ui.chirp, chosen.length, { ids: chosen.map(entry => entry.id) }, idName(chosen));
+  }
+  function exportRbChirp() {
+    const chosen = rbPickedEntries();
+    const body = {
+      entries: chosen.map(entry => ({
+        output_mhz: entry.output_mhz, input_mhz: entry.input_mhz ?? null, tone_up: entry.tone_up ?? null, tone_down: entry.tone_down ?? null,
+        mode: entry.mode ?? null, callsign: entry.callsign ?? null, location: entry.location ?? null
+      })),
+      credit: "Data courtesy of RepeaterBook.com"
+    };
+    downloadChirp(ui.rbChirp, chosen.length, body, item => {
+      const entry = chosen[Number(item.index)];
+      return entry ? entryName(entry) : "Result " + (Number(item.index) + 1);
+    });
   }
 
   function show(view, root, params) {

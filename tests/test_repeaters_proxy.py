@@ -134,6 +134,31 @@ class RepeatersProxyTests(unittest.TestCase):
                 for name in ("cookie", "authorization", "x-extra"):
                     self.assertNotIn(name, names)
 
+    def test_chirp_paths_are_forwarded(self):
+        status, payload = self.call("GET", "/api/repeaters/chirp/radios")
+        self.assertEqual((status, payload), (200, {"path": "/chirp/radios", "method": "GET"}))
+        body = {"radio": "uv82", "receive_only": True, "ids": [3]}
+        status, payload = self.call("POST", "/api/repeaters/chirp", body, {"X-Extra": "1"})
+        self.assertEqual((status, payload), (200, {"path": "/chirp", "method": "POST"}))
+        request = FakeRepeaters.seen[-1]
+        self.assertEqual(json.loads(request["body"]), body)
+        names = {name.lower() for name in request["headers"]}
+        for name in ("cookie", "authorization", "x-extra"):
+            self.assertNotIn(name, names)
+
+    def test_chirp_paths_need_admin_and_exact_match(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/repeaters/chirp/radios")[0], 401)
+        self.assertEqual(self.call("POST", "/api/repeaters/chirp", {"radio": "uv82", "ids": [1]})[0], 401)
+        self.state.admin_access.authenticated = True
+        for path in ("/api/repeaters/chirp/x", "/api/repeaters/chirpy", "/api/repeaters/chirp/radios/1",
+                     "/api/repeaters/chirp/", "/api/repeaters/chirp/radiosx", "/api/repeaters/chirp/../status"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeRepeaters.seen, [])
+
     def test_online_source_paths_need_admin(self):
         self.state.admin_access.authenticated = False
         self.assertEqual(self.call("GET", "/api/repeaters/sources")[0], 401)

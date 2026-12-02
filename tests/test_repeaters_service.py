@@ -437,7 +437,240 @@ class ApiTests(unittest.TestCase):
                 self.assertEqual(self.call('POST', '/freqman', bad)[0], 400)
 
 
-AREA = {'lat': 33.45, 'lon': -112.07, 'radius_km': 150, 'state': 'Arizona'}
+CHIRP_COLUMNS = ['Location', 'Name', 'Frequency', 'Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq', 'DtcsCode',
+                 'DtcsPolarity', 'RxDtcsCode', 'CrossMode', 'Mode', 'TStep', 'Skip', 'Power', 'Comment', 'URCALL',
+                 'RPT1CALL', 'RPT2CALL', 'DVCODE']
+CHIRP_LIST = chirp('1,W7AAA,146.940000,-,0.600000,Tone,162.2,88.5,023,NN,FM,5.00,,,,,',
+                   '2,K7BBB,449.500000,-,5.000000,TSQL,88.5,100.0,023,NN,FM,5.00,,,,,',
+                   '3,N7CCC,147.120000,+,0.600000,DTCS,88.5,88.5,023,RR,FM,5.00,,,,,',
+                   '4,CALLING,146.520000,,0.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+                   '5,AIR GUARD,121.500000,,0.000000,,88.5,88.5,023,NN,AM,5.00,,,,,',
+                   '6,K7DMR,441.000000,+,5.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,',
+                   '7,W7XBX,145.500000,split,435.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+                   '8,W7TXO,146.000000,split,225.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+                   '9,K7TEN,29.620000,-,0.100000,,88.5,88.5,023,NN,FM,5.00,,,,,')
+ORDER = ['W7AAA', 'K7BBB', 'N7CCC', 'CALLING', 'AIR GUARD', 'K7DMR', 'W7XBX', 'W7TXO', 'K7TEN']
+
+
+def csv_rows(text):
+    import csv
+    rows = list(csv.reader(io.StringIO(text)))
+    return rows[0], [dict(zip(CHIRP_COLUMNS, row)) for row in rows[1:]], rows
+
+
+class ChirpValueTests(unittest.TestCase):
+    def test_names(self):
+        self.assertEqual(rep.chirp_name({'callsign': 'W7AAA', 'location': 'X', 'output_mhz': 146.94}, 7), 'W7AAA')
+        self.assertEqual(rep.chirp_name({'callsign': None, 'location': 'Café  Peak, North', 'output_mhz': 1.0}, 8),
+                         'CAFE PEA')
+        self.assertEqual(rep.chirp_name({'callsign': None, 'location': 'Ab  #c', 'output_mhz': 1.0}, 7), 'AB C')
+        self.assertEqual(rep.chirp_name({'callsign': None, 'location': 'Hill Top', 'output_mhz': 1.0}, 5), 'HILL')
+        self.assertEqual(rep.chirp_name({'callsign': None, 'location': None, 'output_mhz': 146.52}, 7), '146.520')
+
+    def test_tones(self):
+        defaults = ['', '88.5', '88.5', '023', 'NN', '023', 'Tone->Tone']
+        self.assertEqual(rep.tone_cells(None, None), defaults)
+        self.assertEqual(rep.tone_cells('100.0', None), ['Tone', '100.0', '88.5', '023', 'NN', '023', 'Tone->Tone'])
+        self.assertEqual(rep.tone_cells('100.0', '100.0'), ['TSQL', '100.0', '100.0', '023', 'NN', '023', 'Tone->Tone'])
+        self.assertEqual(rep.tone_cells('D754I', 'D754I'), ['DTCS', '88.5', '88.5', '754', 'RR', '754', 'Tone->Tone'])
+        self.assertEqual(rep.tone_cells('D754I', None), ['Cross', '88.5', '88.5', '754', 'RN', '023', 'DTCS->'])
+        self.assertEqual(rep.tone_cells('100.0', 'D023N'), ['Cross', '100.0', '88.5', '023', 'NN', '023', 'Tone->DTCS'])
+        self.assertEqual(rep.tone_cells(None, '123.0'), ['Cross', '88.5', '123.0', '023', 'NN', '023', '->Tone'])
+        self.assertEqual(rep.tone_cells('100.0', '123.0'), ['Cross', '100.0', '123.0', '023', 'NN', '023', 'Tone->Tone'])
+        self.assertEqual(rep.tone_cells('D023N', 'D411I'), ['Cross', '88.5', '88.5', '023', 'NR', '411', 'DTCS->DTCS'])
+        self.assertEqual(rep.tone_cells('D411I', '67.0'), ['Cross', '88.5', '67.0', '411', 'RN', '023', 'DTCS->Tone'])
+
+    def test_rows_steps_and_checks(self):
+        entry = {'callsign': 'W7AAA', 'location': None, 'output_mhz': 146.52, 'input_mhz': None, 'tone_up': None,
+                 'tone_down': None, 'mode': 'FM'}
+        steps = {146.52: '5.00', 462.5625: '6.25', 146.5225: '2.50', 446.00625: '6.25', 145.1: '5.00'}
+        for mhz, step in steps.items():
+            with self.subTest(mhz=mhz):
+                row = rep.chirp_row(dict(entry, output_mhz=mhz), 'chirp', 1, True, [])
+                self.assertEqual((len(row), row[13]), (21, step))
+        row = rep.chirp_row(dict(entry, output_mhz=146.94, input_mhz=146.34), 'uv82', 0, False, [])
+        self.assertEqual(row[2:5], ['146.940000', '-', '0.600000'])
+        row = rep.chirp_row(dict(entry, output_mhz=146.94, input_mhz=146.94), 'uv82', 0, False, [])
+        self.assertEqual(row[3:5], ['', '0.000000'])
+        row = rep.chirp_row(dict(entry, output_mhz=175.0, input_mhz=401.0), 'uv82', 0, False, [])
+        self.assertEqual(row[3:5], ['split', '401.000000'], 'within 50 MHz but another band of the radio')
+        row = rep.chirp_row(dict(entry, output_mhz=175.0, input_mhz=200.0), 'chirp', 0, False, [])
+        self.assertEqual(row[3:5], ['+', '25.000000'])
+        row = rep.chirp_row(dict(entry, output_mhz=146.0, input_mhz=196.0), 'chirp', 0, False, [])
+        self.assertEqual(row[3:5], ['+', '50.000000'])
+        row = rep.chirp_row(dict(entry, output_mhz=146.0, input_mhz=196.000001), 'chirp', 0, False, [])
+        self.assertEqual(row[3:5], ['split', '196.000001'])
+        self.assertEqual(rep.chirp_check(dict(entry, mode='AM'), 'uv82', True), 'The Baofeng UV-82 cannot use AM.')
+        self.assertIsNone(rep.chirp_check(dict(entry, mode='AM'), 'chirp', True))
+        self.assertEqual(rep.chirp_check(dict(entry, mode='DSTAR'), 'chirp', True), 'The Any CHIRP radio cannot use DSTAR.')
+        self.assertEqual(rep.chirp_check(dict(entry, output_mhz=521.0005), 'uv82', True),
+                         'The Baofeng UV-82 cannot receive 521.000 MHz.')
+        self.assertIsNone(rep.chirp_check(dict(entry, output_mhz=521.0), 'uv82', True))
+        self.assertIsNone(rep.chirp_check(dict(entry, input_mhz=225.0), 'uv82', True))
+        self.assertIsNone(rep.chirp_check(dict(entry, input_mhz=225.0), 'chirp', False))
+
+    def test_comment(self):
+        entry = {'callsign': 'W7AAA', 'location': 'Hill\x01top'}
+        self.assertEqual(rep.chirp_comment(entry, ['A', '', 'B', 'A']), 'W7AAA Hilltop | A; B')
+        self.assertEqual(rep.chirp_comment({'callsign': None, 'location': 'X' * 250}, ['C']), 'X' * 200)
+        self.assertEqual(rep.chirp_comment({'callsign': 'W7AAA', 'location': None}, []), 'W7AAA')
+
+
+class ChirpApiTests(unittest.TestCase):
+    def setUp(self):
+        self.api = Api(self)
+        status, payload = self.call('POST', '/import', {'name': 'Test list', 'credit': 'My credit', 'text': CHIRP_LIST,
+                                                        'format': 'chirp'})
+        self.assertEqual(status, 200, payload)
+        reps = self.call('GET', '/repeaters')[1]['repeaters']
+        self.ids = {r['callsign'] or r['location']: r['id'] for r in reps}
+        self.all_ids = [self.ids[key] for key in ORDER]
+
+    def call(self, *args, **kwargs):
+        return self.api.call(*args, **kwargs)
+
+    def export(self, body):
+        status, payload = self.call('POST', '/chirp', body)
+        self.assertEqual(status, 200, payload)
+        header, rows, raw = csv_rows(payload['text'])
+        self.assertEqual(header, CHIRP_COLUMNS)
+        self.assertTrue(all(len(row) == 21 for row in raw))
+        self.assertTrue(payload['text'].endswith('\r\n'))
+        self.assertNotIn('\n', payload['text'].replace('\r\n', ''))
+        return payload, {row['Name']: row for row in rows}, [row['Name'] for row in rows]
+
+    def test_radios(self):
+        status, payload = self.call('GET', '/chirp/radios')
+        self.assertEqual(status, 200)
+        self.assertEqual(payload['radios'], [
+            {'id': 'uv82', 'label': 'Baofeng UV-82', 'first': 0, 'last': 127, 'default_start': 0, 'name_length': 7},
+            {'id': 'chirp', 'label': 'Any CHIRP radio', 'first': 0, 'last': 999, 'default_start': 1, 'name_length': 8}])
+        self.assertEqual(self.call('POST', '/chirp/radios', {})[0], 405)
+        self.assertEqual(self.call('GET', '/chirp')[0], 405)
+
+    def test_receive_only_by_default(self):
+        payload, rows, names = self.export({'radio': 'uv82', 'ids': self.all_ids + [999999]})
+        self.assertEqual(names, ['W7AAA', 'K7BBB', 'N7CCC', 'CALLING', 'W7XBX', 'W7TXO'])
+        self.assertEqual([rows[n]['Location'] for n in names], [str(i) for i in range(6)])
+        self.assertEqual((payload['count'], payload['first'], payload['last'], payload['radio']), (6, 0, 5, 'uv82'))
+        self.assertEqual(payload['skipped'], [
+            {'id': self.ids['AIR GUARD'], 'reason': 'The Baofeng UV-82 cannot use AM.'},
+            {'id': self.ids['K7DMR'], 'reason': 'The Baofeng UV-82 cannot use DMR.'},
+            {'id': self.ids['K7TEN'], 'reason': 'The Baofeng UV-82 cannot receive 29.620 MHz.'},
+            {'id': 999999, 'reason': 'That repeater does not exist.'}])
+        self.assertTrue(all(row['Duplex'] == 'off' and row['Offset'] == '0.000000' for row in rows.values()))
+        self.assertEqual(rows['W7AAA'], dict(zip(CHIRP_COLUMNS, [
+            '0', 'W7AAA', '146.940000', 'off', '0.000000', '', '88.5', '88.5', '023', 'NN', '023', 'Tone->Tone', 'FM',
+            '5.00', '', '4.0W', 'W7AAA | My credit', '', '', '', ''])))
+        self.assertEqual([rows['K7BBB'][k] for k in ('Tone', 'rToneFreq', 'cToneFreq')], ['TSQL', '100.0', '100.0'])
+        self.assertEqual([rows['N7CCC'][k] for k in ('Tone', 'DtcsCode', 'RxDtcsCode', 'DtcsPolarity')],
+                         ['DTCS', '023', '023', 'RR'])
+        self.assertEqual(rows['CALLING']['Comment'], 'CALLING | My credit')
+        self.assertEqual(self.export({'radio': 'uv82', 'ids': self.all_ids, 'receive_only': True})[2], names)
+
+    def test_transmit_split_offset_and_tones(self):
+        payload, rows, names = self.export({'radio': 'uv82', 'ids': self.all_ids, 'receive_only': False, 'start': 10})
+        self.assertEqual(names, ['W7AAA', 'K7BBB', 'N7CCC', 'CALLING', 'W7XBX'])
+        self.assertEqual([rows[n]['Location'] for n in names], ['10', '11', '12', '13', '14'])
+        self.assertEqual((payload['first'], payload['last']), (10, 14))
+        self.assertIn({'id': self.ids['W7TXO'],
+                       'reason': 'The Baofeng UV-82 cannot transmit on 225.000 MHz. Export it as receive only.'},
+                      payload['skipped'])
+        want = {'W7AAA': ('-', '0.600000', 'Tone', '162.2', '88.5'), 'K7BBB': ('-', '5.000000', 'TSQL', '100.0', '100.0'),
+                'N7CCC': ('+', '0.600000', 'DTCS', '88.5', '88.5'), 'CALLING': ('', '0.000000', '', '88.5', '88.5'),
+                'W7XBX': ('split', '435.000000', '', '88.5', '88.5')}
+        for name, cells in want.items():
+            with self.subTest(name=name):
+                self.assertEqual(tuple(rows[name][k] for k in ('Duplex', 'Offset', 'Tone', 'rToneFreq', 'cToneFreq')),
+                                 cells)
+        self.assertEqual(rows['N7CCC']['DtcsPolarity'], 'RR')
+
+    def test_any_chirp_radio(self):
+        payload, rows, names = self.export({'radio': 'chirp', 'ids': self.all_ids})
+        self.assertEqual(names, ['W7AAA', 'K7BBB', 'N7CCC', 'CALLING', 'AIR GUAR', 'W7XBX', 'W7TXO', 'K7TEN'])
+        self.assertEqual((rows['W7AAA']['Location'], rows['W7AAA']['Power'], rows['AIR GUAR']['Mode']), ('1', '5.0W', 'AM'))
+        self.assertEqual(payload['skipped'], [{'id': self.ids['K7DMR'], 'reason': 'The Any CHIRP radio cannot use DMR.'}])
+        payload, rows, names = self.export({'radio': 'chirp', 'ids': self.all_ids, 'receive_only': False})
+        self.assertEqual((rows['W7TXO']['Duplex'], rows['W7TXO']['Offset']), ('split', '225.000000'))
+        self.assertEqual((rows['K7TEN']['Duplex'], rows['K7TEN']['Offset']), ('-', '0.100000'))
+
+    def test_merged_repeater_once_and_credits(self):
+        self.call('POST', '/import', {'name': 'Second', 'credit': '', 'format': 'chirp', 'text': chirp(
+            '1,W7AAA,146.940000,-,0.600000,Tone,162.2,88.5,023,NN,FM,5.00,,,,,')})
+        reps = self.call('GET', '/repeaters?q=W7AAA')[1]['repeaters']
+        self.assertEqual(len(reps[0]['ids']), 2)
+        payload, rows, names = self.export({'radio': 'uv82', 'ids': list(reversed(reps[0]['ids'])) + [self.ids['K7BBB']]})
+        self.assertEqual(names, ['W7AAA', 'K7BBB'])
+        self.assertEqual(rows['W7AAA']['Comment'], 'W7AAA | My credit; Second')
+        self.assertEqual(payload['skipped'], [])
+
+    def test_entries_are_validated_and_not_stored(self):
+        entries = [
+            {'output_mhz': 146.79, 'input_mhz': 146.19, 'tone_up': '100.0', 'tone_down': 'D023N', 'mode': 'FM',
+             'callsign': 'w7eee', 'location': 'Hill, North', 'notes': 'x' * 500, 'lat': 'bad', 'access': 'secret'},
+            {'output_mhz': 147.3, 'input_mhz': 147.9, 'tone_up': 'D754I', 'mode': 'FM', 'location': 'Café Peak, North'},
+            {'output_mhz': 'abc', 'mode': 'FM'},
+            {'output_mhz': 462.5625, 'mode': 'FM', 'callsign': 'WRXX123'},
+            {'output_mhz': 146.5225, 'mode': 'NFM', 'location': 'Odd step'},
+            {'output_mhz': 146.52, 'mode': 'DMR'},
+        ]
+        before = self.call('GET', '/status')[1]
+        payload, rows, names = self.export({'radio': 'uv82', 'entries': entries, 'receive_only': False, 'start': 0,
+                                            'credit': 'Data courtesy of RepeaterBook.com'})
+        self.assertEqual(names, ['W7EEE', 'CAFE PE', 'WRXX123', 'ODD STE'])
+        self.assertEqual(payload['skipped'], [
+            {'index': 2, 'reason': 'The output frequency (MHz) must be a number.'},
+            {'index': 5, 'reason': 'The Baofeng UV-82 cannot use DMR.'}])
+        e = rows['W7EEE']
+        self.assertEqual((e['Duplex'], e['Offset'], e['Tone'], e['CrossMode'], e['rToneFreq'], e['RxDtcsCode'],
+                          e['DtcsPolarity'], e['Comment']),
+                         ('-', '0.600000', 'Cross', 'Tone->DTCS', '100.0', '023', 'NN',
+                          'W7EEE Hill, North | Data courtesy of RepeaterBook.com'))
+        f = rows['CAFE PE']
+        self.assertEqual((f['Duplex'], f['Tone'], f['CrossMode'], f['DtcsCode'], f['DtcsPolarity']),
+                         ('+', 'Cross', 'DTCS->', '754', 'RN'))
+        self.assertEqual((rows['WRXX123']['TStep'], rows['WRXX123']['Frequency']), ('6.25', '462.562500'))
+        self.assertEqual((rows['ODD STE']['TStep'], rows['ODD STE']['Mode']), ('2.50', 'NFM'))
+        self.assertEqual(self.call('GET', '/status')[1], before)
+        payload, rows, names = self.export({'radio': 'uv82', 'entries': entries[:1]})
+        self.assertEqual((rows['W7EEE']['Duplex'], rows['W7EEE']['Tone'], rows['W7EEE']['Comment']),
+                         ('off', 'DTCS', 'W7EEE Hill, North'))
+
+    def test_capacity_and_nothing_to_export(self):
+        status, payload = self.call('POST', '/chirp', {'radio': 'uv82', 'ids': [self.ids['W7AAA'], self.ids['K7BBB']],
+                                                       'start': 127})
+        self.assertEqual((status, payload), (400, {'error': 'Only 1 of the 2 repeaters fit in the Baofeng UV-82 from '
+                                                            'location 127 to 127. Check fewer repeaters or start lower.'}))
+        payload = self.export({'radio': 'uv82', 'ids': [self.ids['W7AAA'], self.ids['K7DMR']], 'start': 127})[0]
+        self.assertEqual((payload['count'], payload['first'], payload['last']), (1, 127, 127))
+        payload = self.export({'radio': 'uv82', 'ids': [self.ids['K7DMR']]})[0]
+        self.assertEqual((payload['text'], payload['count'], payload['first'], payload['last']),
+                         (','.join(CHIRP_COLUMNS) + '\r\n', 0, None, None))
+
+    def test_bad_input(self):
+        one = [self.ids['W7AAA']]
+        entries = [{'output_mhz': 146.52}]
+        for bad in ({'radio': 'nope', 'ids': one}, {'ids': one}, {'radio': 7, 'ids': one},
+                    {'radio': 'uv82', 'ids': one, 'start': 128}, {'radio': 'uv82', 'ids': one, 'start': -1},
+                    {'radio': 'chirp', 'ids': one, 'start': 1000}, {'radio': 'uv82', 'ids': one, 'start': True},
+                    {'radio': 'uv82', 'ids': one, 'start': '3'}, {'radio': 'uv82', 'ids': one, 'start': 1.5},
+                    {'radio': 'uv82', 'ids': one, 'receive_only': 'yes'}, {'radio': 'uv82', 'ids': one, 'receive_only': 0},
+                    {'radio': 'uv82'}, {'radio': 'uv82', 'ids': []}, {'radio': 'uv82', 'ids': list(range(1, 502))},
+                    {'radio': 'uv82', 'ids': ['x']}, {'radio': 'uv82', 'ids': 'all'},
+                    {'radio': 'uv82', 'ids': one, 'entries': entries},
+                    {'radio': 'uv82', 'entries': entries, 'credit': 'x' * 121},
+                    {'radio': 'uv82', 'entries': entries, 'credit': 5}, {'radio': 'uv82', 'entries': []},
+                    {'radio': 'uv82', 'entries': ['not an object']}, {'radio': 'uv82', 'entries': [{}] * 501},
+                    {'radio': 'uv82', 'entries': {'output_mhz': 146.52}}):
+            with self.subTest(bad=str(bad)[:80]):
+                status, payload = self.call('POST', '/chirp', bad)
+                self.assertEqual(status, 400)
+                self.assertTrue(payload['error'].endswith('.'))
+        self.assertEqual(self.call('POST', '/chirp', {'radio': 'uv82', 'entries': entries, 'credit': 'x' * 120})[0], 200)
+        self.assertEqual(self.call('POST', '/chirp', {'radio': 'chirp', 'ids': one, 'start': 999})[0], 200)
+
+
+AREA ={'lat': 33.45, 'lon': -112.07, 'radius_km': 150, 'state': 'Arizona'}
 RECENT = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 3600))
 STALE = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 200 * 86400))
 TAG = 'communication:amateur_radio:repeater'

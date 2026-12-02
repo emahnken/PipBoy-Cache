@@ -625,6 +625,169 @@ After "Online sources":
 5. Results are dropped when the view is hidden. Nothing about the results is
    written to `localStorage`.
 
+## CHIRP export (phase 4)
+
+The admin checks repeaters (in the main table, or in RepeaterBook results) and
+downloads a CHIRP CSV file. In CHIRP they read their radio (Radio → Download
+from radio), import the file (File → Import), and write it back. PipBoy-Cache
+never talks to the radio itself in this phase, and it never transmits.
+
+Channels are **receive only by default** (CHIRP `Duplex` = `off`), because
+the owner is not licensed yet and the Baofeng UV-82 is not certified for
+GMRS. Unchecking "Receive only" writes the repeater's real split and tones.
+
+### Radios (`RADIOS` in `pipboy_repeaters.py`)
+
+| id | label | locations | default start | name length | receives (MHz) | modes | Power |
+|---|---|---|---|---|---|---|---|
+| `uv82` | `Baofeng UV-82` | 0 to 127 | 0 | 7 | 130-176 and 400-521 | FM, NFM | `4.0W` |
+| `chirp` | `Any CHIRP radio` | 0 to 999 | 1 | 8 | 1-6000 | FM, NFM, AM | `5.0W` |
+
+For `uv82` the transmit range is the same as the receive range. For `chirp`
+there is no band check.
+
+### File format (CHIRP generic CSV)
+
+Header row, exactly these 21 columns, and **every** row has all 21 cells
+(CHIRP drops rows with missing cells). Written with Python's `csv` module,
+lines end in `\r\n`.
+
+`Location,Name,Frequency,Duplex,Offset,Tone,rToneFreq,cToneFreq,DtcsCode,DtcsPolarity,RxDtcsCode,CrossMode,Mode,TStep,Skip,Power,Comment,URCALL,RPT1CALL,RPT2CALL,DVCODE`
+
+Per exported repeater, in the order the request lists them, locations count
+up from `start` with no gaps:
+
+- **Location**: whole number.
+- **Name**: the call sign, else the location text, else the output frequency
+  as `%.3f`. Folded to ASCII (NFKD), uppercased, every character outside
+  `A-Z 0-9 - . /` removed, runs of spaces collapsed, cut to the radio's name
+  length, trailing spaces stripped.
+- **Frequency**: output MHz as `%.6f`.
+- **Duplex / Offset**:
+  - Receive only: `off` and `0.000000`.
+  - No input frequency, or input equal to output: empty Duplex and
+    `0.000000`.
+  - Input within 50 MHz of the output and in the same receive band of the
+    radio (for `chirp`: within 50 MHz): `+` or `-` and the absolute
+    difference as `%.6f`.
+  - Otherwise: `split` and the input frequency as `%.6f`.
+  - Not receive only, `uv82`, and the input is outside the radio's transmit
+    range: the repeater is skipped, reason
+    `The Baofeng UV-82 cannot transmit on <input> MHz. Export it as receive only.`
+- **Tones**: unused tone cells keep CHIRP's defaults: rToneFreq `88.5`,
+  cToneFreq `88.5`, DtcsCode `023`, DtcsPolarity `NN`, RxDtcsCode `023`,
+  CrossMode `Tone->Tone`. CTCSS values are written as `%.1f`, DCS codes as
+  three digits (`D023N` → `023`), polarity `N` stays `N` and `I` becomes `R`.
+  - Receive only: only the receive tone (`tone_down`) is used. None gives an
+    empty Tone. CTCSS gives `TSQL`, with rToneFreq and cToneFreq both set to
+    it. DCS gives `DTCS`, with DtcsCode and RxDtcsCode both set to it and
+    DtcsPolarity set to its polarity twice (`NN` or `RR`).
+  - Otherwise, with up = `tone_up` and down = `tone_down`:
+
+    | Case | Tone | Cells set |
+    |---|---|---|
+    | Neither tone | empty | none |
+    | Up CTCSS only | `Tone` | rToneFreq = up |
+    | Up and down the same CTCSS | `TSQL` | rToneFreq and cToneFreq = it |
+    | Up and down the same DCS | `DTCS` | DtcsCode and RxDtcsCode = code, DtcsPolarity = polarity twice |
+    | Up DCS only | `Cross` | CrossMode `DTCS->`, DtcsCode = up, DtcsPolarity = up polarity + `N` |
+    | Any other combination | `Cross` | see below |
+
+    For any other combination, CrossMode is `<up kind>-><down kind>`, where a
+    kind is `Tone`, `DTCS` or empty (for example `Tone->DTCS`, `->Tone`,
+    `DTCS->DTCS`). The TX tone goes in rToneFreq or DtcsCode, and the RX tone
+    in cToneFreq or RxDtcsCode. DtcsPolarity is the TX polarity followed by
+    the RX polarity, using `N` for a side with no DCS.
+- **Mode**: `FM`, `NFM` or `AM`. A mode the radio lacks is skipped with
+  reason `The <label> cannot use <mode>.`. That covers digital modes (DMR,
+  DSTAR, FUSION, P25, NXDN, OTHER) and AM on the `uv82`.
+- **Receive range**: checked after the mode. An output outside the radio's
+  receive range is skipped, reason `The <label> cannot receive <output> MHz.`
+  (`%.3f`). The transmit message above also uses `%.3f` for the input.
+- **TStep**: `5.00` when the output is a whole multiple of 5 kHz, else `6.25`
+  when it is a multiple of 6.25 kHz, else `2.50`.
+- **Skip**: empty. **Power**: the radio's Power value.
+- **Comment**: the call sign and location joined with a space. After that
+  comes ` | ` and the distinct non-empty source credits joined with `; `: the
+  repeater's sources (credit, else the list name), or the request's `credit`
+  for `entries`. Control characters are removed and the result is cut to 200
+  characters.
+- **URCALL, RPT1CALL, RPT2CALL, DVCODE**: empty.
+
+Skipped repeaters do not use a location. When nothing can be exported, the
+reply is still 200, with the header row only and `count` 0.
+
+### Service API additions (127.0.0.1:8097)
+
+- `GET /chirp/radios` returns
+  `{"radios": [{"id", "label", "first", "last", "default_start", "name_length"}, ...]}`.
+  The list holds `uv82` then `chirp`.
+- `POST /chirp` takes `{"radio", "start", "receive_only", "ids" | "entries", "credit"}`:
+  - `radio` is required and must be one of the ids.
+  - `start` is optional, defaulting to the radio's default start. It must
+    be a JSON whole number in the radio's location range. Booleans and strings
+    are rejected.
+  - `receive_only` is optional and defaults to `true`. It must be a boolean.
+  - Exactly one of `ids` or `entries`:
+    - `ids`: 1 to 500 repeater ids, the same rules as `/freqman`. A merged
+      repeater is exported once, and an unknown id is skipped with reason
+      `That repeater does not exist.`. Skipped items name `id`.
+    - `entries`: 1 to 500 objects, used for RepeaterBook results, which are
+      never stored. From each object only `output_mhz`, `input_mhz`,
+      `tone_up`, `tone_down`, `mode`, `callsign` and `location` are read,
+      validated like `/repeaters/save` (`validate_repeater`). An invalid
+      entry is skipped with its error sentence. Skipped items name `index`
+      (0-based). Nothing from `entries` is stored or logged.
+  - `credit` is optional, used only with `entries`, and is text of at most
+    120 characters.
+
+  More exportable repeaters than locations from `start` to `last` is a 400:
+  `Only <n> of the <count> repeaters fit in the <label> from location <start> to <last>. Check fewer repeaters or start lower.`
+  (`<count>` is the number that could be exported.)
+  Any other bad input is a 400 with a sentence.
+
+  Reply:
+  `{"text": <csv>, "count": n, "first": start or null, "last": start+n-1 or null, "radio": id, "skipped": [...]}`.
+
+Both paths are added to `GET_ROUTES` and `POST_ROUTES`, and the portal's
+`REPEATERS_PATH` allows `chirp` and `chirp/radios`, matched exactly. They
+are admin-gated like every `/api/repeaters/` path. `RISKY_POST_PATHS` does
+not change.
+
+### Settings → Comms → Repeaters
+
+- New card **"Export for CHIRP"** after "Save to PortaPack":
+  - Intro: "Check repeaters in the table above, then download a CHIRP file.
+    In CHIRP, read your radio (Radio → Download from radio), then use File →
+    Import to add this file, and write it back to the radio."
+  - Controls:
+    - A **Radio** select, filled from `GET /api/repeaters/chirp/radios` when
+      the view is shown.
+    - A **First memory location** number input, reset to the radio's
+      `default_start` when the radio changes.
+    - A **"Receive only (recommended until you are licensed)"** checkbox,
+      checked by default, with the hint "The radio will not transmit on
+      these channels. Transmitting needs a license for that service and a
+      radio certified for it."
+    - A **"Download CHIRP file"** button, disabled while the request runs.
+  - It sends the checked repeaters' ids (the same selection as Save to
+    PortaPack) to `POST /api/repeaters/chirp`. The download is
+    `pipboy-<radio id>-<YYYY-MM-DD>.csv` (local date), made with a `Blob` of
+    type `text/csv`, an `<a download>` click, and `URL.revokeObjectURL`.
+  - Status: "Downloaded <n> repeaters (locations <first> to <last>) as
+    <file>.", followed by the skipped reasons, the same way as the PortaPack
+    save. With count 0 it downloads nothing and says "None of the checked
+    repeaters can be exported for this radio." plus the reasons.
+- In the **RepeaterBook** results:
+  - The same three controls, with their own ids.
+  - A "Download CHIRP file" button next to "Save to PortaPack".
+  - It sends `entries` built from the checked results (only the seven
+    fields above) with `credit: "Data courtesy of RepeaterBook.com"`.
+  - The same file name and messages.
+- The radio list is the only extra request when the view is shown. Nothing is
+  written to `localStorage`.
+
 ## Not built yet
 
-DM-32 export (phase 4).
+DM-32 export (needs a CSV exported from the owner's DM-32 programming
+software), and programming radios straight from the Pi (phase 5).

@@ -162,6 +162,22 @@ BAD_URL = "The download address must start with http:// or https://."
 HTML_TAG_RE = re.compile(r"<[^>]*>")
 DCS_CODE_RE = re.compile(r"^D?([0-7]{1,3})[NI]?$")
 
+# CHIRP export (phase 4). Receive only by default: PipBoy-Cache never talks to the radio and never transmits.
+RADIOS = {
+    "uv82": {"label": "Baofeng UV-82", "first": 0, "last": 127, "default_start": 0, "name_length": 7,
+             "receive": ((130.0, 176.0), (400.0, 521.0)), "transmit": ((130.0, 176.0), (400.0, 521.0)),
+             "modes": ("FM", "NFM"), "power": "4.0W"},
+    "chirp": {"label": "Any CHIRP radio", "first": 0, "last": 999, "default_start": 1, "name_length": 8,
+              "receive": ((1.0, 6000.0),), "transmit": None, "modes": ("FM", "NFM", "AM"), "power": "5.0W"},
+}
+CHIRP_COLUMNS = ("Location", "Name", "Frequency", "Duplex", "Offset", "Tone", "rToneFreq", "cToneFreq", "DtcsCode",
+                 "DtcsPolarity", "RxDtcsCode", "CrossMode", "Mode", "TStep", "Skip", "Power", "Comment", "URCALL",
+                 "RPT1CALL", "RPT2CALL", "DVCODE")
+CHIRP_ENTRY_FIELDS = ("output_mhz", "input_mhz", "tone_up", "tone_down", "mode", "callsign", "location")
+CHIRP_NAME_RE = re.compile(r"[^A-Z0-9 ./-]")
+CHIRP_NEAR_HZ = 50000000
+MAX_CHIRP_ITEMS = 500
+
 
 class ApiError(Exception):
     def __init__(self, status, message):
@@ -637,6 +653,124 @@ def freqman_description(entry):
     text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
     text = re.sub(r"[^\x20-\x7e]", "", text).replace(",", "")
     return " ".join(text.split())[:30].rstrip()
+
+
+# CHIRP export (phase 4): pure functions that turn one repeater into a CHIRP CSV row or a skip reason
+
+
+def hz(mhz):
+    return int(round(mhz * 1e6))
+
+
+def mhz_text(value_hz):
+    """%.6f MHz from whole Hz, without floating point rounding."""
+    return "%d.%06d" % divmod(value_hz, 1000000)
+
+
+def in_ranges(value_hz, ranges):
+    return any(hz(low) <= value_hz <= hz(high) for low, high in ranges)
+
+
+def range_index(value_hz, ranges):
+    return next((index for index, (low, high) in enumerate(ranges) if hz(low) <= value_hz <= hz(high)), None)
+
+
+def chirp_name(entry, length):
+    text = entry.get("callsign") or entry.get("location") or "%.3f" % entry["output_mhz"]
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii").upper()
+    text = " ".join(CHIRP_NAME_RE.sub("", text).split())
+    return text[:length].rstrip() or ("%.3f" % entry["output_mhz"])[:length]
+
+
+def chirp_comment(entry, credits):
+    text = " ".join(part for part in (entry.get("callsign"), entry.get("location")) if part)
+    found = []
+    for credit in credits:
+        if credit and credit not in found:
+            found.append(credit)
+    if found:
+        text = (text + " | " if text else "") + "; ".join(found)
+    return CONTROL_RE.sub("", text)[:200]
+
+
+def tone_cells(up, down):
+    """(Tone, rToneFreq, cToneFreq, DtcsCode, DtcsPolarity, RxDtcsCode, CrossMode) from stored tones."""
+    cells = {"Tone": "", "rToneFreq": "88.5", "cToneFreq": "88.5", "DtcsCode": "023", "DtcsPolarity": "NN",
+             "RxDtcsCode": "023", "CrossMode": "Tone->Tone"}
+
+    def dcs(tone):
+        return tone[1:4], "R" if tone[4:] == "I" else "N"
+
+    def kind(tone):
+        return "" if tone is None else "DTCS" if tone.startswith("D") else "Tone"
+
+    if up is None and down is None:
+        pass
+    elif up == down and kind(up) == "Tone":
+        cells.update(Tone="TSQL", rToneFreq="%.1f" % float(up), cToneFreq="%.1f" % float(up))
+    elif up == down:
+        code, polarity = dcs(up)
+        cells.update(Tone="DTCS", DtcsCode=code, RxDtcsCode=code, DtcsPolarity=polarity * 2)
+    elif kind(up) == "Tone" and down is None:
+        cells.update(Tone="Tone", rToneFreq="%.1f" % float(up))
+    else:
+        cells.update(Tone="Cross", CrossMode="%s->%s" % (kind(up), kind(down)))
+        polarity = ["N", "N"]
+        if kind(up) == "Tone":
+            cells["rToneFreq"] = "%.1f" % float(up)
+        elif up is not None:
+            cells["DtcsCode"], polarity[0] = dcs(up)
+        if kind(down) == "Tone":
+            cells["cToneFreq"] = "%.1f" % float(down)
+        elif down is not None:
+            cells["RxDtcsCode"], polarity[1] = dcs(down)
+        cells["DtcsPolarity"] = "".join(polarity)
+    return [cells[key] for key in ("Tone", "rToneFreq", "cToneFreq", "DtcsCode", "DtcsPolarity", "RxDtcsCode",
+                                   "CrossMode")]
+
+
+def chirp_check(entry, radio_id, receive_only):
+    """The reason this repeater cannot be exported to the radio, or None."""
+    radio = RADIOS[radio_id]
+    if entry["mode"] not in radio["modes"]:
+        return "The %s cannot use %s." % (radio["label"], entry["mode"])
+    if not in_ranges(hz(entry["output_mhz"]), radio["receive"]):
+        return "The %s cannot receive %.3f MHz." % (radio["label"], entry["output_mhz"])
+    tx = entry.get("input_mhz")
+    if not receive_only and tx is not None and radio["transmit"] is not None and not in_ranges(hz(tx), radio["transmit"]):
+        return "The %s cannot transmit on %.3f MHz. Export it as receive only." % (radio["label"], tx)
+    return None
+
+
+def chirp_row(entry, radio_id, location, receive_only, credits):
+    """The 21 CHIRP cells for a repeater that passed chirp_check."""
+    radio = RADIOS[radio_id]
+    output = hz(entry["output_mhz"])
+    tx = None if entry.get("input_mhz") is None else hz(entry["input_mhz"])
+    if receive_only:
+        duplex, offset = "off", "0.000000"
+    elif tx is None or tx == output:
+        duplex, offset = "", "0.000000"
+    elif (abs(tx - output) <= CHIRP_NEAR_HZ and range_index(tx, radio["receive"]) is not None
+          and range_index(tx, radio["receive"]) == range_index(output, radio["receive"])):
+        duplex, offset = "+" if tx > output else "-", mhz_text(abs(tx - output))
+    else:
+        duplex, offset = "split", mhz_text(tx)
+    if receive_only:
+        tones = tone_cells(entry.get("tone_down"), entry.get("tone_down"))
+    else:
+        tones = tone_cells(entry.get("tone_up"), entry.get("tone_down"))
+    step = "5.00" if output % 5000 == 0 else "6.25" if output % 6250 == 0 else "2.50"
+    return ([str(location), chirp_name(entry, radio["name_length"]), mhz_text(output), duplex, offset] + tones
+            + [entry["mode"], step, "", radio["power"], chirp_comment(entry, credits), "", "", "", ""])
+
+
+def chirp_csv(rows):
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\r\n")
+    writer.writerow(CHIRP_COLUMNS)
+    writer.writerows(rows)
+    return out.getvalue()
 
 
 # Online source parsers (pure functions; the fetcher downloads, these read)
@@ -1280,6 +1414,88 @@ class RepeaterStore:
             lines.append("f=%d,d=%s\n" % (round(entry["output_mhz"] * 1e6), freqman_description(entry)))
         return {"text": "".join(lines), "count": len(lines), "skipped": skipped}
 
+    def chirp_radios(self):
+        return {"radios": [{"id": radio_id, "label": radio["label"], "first": radio["first"], "last": radio["last"],
+                            "default_start": radio["default_start"], "name_length": radio["name_length"]}
+                           for radio_id, radio in RADIOS.items()]}
+
+    def chirp(self, body):
+        """CHIRP CSV for checked repeaters (ids) or RepeaterBook results (entries, never stored or logged)."""
+        radio_id = body.get("radio")
+        if not isinstance(radio_id, str) or radio_id not in RADIOS:
+            raise ApiError(400, "radio must be one of %s." % ", ".join(RADIOS))
+        radio = RADIOS[radio_id]
+        start = body.get("start")
+        if start is None:
+            start = radio["default_start"]
+        elif isinstance(start, bool) or not isinstance(start, int) or not radio["first"] <= start <= radio["last"]:
+            raise ApiError(400, "The first memory location must be a whole number from %d to %d."
+                           % (radio["first"], radio["last"]))
+        receive_only = body.get("receive_only")
+        if receive_only is None:
+            receive_only = True
+        elif not isinstance(receive_only, bool):
+            raise ApiError(400, "receive_only must be true or false.")
+        ids, entries = body.get("ids"), body.get("entries")
+        if ids is not None and entries is not None:
+            raise ApiError(400, "Send either ids or entries, not both.")
+        credit = body.get("credit")
+        if credit is None:
+            credit = ""
+        if not isinstance(credit, str) or len(credit.strip()) > 120 or CONTROL_RE.search(credit):
+            raise ApiError(400, "The credit line can be at most 120 characters with no control characters.")
+        export, skipped = [], []
+
+        def add(name, entry, credits):
+            reason = chirp_check(entry, radio_id, receive_only)
+            if reason:
+                skipped.append(dict(name, reason=reason))
+            else:
+                export.append((entry, credits))
+
+        if entries is not None:
+            if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_CHIRP_ITEMS:
+                raise ApiError(400, "Choose from 1 to %d repeaters." % MAX_CHIRP_ITEMS)
+            if not all(isinstance(item, dict) for item in entries):
+                raise ApiError(400, "Each entry must be an object.")
+            credits = [credit.strip()]
+            for index, item in enumerate(entries):
+                try:
+                    entry = validate_repeater({key: item[key] for key in CHIRP_ENTRY_FIELDS if key in item})
+                except ApiError as exc:
+                    skipped.append({"index": index, "reason": exc.message})
+                    continue
+                add({"index": index}, entry, credits)
+        else:
+            if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_CHIRP_ITEMS:
+                raise ApiError(400, "Choose from 1 to %d repeaters." % MAX_CHIRP_ITEMS)
+            ids = [positive_id(value, "Each id") for value in ids]
+            with self.lock:
+                by_id = {}
+                for entry in self.merged():
+                    for member in entry["ids"]:
+                        by_id[member] = entry
+            done = set()
+            for repeater_id in ids:
+                entry = by_id.get(repeater_id)
+                if entry is None:
+                    skipped.append({"id": repeater_id, "reason": "That repeater does not exist."})
+                    continue
+                if entry["id"] in done:
+                    continue
+                done.add(entry["id"])
+                credits = [source["credit"] or source["name"] for source in entry["sources"]]
+                add({"id": repeater_id}, entry, credits)
+        room = radio["last"] - start + 1
+        if len(export) > room:
+            raise ApiError(400, "Only %d of the %d repeaters fit in the %s from location %d to %d. Check fewer repeaters "
+                           "or start lower." % (room, len(export), radio["label"], start, radio["last"]))
+        rows = [chirp_row(entry, radio_id, start + number, receive_only, credits)
+                for number, (entry, credits) in enumerate(export)]
+        count = len(rows)
+        return {"text": chirp_csv(rows), "count": count, "first": start if count else None,
+                "last": start + count - 1 if count else None, "radio": radio_id, "skipped": skipped}
+
     # Online sources
 
     def _area(self):
@@ -1423,9 +1639,9 @@ class RepeaterStore:
 
 # HTTP
 
-GET_ROUTES = {"/status", "/lists", "/repeaters", "/repeaters/map", "/sources", "/talkgroups"}
+GET_ROUTES = {"/status", "/lists", "/repeaters", "/repeaters/map", "/sources", "/talkgroups", "/chirp/radios"}
 POST_ROUTES = {"/import/preview", "/import", "/lists/delete", "/repeaters/save", "/repeaters/delete", "/freqman",
-               "/sources/save", "/sources/update"}
+               "/sources/save", "/sources/update", "/chirp"}
 
 
 class RepeatersHandler(BaseHTTPRequestHandler):
@@ -1498,6 +1714,8 @@ class RepeatersHandler(BaseHTTPRequestHandler):
                 return store.sources()
             if path == "/talkgroups":
                 return store.talkgroups(query)
+            if path == "/chirp/radios":
+                return store.chirp_radios()
             return store.map()
         body = self._read_json()
         if path == "/import/preview":
@@ -1514,6 +1732,8 @@ class RepeatersHandler(BaseHTTPRequestHandler):
             return store.save_sources(body)
         if path == "/sources/update":
             return store.request_update(body)
+        if path == "/chirp":
+            return store.chirp(body)
         return store.freqman(body)
 
     def _send(self, status, payload):
