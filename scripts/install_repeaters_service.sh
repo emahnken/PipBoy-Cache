@@ -25,6 +25,7 @@ fi
 install -d -m 0755 "$PREPPERCACHE_ROOT/app" "$PREPPERCACHE_DATA_ROOT"
 install -m 0755 "$REPO_ROOT/app/pipboy_repeaters.py" "$PREPPERCACHE_ROOT/app/pipboy_repeaters.py"
 install -d -m 0700 -o pipboy-repeaters -g pipboy-repeaters "$REPEATERS_DIR"
+install -d -m 0700 -o pipboy-repeaters -g pipboy-repeaters "$REPEATERS_DIR/fetch-requests"
 chown -R pipboy-repeaters:pipboy-repeaters "$REPEATERS_DIR"
 
 cat > /etc/systemd/system/pipboy-repeaters.service <<EOF
@@ -54,7 +55,63 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 EOF
+
+# Online source updates run in a separate oneshot unit that may reach the internet (not this machine's
+# local services). It starts when the web service drops a request file, or hourly for daily sources that are due.
+cat > /etc/systemd/system/pipboy-repeaters-fetch.service <<EOF
+[Unit]
+Description=PipBoy-Cache repeater online source update
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pipboy-repeaters
+Group=pipboy-repeaters
+ExecStart=/usr/bin/python3 "$PREPPERCACHE_ROOT/app/pipboy_repeaters.py" fetch --data-dir "$PREPPERCACHE_DATA_ROOT" --requested --due
+TimeoutStartSec=15min
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths="$REPEATERS_DIR"
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+IPAddressDeny=localhost 169.254.0.0/16
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+EOF
+
+cat > /etc/systemd/system/pipboy-repeaters-fetch.path <<EOF
+[Unit]
+Description=PipBoy-Cache repeater update requests
+
+[Path]
+PathExistsGlob=$REPEATERS_DIR/fetch-requests/*
+Unit=pipboy-repeaters-fetch.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+cat > /etc/systemd/system/pipboy-repeaters-fetch.timer <<EOF
+[Unit]
+Description=PipBoy-Cache daily repeater source updates (only sources set to Once a day)
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=900
+Persistent=true
+Unit=pipboy-repeaters-fetch.service
+
+[Install]
+WantedBy=timers.target
+EOF
+
 systemctl daemon-reload
 systemctl enable pipboy-repeaters.service
 systemctl restart pipboy-repeaters.service
+systemctl enable --now pipboy-repeaters-fetch.path pipboy-repeaters-fetch.timer
 echo "Repeater service installed; import repeater lists under Settings > Comms > Repeaters."

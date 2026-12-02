@@ -117,6 +117,31 @@ class RepeatersProxyTests(unittest.TestCase):
                 for name in ("cookie", "authorization", "x-extra"):
                     self.assertNotIn(name, names)
 
+    def test_online_source_paths_are_forwarded(self):
+        for path in ("sources", "talkgroups"):
+            with self.subTest(path=path):
+                status, payload = self.call("GET", "/api/repeaters/" + path)
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "GET"}))
+        status, payload = self.call("GET", "/api/repeaters/talkgroups?q=arizona&limit=50")
+        self.assertEqual((status, payload["path"]), (200, "/talkgroups?q=arizona&limit=50"))
+        for path in ("sources/save", "sources/update"):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/repeaters/" + path, {"id": "osm"}, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "POST"}))
+                request = FakeRepeaters.seen[-1]
+                self.assertEqual(json.loads(request["body"]), {"id": "osm"})
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_online_source_paths_need_admin(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/repeaters/sources")[0], 401)
+        self.assertEqual(self.call("GET", "/api/repeaters/talkgroups")[0], 401)
+        self.assertEqual(self.call("POST", "/api/repeaters/sources/update", {"id": "osm"})[0], 401)
+        self.assertEqual(self.call("POST", "/api/repeaters/sources/save", {"area": None})[0], 401)
+        self.assertEqual(FakeRepeaters.seen, [])
+
     def test_two_megabyte_file_is_forwarded(self):
         text = "Frequency,Call\n" + "146.520,N0CALL\n" * (2_000_000 // 15)
         status, payload = self.call("POST", "/api/repeaters/import", {"name": "Big", "text": text, "format": "auto"})
@@ -137,7 +162,9 @@ class RepeatersProxyTests(unittest.TestCase):
     def test_unlisted_paths_are_not_found(self):
         for path in ("/api/repeaters/", "/api/repeaters/x", "/api/repeaters/statusx", "/api/repeaters/status/",
                      "/api/repeaters/../sigint/status", "/api/repeaters/repeaters/1", "/api/repeaters/lists/1",
-                     "/api/repeaters/import/x", "/api/repeaters/repeaters/map/x", "/api/repeaters/freqman/x"):
+                     "/api/repeaters/import/x", "/api/repeaters/repeaters/map/x", "/api/repeaters/freqman/x",
+                     "/api/repeaters/sources/x", "/api/repeaters/sources/../status", "/api/repeaters/sourcesx",
+                     "/api/repeaters/talkgroups/1", "/api/repeaters/sources/update/osm", "/api/repeaters/fetch"):
             for method in ("GET", "POST"):
                 with self.subTest(method=method, path=path):
                     status, payload = self.call(method, path, {} if method == "POST" else None)
@@ -161,8 +188,17 @@ class RepeatersProxyTests(unittest.TestCase):
         self.assertEqual(FakeRepeaters.seen, [])
 
     def test_oversized_body_is_rejected(self):
-        status, payload = self.call("POST", "/api/repeaters/import", b"x" * (portal.REPEATERS_MAX_BODY + 1))
-        self.assertEqual((status, payload), (413, {"error": "That request is too large."}))
+        # The portal answers from Content-Length alone, so send only the headers: streaming the whole body races the
+        # portal closing the connection (a broken pipe on a busy machine).
+        connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", "/api/repeaters/import")
+        for name, value in (("Content-Type", "application/json"), ("Cookie", "preppercache_admin=abc"),
+                            ("Content-Length", str(portal.REPEATERS_MAX_BODY + 1))):
+            connection.putheader(name, value)
+        connection.endheaders()
+        response = connection.getresponse()
+        self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "That request is too large."}))
         self.assertEqual(FakeRepeaters.seen, [])
 
     def test_cross_origin_post_is_rejected(self):

@@ -634,7 +634,7 @@ SIGINT_DOWN_ERROR = "The PortaPack service is not running. Check the pipboy-sigi
 PROXY_CHUNK = 65536
 REPEATERS_PATH = re.compile(
     r"/api/repeaters/(status|lists|import/preview|import|lists/delete|repeaters|repeaters/map|repeaters/save"
-    r"|repeaters/delete|freqman)"
+    r"|repeaters/delete|freqman|sources|sources/save|sources/update|talkgroups)"
 )
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000

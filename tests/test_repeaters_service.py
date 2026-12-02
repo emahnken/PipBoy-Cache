@@ -6,12 +6,17 @@ import importlib.util
 import io
 import json
 import os
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sqlite3
 import stat
 import tempfile
 import threading
+import time
 import unittest
+from unittest.mock import patch
 from urllib import error, request
+from urllib.parse import parse_qs, urlsplit
 
 spec = importlib.util.spec_from_file_location('pipboy_repeaters', Path(__file__).resolve().parents[1] / 'app/pipboy_repeaters.py')
 rep = importlib.util.module_from_spec(spec)
@@ -430,6 +435,455 @@ class ApiTests(unittest.TestCase):
                     {'ids': 'all'}):
             with self.subTest(bad=str(bad)[:40]):
                 self.assertEqual(self.call('POST', '/freqman', bad)[0], 400)
+
+
+AREA = {'lat': 33.45, 'lon': -112.07, 'radius_km': 150, 'state': 'Arizona'}
+RECENT = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 3600))
+STALE = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - 200 * 86400))
+TAG = 'communication:amateur_radio:repeater'
+OVERPASS = {'version': 0.6, 'elements': [
+    {'type': 'node', 'id': 1, 'lat': 33.5, 'lon': -112.1, 'tags': {
+        TAG: 'yes', TAG + ':frequency_out': '146940000', TAG + ':shift': '-600000', TAG + ':ctcss': '162.2',
+        TAG + ':modulation': '11K2F3E', 'communication:amateur_radio:callsign': 'w7tst', 'name': 'Test Peak'}},
+    {'type': 'way', 'id': 2, 'center': {'lat': 33.6, 'lon': -111.9}, 'tags': {
+        TAG: 'W7WAY', TAG + ':frequency_out': '449.5', TAG + ':shift': '-5000000', TAG + ':dcs': '23',
+        TAG + ':modulation': '7K60FXE', 'addr:city': 'Sampleton'}},
+    {'type': 'relation', 'id': 3, 'center': {'lat': 33.4, 'lon': -112.0}, 'tags': {
+        TAG: 'yes', 'frequency': '1293000000', TAG + ':modulation': 'ATV;6K00F7W', 'callsign': 'K7REL'}},
+    {'type': 'node', 'id': 4, 'lat': 33.4, 'lon': -112.0, 'tags': {TAG: 'yes', 'name': 'No frequency'}},
+    {'type': 'node', 'id': 5, 'lat': 40.0, 'lon': -105.0, 'tags': {TAG + ':frequency_out': '147000000'}},
+    {'type': 'way', 'id': 6, 'tags': {TAG + ':frequency_out': '147000000'}},
+]}
+DEVICES = [
+    {'id': 310001, 'callsign': 'W7RPT Test-Net', 'hardware': 'RD982', 'tx': '446.3500', 'rx': '441.3500', 'colorcode': 1,
+     'lat': 33.49, 'lng': -111.64, 'city': 'Testville', 'last_seen': RECENT},
+    {'id': 310002, 'callsign': 'K7HOT', 'hardware': 'MMDVM_MMDVM_HS_Hat', 'tx': '438.8', 'rx': '433.8', 'colorcode': 1,
+     'lat': 33.45, 'lng': -112.05, 'city': 'Hotspot', 'last_seen': RECENT},
+    {'id': 310003, 'callsign': 'K7SPX', 'hardware': 'RD982', 'tx': '433.45', 'rx': '433.45', 'colorcode': 1,
+     'lat': 33.45, 'lng': -112.05, 'city': 'Simplex', 'last_seen': RECENT},
+    {'id': 310004, 'callsign': 'N7OLD', 'hardware': 'RD982', 'tx': '444.1', 'rx': '449.1', 'colorcode': 1,
+     'lat': 33.3, 'lng': -111.8, 'city': 'Stale', 'last_seen': STALE},
+    {'id': 310005, 'callsign': 'N7FAR', 'hardware': 'RD625', 'tx': '439.375', 'rx': '431.775', 'colorcode': 1,
+     'lat': 39.4, 'lng': 23.05, 'city': 'Far', 'last_seen': RECENT},
+    {'id': 310006, 'callsign': 'N7NOP', 'hardware': 'RD982', 'tx': '442.0', 'rx': '447.0', 'colorcode': 1,
+     'lat': None, 'lng': None, 'city': 'Nowhere', 'last_seen': RECENT},
+    {'id': 310007, 'callsign': '-', 'hardware': 'openSPOT4', 'tx': '442.5', 'rx': '447.5', 'colorcode': 99,
+     'lat': 33.4, 'lng': -112.0, 'city': 'Spot', 'last_seen': RECENT},
+]
+TALKGROUPS = {'1': 'Local', '3100': 'USA <b>Nation</b>', 'abc': 'Bad', '0': 'Zero', '100000000': 'Too big',
+              '91': 'W' * 80}
+RADIOID = {
+    1: {'count': 3, 'page': 1, 'pages': 2, 'results': [
+        {'callsign': 'W7RPT', 'city': 'Testville', 'state': 'Arizona', 'color_code': 1, 'frequency': '446.35000',
+         'offset': '-5.000', 'locator': 310001, 'ipsc_network': ' ' + 'N' * 50, 'status': 'on-air', 'details': 'Hi',
+         'talkgroups': [{'talkgroup': 3100, 'timeslot': 1}, {'talkgroup': 3100, 'timeslot': 1},
+                        {'talkgroup': '91', 'timeslot': 2}, {'talkgroup': 'x', 'timeslot': 1}]},
+        {'callsign': 'N7SPL', 'city': 'Sample', 'state': 'Arizona', 'color_code': 3, 'frequency': '445.8',
+         'offset': '0', 'locator': 'none', 'ipsc_network': 'Club', 'status': 'on-air', 'details': '',
+         'talkgroups': []}]},
+    2: {'count': 3, 'page': 2, 'pages': 2, 'results': [
+        {'callsign': 'K7GONE', 'city': 'Gone', 'state': 'Arizona', 'color_code': 1, 'frequency': '448.0',
+         'offset': '-5', 'locator': 310009, 'ipsc_network': 'X', 'status': 'off-air', 'talkgroups': []}]},
+}
+
+
+class OnlineParserTests(unittest.TestCase):
+    def test_overpass(self):
+        entries = rep.parse_overpass(OVERPASS, AREA)
+        self.assertEqual([e['notes'] for e in entries], ['OSM node/1', 'OSM way/2', 'OSM relation/3'])
+        node, way, relation = entries
+        self.assertEqual((node['output_mhz'], node['input_mhz'], node['tone_up'], node['mode'], node['callsign'],
+                          node['location'], node['lat'], node['access']),
+                         (146.94, 146.34, '162.2', 'FM', 'W7TST', 'Test Peak', 33.5, 'unknown'))
+        self.assertEqual((way['output_mhz'], way['input_mhz'], way['tone_up'], way['mode'], way['callsign'],
+                          way['location'], way['lat'], way['lon']),
+                         (449.5, 444.5, 'D023N', 'DMR', 'W7WAY', 'Sampleton', 33.6, -111.9))
+        self.assertEqual((relation['output_mhz'], relation['input_mhz'], relation['mode'], relation['callsign']),
+                         (1293.0, None, 'DSTAR', 'K7REL'))
+        self.assertRaises(ValueError, rep.parse_overpass, {'remark': 'x'}, AREA)
+        self.assertRaises(ValueError, rep.parse_overpass, [], AREA)
+
+    def test_overpass_values(self):
+        for text, want in (('11K2F3E', 'FM'), ('16K0F3E', 'FM'), ('7K60FXE', 'DMR'), ('7K60FXD', 'DMR'),
+                           ('6K00F7W', 'DSTAR'), ('9K36F7W', 'FUSION'), ('8K10F1E', 'P25'), ('4K00F1E', 'NXDN'),
+                           ('8K30F1E', 'NXDN'), ('XYZ;7K60FXE;11K2F3E', 'DMR'), ('YSF', 'FUSION'), ('', 'FM'),
+                           ('nonsense', 'FM')):
+            with self.subTest(text=text):
+                self.assertEqual(rep.warc_mode(text), want)
+        self.assertAlmostEqual(rep.osm_shift('-600000'), -0.6)
+        self.assertAlmostEqual(rep.osm_shift('+5000000'), 5.0)
+        self.assertAlmostEqual(rep.osm_shift('-0.6'), -0.6)
+        self.assertIsNone(rep.osm_shift('0'))
+        self.assertIsNone(rep.osm_shift('up'))
+        query = rep.overpass_query(AREA)
+        self.assertTrue(query.startswith('[out:json][timeout:60];(nwr["%s"](' % TAG))
+        self.assertTrue(query.endswith(');out center tags;'))
+        south, west, north, east = rep.area_box(AREA)
+        for lat, lon in ((south, AREA['lon']), (north, AREA['lon'])):
+            self.assertAlmostEqual(rep.distance_km(AREA['lat'], AREA['lon'], lat, lon), 150, places=0)
+        self.assertGreaterEqual(rep.distance_km(AREA['lat'], AREA['lon'], AREA['lat'], east), 149.5)
+        self.assertLess(west, AREA['lon'] - 1.5)
+        self.assertEqual(rep.area_box({'lat': 89.5, 'lon': 0, 'radius_km': 300})[1::2], (-180.0, 180.0))
+
+    def test_brandmeister_devices(self):
+        entries = rep.parse_brandmeister_devices(DEVICES, AREA)
+        self.assertEqual([e['dmr_id'] for e in entries], [310001])
+        one = entries[0]
+        self.assertEqual((one['output_mhz'], one['input_mhz'], one['mode'], one['color_code'], one['callsign'],
+                          one['location'], one['network'], one['lat'], one['lon'], one['access']),
+                         (446.35, 441.35, 'DMR', 1, 'W7RPT', 'Testville', 'BrandMeister', 33.49, -111.64, 'unknown'))
+        self.assertEqual(one['notes'], 'Last seen %s UTC' % RECENT)
+        odd = dict(DEVICES[0], hardware='RD982', callsign='-', colorcode=99, id=310010)
+        entry = rep.parse_brandmeister_devices([odd], AREA)[0]
+        self.assertEqual((entry['callsign'], entry['color_code']), (None, None))
+        self.assertRaises(ValueError, rep.parse_brandmeister_devices, {'devices': []}, AREA)
+
+    def test_brandmeister_talkgroups(self):
+        found = rep.parse_brandmeister_talkgroups(TALKGROUPS)
+        self.assertEqual(sorted(found), [1, 91, 3100])
+        self.assertEqual((found[3100], len(found[91])), ('USA Nation', 60))
+        self.assertRaises(ValueError, rep.parse_brandmeister_talkgroups, [])
+
+    def test_radioid(self):
+        entries, pages = rep.parse_radioid_page(RADIOID[1])
+        self.assertEqual(pages, 2)
+        first, second = entries
+        self.assertEqual((first['output_mhz'], first['input_mhz'], first['mode'], first['color_code'], first['callsign'],
+                          first['location'], first['dmr_id'], first['network'], first['notes'], first['lat']),
+                         (446.35, 441.35, 'DMR', 1, 'W7RPT', 'Testville, Arizona', 310001, 'N' * 40, 'Hi', None))
+        self.assertEqual(json.loads(first['talkgroups']), [{'tg': 3100, 'slot': 1}, {'tg': 91, 'slot': 2}])
+        self.assertEqual((second['input_mhz'], second['dmr_id'], second['talkgroups'], second['notes']),
+                         (None, None, None, None))
+        self.assertEqual(rep.parse_radioid_page(RADIOID[2]), ([], 2))
+        self.assertRaises(ValueError, rep.parse_radioid_page, {'error': 'x'})
+        many = [{'talkgroup': n, 'timeslot': 1} for n in range(1, 100)]
+        self.assertEqual(len(rep.clean_talkgroups(many)), 64)
+
+    def test_dmr_id_merge_rule(self):
+        a = {'output_mhz': 446.35, 'callsign': None, 'lat': None, 'lon': None, 'dmr_id': 310001}
+        b = {'output_mhz': 446.3503, 'callsign': 'W7RPT', 'lat': 33.0, 'lon': -112.0, 'dmr_id': 310001}
+        self.assertTrue(rep.same_repeater(a, b))
+        self.assertFalse(rep.same_repeater(a, dict(b, dmr_id=310002)))
+        self.assertFalse(rep.same_repeater(a, dict(b, output_mhz=446.36)))
+
+
+PHASE1_SCHEMA = '''
+CREATE TABLE lists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, credit TEXT NOT NULL DEFAULT '',
+    format TEXT NOT NULL, imported_at INTEGER NOT NULL, entries INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE repeaters (id INTEGER PRIMARY KEY AUTOINCREMENT, list_id INTEGER, callsign TEXT, location TEXT,
+    output_mhz REAL NOT NULL, input_mhz REAL, tone_up TEXT, tone_down TEXT, mode TEXT NOT NULL, color_code INTEGER,
+    access TEXT NOT NULL, lat REAL, lon REAL, notes TEXT, updated_at REAL NOT NULL);
+INSERT INTO lists VALUES (1, 'Old', 'Old credit', 'generic', 1700000000, 1);
+INSERT INTO repeaters (list_id, callsign, location, output_mhz, input_mhz, mode, access, lat, lon, updated_at)
+    VALUES (1, 'N0OLD', 'Oldtown', 146.94, 146.34, 'FM', 'open', 40.0, -105.0, 1700000000);
+'''
+
+
+class SchemaUpgradeTests(unittest.TestCase):
+    def test_phase1_database_keeps_working(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp) / 'repeaters'
+            folder.mkdir(mode=0o700)
+            db = sqlite3.connect(str(folder / 'repeaters.db'))
+            db.executescript(PHASE1_SCHEMA)
+            db.close()
+            for _ in range(2):  # opening twice must not add the columns again
+                store = rep.RepeaterStore(tmp)
+                reps = store.search({})['repeaters']
+                self.assertEqual([(r['callsign'], r['dmr_id'], r['network'], r['talkgroups']) for r in reps],
+                                 [('N0OLD', None, None, [])])
+                self.assertEqual([s['id'] for s in store.sources()['sources']], ['osm', 'brandmeister', 'radioid'])
+                store.close()
+            db = sqlite3.connect(str(folder / 'repeaters.db'))
+            columns = [row[1] for row in db.execute('PRAGMA table_info(repeaters)')]
+            db.close()
+            self.assertEqual(columns[-3:], ['dmr_id', 'network', 'talkgroups'])
+
+
+class SourcesApiTests(unittest.TestCase):
+    def setUp(self):
+        self.api = Api(self)
+
+    def call(self, *args, **kwargs):
+        return self.api.call(*args, **kwargs)
+
+    def test_defaults(self):
+        status, payload = self.call('GET', '/sources')
+        self.assertEqual(status, 200)
+        self.assertIsNone(payload['area'])
+        self.assertEqual(len(payload['states']), 51)
+        self.assertIn('District of Columbia', payload['states'])
+        self.assertEqual(payload['talkgroups'], 0)
+        got = [(s['id'], s['name'], s['credit'], s['enabled'], s['schedule'], s['state'], s['list_id'])
+               for s in payload['sources']]
+        self.assertEqual(got, [('osm', 'OpenStreetMap', '© OpenStreetMap contributors (ODbL)', True, 'manual', 'idle', None),
+                               ('brandmeister', 'BrandMeister', 'DMR data: BrandMeister network', False, 'manual', 'idle',
+                                None),
+                               ('radioid', 'RadioID.net', 'DMR data: RadioID.net', False, 'manual', 'idle', None)])
+        for key in ('last_attempt', 'last_success', 'last_count', 'message'):
+            self.assertIn(key, payload['sources'][0])
+
+    def test_save_validation(self):
+        for bad in ({'area': {'lat': 95, 'lon': 0}}, {'area': {'lat': 30, 'lon': 181}},
+                    {'area': {'lat': 30, 'lon': 0, 'radius_km': 5}}, {'area': {'lat': 30, 'lon': 0, 'radius_km': 501}},
+                    {'area': {'lat': 30, 'lon': 0, 'state': 'Atlantis'}}, {'area': 'here'},
+                    {'sources': [{'id': 'nope'}]}, {'sources': [{'id': 'osm', 'schedule': 'hourly'}]},
+                    {'sources': [{'id': 'osm', 'enabled': 'yes'}]}, {'sources': 'osm'}):
+            with self.subTest(bad=bad):
+                status, payload = self.call('POST', '/sources/save', bad)
+                self.assertEqual(status, 400)
+                self.assertTrue(payload['error'].endswith('.'))
+        self.assertIn('latitude', self.call('POST', '/sources/save', {'area': {'lat': 95, 'lon': 0}})[1]['error'])
+        self.assertIsNone(self.call('GET', '/sources')[1]['area'])
+        status, payload = self.call('POST', '/sources/save', {'area': {'lat': 33.45, 'lon': -112.07, 'state': ''},
+                                                               'sources': [{'id': 'radioid', 'enabled': True,
+                                                                            'schedule': 'daily'}]})
+        self.assertEqual(status, 200)
+        self.assertEqual(payload['area'], {'lat': 33.45, 'lon': -112.07, 'radius_km': 150, 'state': ''})
+        radioid = payload['sources'][2]
+        self.assertEqual((radioid['enabled'], radioid['schedule']), (True, 'daily'))
+
+    def test_update_requests(self):
+        folder = Path(self.api.tmp.name) / 'repeaters' / 'fetch-requests'
+        self.assertEqual(self.call('POST', '/sources/update', {'id': 'osm'}), (400, {'error': 'Set the area first.'}))
+        self.call('POST', '/sources/save', {'area': dict(AREA, state='')})
+        self.assertEqual(self.call('POST', '/sources/update', {'id': 'brandmeister'}),
+                         (400, {'error': 'Turn this source on first.'}))
+        self.call('POST', '/sources/save', {'sources': [{'id': 'radioid', 'enabled': True}]})
+        self.assertEqual(self.call('POST', '/sources/update', {'id': 'radioid'}),
+                         (400, {'error': 'Choose a state for RadioID.net in the area settings.'}))
+        self.assertEqual(self.call('POST', '/sources/update', {'id': '../x'})[0], 400)
+        self.assertFalse(folder.exists())
+        status, payload = self.call('POST', '/sources/update', {'id': 'osm'})
+        self.assertEqual((status, payload['source']['id'], payload['source']['state']), (200, 'osm', 'queued'))
+        self.assertEqual(os.listdir(folder), ['osm'])
+        self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((folder / 'osm').stat().st_mode), 0o600)
+        self.assertEqual((folder / 'osm').stat().st_size, 0)
+        self.assertEqual(self.call('POST', '/sources/update', {'id': 'osm'}), (200, payload))
+
+    def test_talkgroups_and_dmr_fields(self):
+        store = self.api.store
+        store.replace_source('brandmeister', rep.parse_brandmeister_devices(DEVICES, AREA),
+                             rep.parse_brandmeister_talkgroups(TALKGROUPS))
+        store.replace_source('radioid', rep.parse_radioid_page(RADIOID[1])[0])
+        status, payload = self.call('GET', '/talkgroups')
+        self.assertEqual((status, [t['id'] for t in payload['talkgroups']], payload['total']), (200, [1, 91, 3100], 3))
+        self.assertEqual([t['id'] for t in self.call('GET', '/talkgroups?q=nation')[1]['talkgroups']], [3100])
+        self.assertEqual([t['id'] for t in self.call('GET', '/talkgroups?q=9')[1]['talkgroups']], [91])
+        self.assertEqual(len(self.call('GET', '/talkgroups?limit=1')[1]['talkgroups']), 1)
+        for bad in ('?limit=0', '?limit=5001', '?limit=x', '?q=' + 'x' * 81):
+            self.assertEqual(self.call('GET', '/talkgroups' + bad)[0], 400)
+        reps = self.call('GET', '/repeaters?mode=DMR')[1]['repeaters']
+        merged = [r for r in reps if r['dmr_id'] == 310001]
+        self.assertEqual(len(merged), 1)
+        merged = merged[0]
+        self.assertEqual((merged['lat'], merged['network'], merged['talkgroups'], len(merged['ids'])),
+                         (33.49, 'BrandMeister', [{'tg': 3100, 'slot': 1}, {'tg': 91, 'slot': 2}], 2))
+        self.assertEqual([s['name'] for s in merged['sources']], ['BrandMeister', 'RadioID.net'])
+        feature = self.call('GET', '/repeaters/map')[1]['features'][0]
+        self.assertEqual((feature['properties']['dmr_id'], feature['properties']['network']), (310001, 'BrandMeister'))
+        self.assertEqual(feature['properties']['talkgroups'], merged['talkgroups'])
+        status, payload = self.call('POST', '/repeaters/save', {'output_mhz': 445.1, 'mode': 'DMR', 'dmr_id': '3109999',
+                                                                 'network': 'Local'})
+        self.assertEqual((status, payload['repeater']['dmr_id'], payload['repeater']['network'],
+                          payload['repeater']['talkgroups']), (200, 3109999, 'Local', []))
+        for bad in ({'dmr_id': 0}, {'dmr_id': 100000000}, {'dmr_id': 'x'}, {'dmr_id': True}, {'network': 'N' * 41}):
+            with self.subTest(bad=bad):
+                self.assertEqual(self.call('POST', '/repeaters/save', dict({'output_mhz': 445.2}, **bad))[0], 400)
+        radioid_id = merged['ids'][1]
+        status, payload = self.call('POST', '/repeaters/save', {'id': radioid_id, 'notes': 'Edited'})
+        self.assertEqual(payload['repeater']['talkgroups'], merged['talkgroups'], 'edits keep imported talkgroups')
+        lists = self.call('GET', '/lists')[1]['lists']
+        self.assertEqual(sorted(l['format'] for l in lists), ['brandmeister', 'radioid'])
+
+    def test_cache_sees_other_process_commits(self):
+        self.assertEqual(self.call('GET', '/status')[1]['repeaters'], 0)
+        other = rep.RepeaterStore(self.api.tmp.name)
+        self.addCleanup(other.close)
+        other.replace_source('radioid', rep.parse_radioid_page(RADIOID[1])[0])
+        self.assertEqual(self.call('GET', '/status')[1]['repeaters'], 2)
+
+
+class FakeUpstream(BaseHTTPRequestHandler):
+    mode = {}
+    seen = []
+
+    def log_message(self, *args):
+        pass
+
+    def send_json(self, code, payload=None, raw=None, length=True):
+        body = raw if raw is not None else json.dumps(payload).encode()
+        self.send_response(code)
+        self.send_header('Content-Type', 'application/json')
+        if length:
+            self.send_header('Content-Length', str(len(body)))
+        else:
+            self.close_connection = True
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except ConnectionError:
+            pass  # the client stopped reading at its size limit
+
+    def do_POST(self):
+        self.body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        self.do_GET()
+
+    def do_GET(self):
+        url = urlsplit(self.path)
+        FakeUpstream.seen.append((self.command, url.path, url.query, self.headers.get('User-Agent'),
+                                  getattr(self, 'body', b'')))
+        failing = FakeUpstream.mode.get('fail', {}).get(url.path)
+        if failing:
+            code, count = failing
+            if count:
+                FakeUpstream.mode['fail'][url.path] = (code, count - 1)
+                return self.send_json(code, raw=b'busy')
+        if url.path == '/overpass':
+            return self.send_json(200, OVERPASS)
+        if url.path == '/bm/device':
+            if FakeUpstream.mode.get('garbage'):
+                return self.send_json(200, raw=b'<html>')
+            return self.send_json(200, DEVICES)
+        if url.path == '/bm/talkgroup':
+            return self.send_json(200, TALKGROUPS)
+        if url.path == '/radioid/':
+            query = parse_qs(url.query)
+            if query.get('state') != ['Arizona']:
+                return self.send_json(400, {'error': 'state'})
+            return self.send_json(200, RADIOID[int(query.get('page', ['1'])[0])])
+        if url.path == '/big':
+            return self.send_json(200, raw=b'[' + b' ' * (11 * 1024 * 1024) + b']', length=False)
+        self.send_json(404, {'error': 'no'})
+
+
+class FetchTests(unittest.TestCase):
+    def setUp(self):
+        FakeUpstream.mode = {}
+        FakeUpstream.seen = []
+        self.upstream = ThreadingHTTPServer(('127.0.0.1', 0), FakeUpstream)
+        threading.Thread(target=self.upstream.serve_forever, daemon=True).start()
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+        self.base = 'http://127.0.0.1:%d' % self.upstream.server_address[1]
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        store = rep.RepeaterStore(self.tmp.name)
+        store.save_sources({'area': AREA, 'sources': [{'id': 'brandmeister', 'enabled': True},
+                                                      {'id': 'radioid', 'enabled': True}]})
+        store.close()
+
+    def fetch(self, *args, **urls):
+        argv = ['fetch', '--data-dir', self.tmp.name, '--retry-delay', '0.01', '--timeout', '5',
+                '--overpass-url', urls.get('osm', self.base + '/overpass'),
+                '--brandmeister-url', urls.get('bm', self.base + '/bm'),
+                '--radioid-url', urls.get('radioid', self.base + '/radioid/')] + list(args)
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(rep.main(argv), 0)
+        return out.getvalue()
+
+    def store(self):
+        store = rep.RepeaterStore(self.tmp.name)
+        self.addCleanup(store.close)
+        return store
+
+    def source(self, source_id):
+        return next(s for s in self.store().sources()['sources'] if s['id'] == source_id)
+
+    def test_all_sources(self):
+        out = self.fetch('--source', 'osm', '--source', 'brandmeister', '--source', 'radioid')
+        self.assertIn('OpenStreetMap: Updated 3 repeaters.', out)
+        self.assertIn('BrandMeister: Updated 1 repeater and 3 talkgroups.', out)
+        self.assertIn('RadioID.net: Updated 2 repeaters.', out)
+        osm = self.source('osm')
+        self.assertEqual((osm['state'], osm['last_count'], osm['message']), ('ok', 3, 'Updated 3 repeaters.'))
+        self.assertIsNotNone(osm['last_success'])
+        self.assertTrue(all(seen[3] == 'PipBoy-Cache repeater importer (personal offline map)'
+                            for seen in FakeUpstream.seen))
+        overpass = [s for s in FakeUpstream.seen if s[1] == '/overpass'][0]
+        self.assertEqual(overpass[0], 'POST')
+        self.assertIn('out center tags', parse_qs(overpass[4].decode())['data'][0])
+        pages = [s[2] for s in FakeUpstream.seen if s[1] == '/radioid/']
+        self.assertEqual(pages, ['state=Arizona', 'state=Arizona&page=2'])
+        store = self.store()
+        self.assertEqual(store.sources()['talkgroups'], 3)
+        merged = [r for r in store.search({})['repeaters'] if r['dmr_id'] == 310001]
+        self.assertEqual(len(merged), 1)
+        self.fetch('--source', 'osm')
+        self.assertEqual(len([l for l in self.store().lists()['lists'] if l['format'] == 'osm']), 1)
+
+    def test_failures_keep_last_good_copy(self):
+        self.fetch('--source', 'brandmeister')
+        before = self.store().search({})['total']
+        cases = (({'fail': {'/bm/device': (503, 3)}}, {}, 'The site is busy. Try again later.'),
+                 ({'fail': {'/bm/talkgroup': (404, 1)}}, {}, 'The site sent data PipBoy-Cache could not read.'),
+                 ({'garbage': True}, {}, 'The site sent data PipBoy-Cache could not read.'),
+                 ({}, {'bm': 'http://127.0.0.1:1/bm'}, 'No internet connection, or the site could not be reached.'))
+        for mode, urls, message in cases:
+            with self.subTest(message=message, mode=mode):
+                FakeUpstream.mode = mode
+                self.fetch('--source', 'brandmeister', **urls)
+                bm = self.source('brandmeister')
+                self.assertEqual((bm['state'], bm['message'], bm['last_count']), ('error', message, 1))
+                self.assertEqual(self.store().search({})['total'], before)
+                self.assertEqual(self.store().sources()['talkgroups'], 3)
+
+    def test_retries_then_succeeds(self):
+        FakeUpstream.mode = {'fail': {'/overpass': (504, 2)}}
+        self.fetch('--source', 'osm')
+        self.assertEqual(len([s for s in FakeUpstream.seen if s[1] == '/overpass']), 3)
+        self.assertEqual(self.source('osm')['state'], 'ok')
+        downloader = rep.Downloader(5, 0)
+        with self.assertRaises(rep.FetchError) as caught:
+            downloader.get(self.base + '/big')
+        self.assertEqual(caught.exception.message, 'The download was larger than expected.')
+        with self.assertRaises(rep.FetchError):
+            downloader.get('file:///etc/passwd')
+
+    def test_bad_urls_and_arguments(self):
+        with patch.dict(os.environ, {'PIPBOY_REPEATERS_RADIOID_URL': 'file:///etc'}):
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(rep.main(['fetch', '--data-dir', self.tmp.name, '--source', 'radioid']), 0)
+        self.assertEqual(self.source('radioid')['state'], 'error')
+        with contextlib.redirect_stderr(io.StringIO()):
+            for argv in (['--source', 'nope'], ['--overpass-url', 'ftp://x/'], ['--timeout', '0']):
+                with self.subTest(argv=argv), self.assertRaises(SystemExit) as caught:
+                    rep.main(['fetch', '--data-dir', self.tmp.name] + argv)
+                self.assertEqual(caught.exception.code, 2)
+
+    def test_area_rules_in_fetcher(self):
+        store = self.store()
+        store.save_sources({'area': dict(AREA, state=''), 'sources': [{'id': 'brandmeister', 'enabled': False}]})
+        self.fetch('--source', 'radioid', '--source', 'brandmeister')
+        self.assertEqual(self.source('radioid')['message'], 'Choose a state for RadioID.net in the area settings.')
+        self.assertEqual(self.source('brandmeister')['message'], 'Turn this source on first.')
+        self.assertEqual(FakeUpstream.seen, [])
+
+    def test_requested(self):
+        store = self.store()
+        store.request_update({'id': 'osm'})
+        store.request_update({'id': 'radioid'})
+        folder = Path(self.tmp.name) / 'repeaters' / 'fetch-requests'
+        (folder / 'stray').write_text('')
+        self.assertEqual(self.source('osm')['state'], 'queued')
+        self.fetch('--requested')
+        self.assertEqual(os.listdir(folder), [])
+        self.assertEqual({s[1] for s in FakeUpstream.seen}, {'/overpass', '/radioid/'})
+        self.assertEqual((self.source('osm')['state'], self.source('radioid')['state']), ('ok', 'ok'))
+        self.assertIn('Nothing to update.', self.fetch('--requested'))
+
+    def test_due(self):
+        store = self.store()
+        store.save_sources({'sources': [{'id': 'osm', 'schedule': 'daily'}, {'id': 'radioid', 'schedule': 'daily'}]})
+        self.assertEqual(rep.due_sources(store), {'osm', 'radioid'})
+        store.source_state('osm', last_attempt=time.time() - 3600)
+        store.source_state('radioid', last_attempt=time.time() - 23 * 3600 - 5)
+        store.source_state('brandmeister', last_attempt=None)
+        self.assertEqual(rep.due_sources(store), {'radioid'})
+        self.fetch('--due')
+        self.assertEqual({s[1] for s in FakeUpstream.seen}, {'/radioid/'})
+        self.assertEqual(rep.due_sources(self.store()), set())
 
 
 class MainTests(unittest.TestCase):

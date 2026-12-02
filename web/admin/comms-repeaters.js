@@ -16,6 +16,10 @@
     tone_down: "Tone (repeater sends)", callsign: "Call sign", location: "Location", lat: "Latitude", lon: "Longitude", mode: "Mode",
     color_code: "Color code", access: "Access", notes: "Notes"
   };
+  const POLL_MS = 3000;
+  const TALKGROUP_LIMIT = 200;
+  const DEFAULT_RADIUS_KM = 150;
+  const SCHEDULES = [["manual", "Only when I click Update"], ["daily", "Once a day"]];
   const STYLE = `
     #comms-repeaters-root [hidden] { display: none !important; }
     #comms-repeaters-root h3 { margin: 16px 0 4px; }
@@ -45,6 +49,15 @@
     #comms-repeaters-root tr.rp-edit-row .rp-editor { position: sticky; left: 0; max-width: min(100%, calc(100vw - 64px)); margin: 0; }
     #comms-repeaters-root .rp-skipped { max-height: 240px; margin: 8px 0; padding-left: 20px; overflow-y: auto; }
     #comms-repeaters-root .rp-check { display: inline-flex; align-items: center; gap: 8px; margin: 12px 0; cursor: pointer; }
+    #comms-repeaters-root .rp-source { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border); }
+    #comms-repeaters-root .rp-source-info { flex: 1 1 240px; min-width: 0; }
+    #comms-repeaters-root .rp-source-info p { margin: 4px 0 0; }
+    #comms-repeaters-root .rp-source-controls { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; max-width: 100%; }
+    #comms-repeaters-root .rp-source-controls select { max-width: 100%; }
+    #comms-repeaters-root .rp-source-controls .rp-check { margin: 0; }
+    #comms-repeaters-root .rp-source > .status { flex: 1 1 100%; margin: 0; }
+    #comms-repeaters-root .rp-source > .status:empty { display: none; }
+    #comms-repeaters-root details summary { margin-top: 16px; cursor: pointer; }
   `;
 
   let built = false;
@@ -63,6 +76,16 @@
   let focusDone = true;
   let editingId = null;
   const selected = new Map();
+  let sourcesData = null;
+  let sourcesSeq = 0;
+  let pollTimer = null;
+  let busySources = new Set();
+  let areaDirty = false;
+  let talkgroupCount = 0;
+  let talkgroupsLoaded = false;
+  let talkgroupTimer = null;
+  let talkgroupSeq = 0;
+  const sourceRows = new Map();
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -105,6 +128,9 @@
   }
   function modeText(entry) {
     const mode = MODE_NAMES[entry.mode] || entry.mode || "";
+    if (entry.mode === "DMR") {
+      return [mode, known(entry.color_code) ? "CC" + entry.color_code : "", entry.network || ""].filter(Boolean).join(" · ");
+    }
     return mode + (known(entry.color_code) ? " CC" + entry.color_code : "");
   }
   function accessText(value) {
@@ -150,7 +176,7 @@
       listsStatus: make("p", { className: "status", role: "status" }),
       filterMode: make("select", { id: id("filter-mode") }, [option("", "All"), option("analog", "Analog"), option("digital", "Digital")]),
       filterBand: make("select", { id: id("filter-band") }, [option("", "All bands"), ...BANDS.map(([value, text]) => option(value, text))]),
-      filterText: make("input", { id: id("filter-text"), type: "search", autocomplete: "off", placeholder: "Call sign, location or notes" }),
+      filterText: make("input", { id: id("filter-text"), type: "text", autocomplete: "off", placeholder: "Call sign, location or notes" }),
       addButton: make("button", { className: "button", type: "button", text: "Add repeater" }),
       addBox: make("div", { hidden: true }),
       tableSummary: make("p", { "aria-live": "polite" }),
@@ -161,7 +187,21 @@
       saveButton: make("button", { className: "button", type: "submit", text: "Save to PortaPack" }),
       clearButton: make("button", { className: "button", type: "button", text: "Clear checks" }),
       selectedCount: make("p", { "aria-live": "polite" }),
-      saveStatus: make("p", { className: "status", role: "status" })
+      saveStatus: make("p", { className: "status", role: "status" }),
+      areaLat: make("input", { id: id("area-lat"), type: "text", inputmode: "decimal", autocomplete: "off", spellcheck: "false", placeholder: "33.4484" }),
+      areaLon: make("input", { id: id("area-lon"), type: "text", inputmode: "decimal", autocomplete: "off", spellcheck: "false", placeholder: "-112.0740" }),
+      areaRadius: make("input", { id: id("area-radius"), type: "number", min: "10", max: "500", step: "1", inputmode: "numeric", value: String(DEFAULT_RADIUS_KM) }),
+      areaState: make("select", { id: id("area-state") }, [option("", "None")]),
+      locateButton: make("button", { className: "button", type: "button", text: "Use this device's location" }),
+      areaSave: make("button", { className: "button", type: "submit", text: "Save area" }),
+      areaStatus: make("p", { className: "status", role: "status" }),
+      sourcesBox: make("div"),
+      sourcesStatus: make("p", { className: "status", role: "status" }),
+      talkgroups: make("details", { hidden: true }),
+      talkgroupSummary: make("summary", { text: "BrandMeister talkgroups (0)" }),
+      talkgroupSearch: make("input", { id: id("talkgroup-search"), type: "text", autocomplete: "off", placeholder: "Talkgroup number or name" }),
+      talkgroupBody: make("tbody"),
+      talkgroupStatus: make("p", { className: "status", role: "status" })
     };
 
     ui.importForm = make("form", { className: "rp-form" }, [
@@ -194,6 +234,30 @@
       ui.skipped
     );
 
+    ui.areaForm = make("form", { className: "rp-form" }, [
+      make("h3", { text: "Area" }),
+      make("p", { className: "muted", text: "OpenStreetMap and BrandMeister repeaters within the radius of this point are fetched. RadioID.net lists repeaters by state." }),
+      make("div", { className: "rp-grid" }, [
+        make("div", {}, field(id("area-lat"), "Latitude", ui.areaLat)),
+        make("div", {}, field(id("area-lon"), "Longitude", ui.areaLon)),
+        make("div", {}, field(id("area-radius"), "Radius (km, 10-500)", ui.areaRadius)),
+        make("div", {}, field(id("area-state"), "State (for RadioID.net)", ui.areaState))
+      ]),
+      make("div", { className: "actions" }, [ui.locateButton, ui.areaSave]),
+      ui.areaStatus
+    ]);
+    ui.talkgroups.append(
+      ui.talkgroupSummary,
+      make("div", { className: "rp-form" }, field(id("talkgroup-search"), "Search talkgroups", ui.talkgroupSearch)),
+      ui.talkgroupStatus,
+      make("div", { className: "rp-table-wrap" }, [
+        make("table", {}, [
+          make("thead", {}, [make("tr", {}, ["ID", "Name"].map(text => make("th", { scope: "col", text })))]),
+          ui.talkgroupBody
+        ])
+      ])
+    );
+
     ui.filtersForm = make("form", { className: "rp-form rp-filters", role: "search", "aria-label": "Filter repeaters" }, [
       make("div", {}, field(id("filter-mode"), "Mode", ui.filterMode)),
       make("div", {}, field(id("filter-band"), "Band", ui.filterBand)),
@@ -211,6 +275,16 @@
         make("h2", { text: "Import a list" }),
         make("p", { className: "muted", text: "CHIRP files are detected automatically. Other CSV files need a header row; columns are matched by name." }),
         ui.importForm
+      ]),
+      make("section", { className: "card" }, [
+        make("h2", { text: "Online sources" }),
+        make("p", { className: "rp-notice", text: "OpenStreetMap is open data (ODbL). BrandMeister and RadioID.net are free public lists without published reuse terms: keep their data on this server for your own use." }),
+        make("p", { className: "muted", text: "Updates need internet access. The map keeps the last good copy offline." }),
+        ui.areaForm,
+        make("h3", { text: "Sources" }),
+        ui.sourcesBox,
+        ui.sourcesStatus,
+        ui.talkgroups
       ]),
       make("section", { className: "card" }, [
         make("h2", { text: "Lists" }),
@@ -285,6 +359,19 @@
       updateSelected();
     });
     ui.saveForm.addEventListener("submit", saveToPortaPack);
+    for (const input of [ui.areaLat, ui.areaLon, ui.areaRadius, ui.areaState]) {
+      input.addEventListener("input", () => { areaDirty = true; });
+      input.addEventListener("change", () => { areaDirty = true; });
+    }
+    ui.locateButton.addEventListener("click", useDeviceLocation);
+    ui.areaForm.addEventListener("submit", saveArea);
+    ui.talkgroups.addEventListener("toggle", () => {
+      if (ui.talkgroups.open && !talkgroupsLoaded) loadTalkgroups();
+    });
+    ui.talkgroupSearch.addEventListener("input", () => {
+      clearTimeout(talkgroupTimer);
+      talkgroupTimer = setTimeout(() => loadTalkgroups(), SEARCH_MS);
+    });
     updateSelected();
   }
 
@@ -333,7 +420,7 @@
       await loadStatus();
       hideNotice();
       setPageError("");
-      await Promise.all([loadLists(), loadRepeaters()]);
+      await Promise.all([loadLists(), loadRepeaters(), loadSources()]);
     } catch (error) {
       if (!error.access) setPageError(error.message);
     }
@@ -394,6 +481,273 @@
     } catch (error) {
       button.disabled = false;
       if (!error.access) ui.listsStatus.textContent = error.message;
+    }
+  }
+
+  // Online sources
+
+  function sourceBusy(source) {
+    return source?.state === "queued" || source?.state === "running";
+  }
+  function sourceStatusText(source) {
+    if (source.state === "queued") return "Queued";
+    if (source.state === "running") return "Updating...";
+    if (source.state === "error") return source.message || "The last update failed.";
+    const date = new Date(Number(source.last_success) * 1000);
+    if (known(source.last_success) && !Number.isNaN(date.getTime())) {
+      return "Updated " + date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" }) + ": " +
+        plural(Number(source.last_count) || 0, "repeater", "repeaters");
+    }
+    return "Never updated";
+  }
+  async function loadSources() {
+    const sequence = ++sourcesSeq;
+    try {
+      const data = await request("/api/repeaters/sources");
+      if (sequence === sourcesSeq) {
+        ui.sourcesStatus.textContent = "";
+        renderSources(data);
+      }
+      return true;
+    } catch (error) {
+      if (sequence === sourcesSeq && !error.access) ui.sourcesStatus.textContent = error.message;
+      return !!error.access;
+    }
+  }
+  function schedulePoll() {
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    if (active && busySources.size) pollTimer = setTimeout(pollSources, POLL_MS);
+  }
+  async function pollSources() {
+    pollTimer = null;
+    if (!active) return;
+    const ok = await loadSources();
+    // A failed poll keeps polling while a source was still busy.
+    if (!ok && !pollTimer) schedulePoll();
+  }
+  function fillArea(area) {
+    ui.areaLat.value = area && known(area.lat) ? String(area.lat) : "";
+    ui.areaLon.value = area && known(area.lon) ? String(area.lon) : "";
+    ui.areaRadius.value = area && known(area.radius_km) ? String(area.radius_km) : String(DEFAULT_RADIUS_KM);
+    const state = area?.state || "";
+    ui.areaState.value = [...ui.areaState.options].some(item => item.value === state) ? state : "";
+  }
+  function renderSources(data) {
+    sourcesData = data || {};
+    const states = Array.isArray(sourcesData.states) ? sourcesData.states.map(String) : [];
+    const previous = ui.areaState.value;
+    ui.areaState.replaceChildren(option("", "None"), ...states.map(name => option(name, name)));
+    ui.areaState.value = states.includes(previous) ? previous : "";
+    if (!areaDirty) fillArea(sourcesData.area);
+
+    const items = Array.isArray(sourcesData.sources) ? sourcesData.sources.filter(source => source && source.id) : [];
+    const ids = new Set(items.map(source => String(source.id)));
+    for (const [key, parts] of sourceRows) {
+      if (!ids.has(key)) { parts.row.remove(); sourceRows.delete(key); }
+    }
+    items.forEach((source, index) => {
+      const parts = renderSource(source);
+      // Move rows only when the order changed, so a focused control keeps its focus.
+      if (ui.sourcesBox.children[index] !== parts.row) ui.sourcesBox.insertBefore(parts.row, ui.sourcesBox.children[index] || null);
+    });
+    if (!items.length) ui.sourcesStatus.textContent = "No online sources are available.";
+
+    const count = Number(sourcesData.talkgroups) || 0;
+    ui.talkgroups.hidden = count <= 0;
+    ui.talkgroupSummary.textContent = "BrandMeister talkgroups (" + count.toLocaleString("en-US") + ")";
+    if (count !== talkgroupCount) {
+      talkgroupCount = count;
+      talkgroupsLoaded = false;
+      if (count > 0 && ui.talkgroups.open) loadTalkgroups();
+    }
+
+    const busyNow = new Set(items.filter(sourceBusy).map(source => String(source.id)));
+    const finished = [...busySources].some(key => !busyNow.has(key));
+    busySources = busyNow;
+    if (finished) Promise.all([loadLists(), loadRepeaters(), refreshStatus()]);
+    schedulePoll();
+  }
+  function renderSource(source) {
+    const key = String(source.id);
+    let parts = sourceRows.get(key);
+    if (!parts) {
+      const switchId = "comms-repeaters-source-" + key + "-on";
+      parts = {
+        name: make("strong"),
+        credit: make("p", { className: "muted" }),
+        status: make("p", { "aria-live": "polite" }),
+        toggle: make("input", { id: switchId, type: "checkbox", role: "switch" }),
+        toggleText: make("span", { text: "Off" }),
+        schedule: make("select", {}, SCHEDULES.map(([value, text]) => option(value, text))),
+        update: make("button", { className: "button", type: "button", text: "Update now" }),
+        note: make("p", { className: "status", role: "status" }),
+        saving: false
+      };
+      parts.row = make("div", { className: "rp-source" }, [
+        make("div", { className: "rp-source-info" }, [parts.name, parts.credit, parts.status]),
+        make("div", { className: "rp-source-controls" }, [
+          make("label", { className: "rp-check", for: switchId }, [parts.toggle, parts.toggleText]),
+          parts.schedule,
+          parts.update
+        ]),
+        parts.note
+      ]);
+      parts.toggle.addEventListener("change", () => saveSource(key, { enabled: parts.toggle.checked }));
+      parts.schedule.addEventListener("change", () => saveSource(key, { schedule: parts.schedule.value }));
+      parts.update.addEventListener("click", () => updateSource(key));
+      sourceRows.set(key, parts);
+    }
+    parts.source = source;
+    const name = source.name || key;
+    parts.name.textContent = name;
+    parts.credit.textContent = source.credit || "";
+    parts.credit.hidden = !source.credit;
+    parts.status.textContent = sourceStatusText(source);
+    parts.status.className = source.state === "error" ? "rp-error" : "";
+    parts.toggle.checked = !!source.enabled;
+    parts.toggle.setAttribute("aria-label", name + " on");
+    parts.toggleText.textContent = source.enabled ? "On" : "Off";
+    parts.schedule.value = source.schedule === "daily" ? "daily" : "manual";
+    parts.schedule.setAttribute("aria-label", "When to update " + name);
+    parts.update.setAttribute("aria-label", "Update " + name + " now");
+    parts.toggle.disabled = parts.schedule.disabled = parts.saving;
+    parts.update.disabled = parts.saving || parts.updating || sourceBusy(source);
+    return parts;
+  }
+  async function saveSource(key, change) {
+    const parts = sourceRows.get(key);
+    if (!parts) return;
+    const current = parts.source;
+    const item = {
+      id: current.id,
+      enabled: change.enabled === undefined ? !!current.enabled : change.enabled,
+      schedule: change.schedule === undefined ? (current.schedule === "daily" ? "daily" : "manual") : change.schedule
+    };
+    parts.saving = true;
+    parts.note.textContent = "Saving…";
+    renderSource({ ...current, enabled: item.enabled, schedule: item.schedule });
+    try {
+      const data = await request("/api/repeaters/sources/save", { sources: [item] });
+      ++sourcesSeq;
+      parts.saving = false;
+      parts.note.textContent = "";
+      ui.sourcesStatus.textContent = "";
+      renderSources(data);
+    } catch (error) {
+      parts.saving = false;
+      parts.note.textContent = error.access ? "" : error.message;
+      renderSource(current);
+    }
+  }
+  async function updateSource(key) {
+    const parts = sourceRows.get(key);
+    if (!parts || parts.updating) return;
+    parts.updating = true;
+    parts.note.textContent = "";
+    renderSource(parts.source);
+    try {
+      const data = await request("/api/repeaters/sources/update", { id: parts.source.id });
+      ++sourcesSeq;
+      parts.updating = false;
+      if (data.source && sourcesData) {
+        const sources = (Array.isArray(sourcesData.sources) ? sourcesData.sources : [])
+          .map(source => String(source.id) === key ? { ...source, ...data.source } : source);
+        renderSources({ ...sourcesData, sources });
+      } else {
+        await loadSources();
+      }
+    } catch (error) {
+      parts.updating = false;
+      if (!error.access) parts.note.textContent = error.message;
+      renderSource(parts.source);
+    }
+  }
+  async function saveArea(event) {
+    event.preventDefault();
+    if (ui.areaSave.disabled) return;
+    const numberFrom = (input, name) => {
+      const value = input.value.trim();
+      const number = Number(value);
+      if (!value || !Number.isFinite(number)) {
+        ui.areaStatus.textContent = "Enter a number for the " + name + ".";
+        input.focus();
+        return null;
+      }
+      return number;
+    };
+    const lat = numberFrom(ui.areaLat, "latitude");
+    if (lat === null) return;
+    const lon = numberFrom(ui.areaLon, "longitude");
+    if (lon === null) return;
+    const radius = numberFrom(ui.areaRadius, "radius");
+    if (radius === null) return;
+    ui.areaSave.disabled = true;
+    ui.areaStatus.textContent = "Saving…";
+    try {
+      const data = await request("/api/repeaters/sources/save", { area: { lat, lon, radius_km: radius, state: ui.areaState.value } });
+      ++sourcesSeq;
+      areaDirty = false;
+      ui.sourcesStatus.textContent = "";
+      renderSources(data);
+      ui.areaStatus.textContent = "Saved the area.";
+    } catch (error) {
+      if (!error.access) ui.areaStatus.textContent = error.message;
+    } finally {
+      ui.areaSave.disabled = false;
+    }
+  }
+  function useDeviceLocation() {
+    const https = window.isSecureContext ? "" : " The browser shares its location only over a secure (HTTPS) connection.";
+    if (!navigator.geolocation) {
+      ui.areaStatus.textContent = "This browser cannot share its location here. It needs a secure (HTTPS) connection; enter the latitude and longitude instead.";
+      return;
+    }
+    ui.locateButton.disabled = true;
+    ui.areaStatus.textContent = "Finding this device's location…";
+    navigator.geolocation.getCurrentPosition(position => {
+      ui.locateButton.disabled = false;
+      ui.areaLat.value = String(Number(position.coords.latitude.toFixed(4)));
+      ui.areaLon.value = String(Number(position.coords.longitude.toFixed(4)));
+      areaDirty = true;
+      ui.areaStatus.textContent = "Location found. Choose Save area to keep it.";
+    }, error => {
+      ui.locateButton.disabled = false;
+      ui.areaStatus.textContent = (error?.message || "The location could not be found.") + https;
+    }, { enableHighAccuracy: false, timeout: 20000, maximumAge: 600000 });
+  }
+  async function loadTalkgroups() {
+    clearTimeout(talkgroupTimer);
+    talkgroupTimer = null;
+    const query = new URLSearchParams({ limit: String(TALKGROUP_LIMIT) });
+    const text = ui.talkgroupSearch.value.trim().slice(0, 80);
+    if (text) query.set("q", text);
+    const sequence = ++talkgroupSeq;
+    ui.talkgroupStatus.textContent = "Loading talkgroups…";
+    try {
+      const data = await request("/api/repeaters/talkgroups?" + query.toString());
+      if (sequence !== talkgroupSeq) return;
+      talkgroupsLoaded = true;
+      const items = Array.isArray(data.talkgroups) ? data.talkgroups : [];
+      const total = Number(data.total) || items.length;
+      ui.talkgroupBody.replaceChildren();
+      for (const item of items) {
+        const row = make("tr");
+        cell(row, item.id, "rp-nowrap");
+        cell(row, item.name);
+        ui.talkgroupBody.append(row);
+      }
+      if (!items.length) {
+        const row = make("tr");
+        cell(row, text ? "No talkgroups match the search." : "No talkgroups are stored.").colSpan = 2;
+        ui.talkgroupBody.append(row);
+      }
+      ui.talkgroupStatus.textContent = items.length < total
+        ? "Showing the first " + items.length.toLocaleString("en-US") + " of " + plural(total, "talkgroup", "talkgroups") + "."
+        : plural(total, "talkgroup", "talkgroups") + (text ? " match the search." : ".");
+    } catch (error) {
+      if (sequence !== talkgroupSeq) return;
+      if (!error.access) ui.talkgroupStatus.textContent = error.message;
     }
   }
 
@@ -671,6 +1025,8 @@
       text("tone_down", "Tone the repeater sends", { maxlength: "8", spellcheck: "false" }),
       pick("mode", "Mode", MODES.map(mode => [mode, MODE_NAMES[mode] || mode]), "FM"),
       text("color_code", "Color code (DMR, 0-15)", { inputmode: "numeric" }),
+      text("dmr_id", "DMR ID", { maxlength: "8", inputmode: "numeric", spellcheck: "false" }),
+      text("network", "Network", { maxlength: "40", placeholder: "BrandMeister" }),
       pick("access", "Access", ACCESS, "unknown"),
       text("lat", "Latitude", decimal),
       text("lon", "Longitude", decimal),
@@ -688,13 +1044,18 @@
     if (entry && entryIds(entry).length > 1) {
       form.firstChild.after(make("p", { className: "muted", text: "This repeater appears in several lists. Your changes apply to the copy from " + (entry.sources?.[0]?.name || "the first list") + "." }));
     }
+    const modeInput = inputs.find(item => item.key === "mode").input;
+    const dmrOnly = inputs.filter(item => item.key === "dmr_id" || item.key === "network");
+    const showDmr = () => { for (const item of dmrOnly) item.nodes.hidden = modeInput.value !== "DMR"; };
+    modeInput.addEventListener("change", showDmr);
+    showDmr();
     cancel.addEventListener("click", close);
     form.addEventListener("submit", async event => {
       event.preventDefault();
       const body = entry ? { id: entry.id } : {};
-      const numbers = ["output_mhz", "input_mhz", "color_code", "lat", "lon"];
+      const numbers = ["output_mhz", "input_mhz", "color_code", "dmr_id", "lat", "lon"];
       for (const { key, input } of inputs) {
-        const value = input.value.trim();
+        const value = dmrOnly.some(item => item.input === input) && modeInput.value !== "DMR" ? "" : input.value.trim();
         if (!value) { body[key] = null; continue; }
         if (numbers.includes(key)) {
           const number = Number(value);
@@ -829,6 +1190,10 @@
     active = false;
     clearTimeout(searchTimer);
     searchTimer = null;
+    clearTimeout(pollTimer);
+    pollTimer = null;
+    clearTimeout(talkgroupTimer);
+    talkgroupTimer = null;
   }
 
   window.PipBoyComms = window.PipBoyComms || {};

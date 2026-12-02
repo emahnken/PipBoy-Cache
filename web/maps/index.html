@@ -1074,6 +1074,26 @@
       row("Tone: " + (tone || "None"));
       row("Mode: " + (item.mode || "Unknown") + (item.digital ? " (digital)" : ""));
       if (item.color_code !== null && item.color_code !== undefined && item.color_code !== "") row("Color code: " + item.color_code);
+      if (item.mode === "DMR") {
+        if (item.network) row("Network: " + item.network);
+        if (item.dmr_id !== null && item.dmr_id !== undefined && item.dmr_id !== "") row("DMR ID: " + item.dmr_id);
+        // Talkgroups come from the GeoJSON source data, so they are still an array here.
+        const talkgroups = Array.isArray(item.talkgroups) ? item.talkgroups.filter(group => group && group.tg !== undefined && group.tg !== null) : [];
+        if (talkgroups.length) {
+          row("Talkgroups:");
+          const list = row("", "ul");
+          for (const group of talkgroups.slice(0, 8)) {
+            const entry = document.createElement("li");
+            entry.textContent = "TG " + group.tg + (group.slot === null || group.slot === undefined ? "" : " (TS" + group.slot + ")");
+            list.append(entry);
+          }
+          if (talkgroups.length > 8) {
+            const more = document.createElement("li");
+            more.textContent = "+" + (talkgroups.length - 8) + " more";
+            list.append(more);
+          }
+        }
+      }
       row("Access: " + (item.access ? item.access.charAt(0).toUpperCase() + item.access.slice(1) : "Unknown"));
       if (item.location) row("Location: " + item.location);
       if (item.notes) row("Notes: " + item.notes);

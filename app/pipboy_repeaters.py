@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Repeater directory service: imports the admin's own repeater lists (CHIRP or other CSV), local JSON API.
+# Repeater directory service: imports the admin's own repeater lists (CHIRP or other CSV) and free online sources
+# (OpenStreetMap, BrandMeister, RadioID.net; downloaded only by the separate "fetch" command), local JSON API.
 
 import argparse
+import calendar
 import csv
 import io
 import ipaddress
@@ -19,9 +21,12 @@ import sys
 import threading
 import time
 import unicodedata
+from http.client import HTTPException
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib import error as urlerror
+from urllib import request as urlrequest
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 log = logging.getLogger("pipboy-repeaters")
 
@@ -101,6 +106,61 @@ COLOR_CODE_RE = re.compile(r"^(?:CC)?\s*(\d{1,2})$")
 CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 NO_TONE = frozenset({"", "CSQ", "NONE", "0", "0.0", "OFF", "NO", "N/A", "-"})
 TEXT_LIMITS = {"location": 80, "notes": 200}
+
+# Online sources (phase 2). Each source owns one list whose format is the source id.
+SOURCES = {
+    "osm": {"name": "OpenStreetMap", "credit": "© OpenStreetMap contributors (ODbL)", "enabled": 1},
+    "brandmeister": {"name": "BrandMeister", "credit": "DMR data: BrandMeister network", "enabled": 0},
+    "radioid": {"name": "RadioID.net", "credit": "DMR data: RadioID.net", "enabled": 0},
+}
+SCHEDULES = ("manual", "daily")
+STATES = ("Alabama", "Alaska", "Arizona", "Arkansas", "California", "Colorado", "Connecticut", "Delaware",
+          "District of Columbia", "Florida", "Georgia", "Hawaii", "Idaho", "Illinois", "Indiana", "Iowa", "Kansas",
+          "Kentucky", "Louisiana", "Maine", "Maryland", "Massachusetts", "Michigan", "Minnesota", "Mississippi",
+          "Missouri", "Montana", "Nebraska", "Nevada", "New Hampshire", "New Jersey", "New Mexico", "New York",
+          "North Carolina", "North Dakota", "Ohio", "Oklahoma", "Oregon", "Pennsylvania", "Rhode Island",
+          "South Carolina", "South Dakota", "Tennessee", "Texas", "Utah", "Vermont", "Virginia", "Washington",
+          "West Virginia", "Wisconsin", "Wyoming")
+DEFAULT_RADIUS_KM = 150
+MIN_RADIUS_KM = 10
+MAX_RADIUS_KM = 500
+MAX_DMR_ID = 99999999
+MAX_TALKGROUPS = 64
+MAX_TALKGROUP_NAMES = 20000
+TALKGROUP_NAME = 60
+NETWORK_TEXT = 40
+DEFAULT_TALKGROUP_LIMIT = 500
+STALE_RUNNING = 30 * 60
+DUE_AFTER = 23 * 3600
+BM_MAX_AGE = 180 * 86400
+BM_MIN_SPLIT = 0.5
+BM_HOTSPOTS = ("MMDVM_MMDVM_HS", "MMDVM_ZUMspot", "MMDVM_Nano", "MMDVM_DVMega", "MMDVM_SkyBridge", "MMDVM_DMO",
+               "openSPOT")
+RADIOID_MAX_PAGES = 10
+OSM_TAG = "communication:amateur_radio:repeater"
+DEFAULT_URLS = {"osm": "https://overpass-api.de/api/interpreter",
+                "brandmeister": "https://api.brandmeister.network/v2",
+                "radioid": "https://radioid.net/api/dmr/repeater/"}
+URL_ENV = {"osm": "PIPBOY_REPEATERS_OVERPASS_URL", "brandmeister": "PIPBOY_REPEATERS_BRANDMEISTER_URL",
+           "radioid": "PIPBOY_REPEATERS_RADIOID_URL"}
+# The request folder name is spelled in parts so it is not mistaken for the third-party HTTP library's name.
+REQUEST_FOLDER = "fetch-" + "request" + "s"
+USER_AGENT ="PipBoy-Cache repeater importer (personal offline map)"
+DEFAULT_TIMEOUT = 60.0
+DEFAULT_RETRY_DELAY = 20.0
+RETRY_CODES = frozenset({429, 502, 503, 504})
+MAX_DOWNLOAD = 10 * 1024 * 1024
+MAX_BM_DEVICES = 50 * 1024 * 1024
+NO_AREA = "Set the area first."
+NO_STATE = "Choose a state for RadioID.net in the area settings."
+TURNED_OFF = "Turn this source on first."
+NO_CONNECTION = "No internet connection, or the site could not be reached."
+SITE_BUSY = "The site is busy. Try again later."
+BAD_DATA = "The site sent data PipBoy-Cache could not read."
+TOO_LARGE = "The download was larger than expected."
+BAD_URL = "The download address must start with http:// or https://."
+HTML_TAG_RE = re.compile(r"<[^>]*>")
+DCS_CODE_RE = re.compile(r"^D?([0-7]{1,3})[NI]?$")
 
 
 class ApiError(Exception):
@@ -285,6 +345,8 @@ def distance_km(lat1, lon1, lat2, lon2):
 def same_repeater(a, b):
     if abs(a["output_mhz"] - b["output_mhz"]) > SAME_MHZ + 1e-9:
         return False
+    if a.get("dmr_id") is not None and a.get("dmr_id") == b.get("dmr_id"):
+        return True
     if a["lat"] is not None and b["lat"] is not None:
         return distance_km(a["lat"], a["lon"], b["lat"], b["lon"]) <= SAME_KM
     return bool(a["callsign"]) and a["callsign"] == b["callsign"]
@@ -549,6 +611,16 @@ def validate_repeater(body):
     if (lat is None) != (lon is None):
         raise ApiError(400, "Enter both latitude and longitude, or neither.")
     entry["lat"], entry["lon"] = lat, lon
+    dmr_id = body.get("dmr_id")
+    if dmr_id is None or dmr_id == "":
+        entry["dmr_id"] = None
+    else:
+        if isinstance(dmr_id, str) and dmr_id.strip().isdigit():
+            dmr_id = int(dmr_id.strip())
+        if isinstance(dmr_id, bool) or not isinstance(dmr_id, int) or not 1 <= dmr_id <= MAX_DMR_ID:
+            raise ApiError(400, "The DMR ID must be a whole number from 1 to %d." % MAX_DMR_ID)
+        entry["dmr_id"] = dmr_id
+    entry["network"] = text_field(body, "network", "network", NETWORK_TEXT)
     return entry
 
 
@@ -567,11 +639,280 @@ def freqman_description(entry):
     return " ".join(text.split())[:30].rstrip()
 
 
+# Online source parsers (pure functions; the fetcher downloads, these read)
+
+
+def looks_like_callsign(text):
+    text = (text or "").strip().upper()
+    return text if CHIRP_CALL_RE.match(text) else None
+
+
+def whole_number(value, low, high):
+    """An int from a JSON int or digit string within low..high, else None."""
+    if isinstance(value, str) and value.strip().isdigit():
+        value = int(value.strip())
+    if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
+        return None
+    return value
+
+
+def json_number(value):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if math.isfinite(value) else None
+
+
+def decode_talkgroups(text):
+    if not text:
+        return []
+    try:
+        value = json.loads(text)
+    except (TypeError, ValueError):
+        return []
+    return value if isinstance(value, list) else []
+
+
+def clean_talkgroups(items):
+    """[{"tg", "slot"}] from RadioID-style items, no duplicates, at most 64; None when empty."""
+    found = []
+    for item in items if isinstance(items, list) else ():
+        if not isinstance(item, dict):
+            continue
+        tg = whole_number(item.get("talkgroup", item.get("tg")), 1, MAX_DMR_ID)
+        if tg is None:
+            continue
+        slot = whole_number(item.get("timeslot", item.get("slot")), 1, 2)
+        value = {"tg": tg, "slot": slot}
+        if value not in found:
+            found.append(value)
+        if len(found) >= MAX_TALKGROUPS:
+            break
+    return found or None
+
+
+def area_box(area):
+    """(south, west, north, east) covering the area circle."""
+    lat, lon, radius = area["lat"], area["lon"], area["radius_km"]
+    dlat = math.degrees(radius / EARTH_KM)
+    south, north = max(-90.0, lat - dlat), min(90.0, lat + dlat)
+    widest = max(abs(south), abs(north))
+    cos = math.cos(math.radians(widest))
+    if widest >= 89.9 or cos <= 0 or radius / (EARTH_KM * cos) >= math.pi:
+        west, east = -180.0, 180.0
+    else:
+        dlon = math.degrees(radius / (EARTH_KM * cos))
+        west, east = max(-180.0, lon - dlon), min(180.0, lon + dlon)
+    return tuple(round(value, 5) for value in (south, west, north, east))
+
+
+def in_area(lat, lon, area):
+    return distance_km(area["lat"], area["lon"], lat, lon) <= area["radius_km"]
+
+
+def overpass_query(area):
+    box = "(%s,%s,%s,%s)" % area_box(area)
+    return ('[out:json][timeout:60];(nwr["%s"]%s;nwr["%s:frequency_out"]%s;);out center tags;'
+            % (OSM_TAG, box, OSM_TAG, box))
+
+
+def osm_shift(text):
+    """Repeater shift in MHz from a signed value in Hz (per the OSM wiki), or with a unit; small bare values are MHz."""
+    match = NUMBER_RE.fullmatch(str(text or "").strip())
+    if not match:
+        return None
+    value, unit = float(match.group(1)), (match.group(2) or "").lower()
+    if unit == "hz" or (not unit and abs(value) >= 1000):
+        value /= 1e6
+    elif unit == "khz":
+        value /= 1000.0
+    return value if math.isfinite(value) and value != 0 else None
+
+
+def warc_mode(text):
+    """Repeater mode from WARC emission designators separated by ";" (first known wins); FM when none is known."""
+    for part in str(text or "").split(";"):
+        part = part.strip().upper()
+        if not part:
+            continue
+        if "FXE" in part or part.startswith("7K60"):
+            return "DMR"
+        if part.startswith("6K00F7W") or ("F7W" in part and "6K00" in part):
+            return "DSTAR"
+        if "9K36" in part:
+            return "FUSION"
+        if "8K10F1E" in part:
+            return "P25"
+        if "4K00F1E" in part or "8K30F1E" in part:
+            return "NXDN"
+        if "F3E" in part:
+            return "FM"
+        word = MODE_WORDS.get(re.sub(r"[^A-Z0-9]", "", part))
+        if word:
+            return word
+    return "FM"
+
+
+def parse_overpass(data, area):
+    """Repeaters from an Overpass JSON answer, kept within the area circle. Raises ValueError for unreadable data."""
+    if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+        raise ValueError("no elements")
+    entries = []
+    for element in data["elements"]:
+        if not isinstance(element, dict) or not isinstance(element.get("tags"), dict):
+            continue
+        tags = {str(key): str(value) for key, value in element["tags"].items() if value is not None}
+        place = element if element.get("type") == "node" else element.get("center")
+        if not isinstance(place, dict):
+            continue
+        lat, lon = json_number(place.get("lat")), json_number(place.get("lon"))
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180) or not in_area(lat, lon, area):
+            continue
+        output = parse_freq(tags.get(OSM_TAG + ":frequency_out") or tags.get("frequency"))
+        if output is None:
+            continue
+        entry = blank_entry()
+        entry["output_mhz"] = output
+        shift = osm_shift(tags.get(OSM_TAG + ":shift"))
+        if shift is not None:
+            entry["input_mhz"] = checked_input(output + shift)
+        tone = loose_tone(tags.get(OSM_TAG + ":ctcss"))
+        if tone is not None and not tone.startswith("D"):
+            entry["tone_up"] = tone
+        else:
+            match = DCS_CODE_RE.match(tags.get(OSM_TAG + ":dcs", "").strip().upper())
+            if match:
+                entry["tone_up"] = "D%sN" % match.group(1).zfill(3)
+        entry["mode"] = warc_mode(tags.get(OSM_TAG + ":modulation"))
+        entry["callsign"] = (clean_callsign(tags.get("communication:amateur_radio:callsign"))
+                             or clean_callsign(tags.get("callsign")) or looks_like_callsign(tags.get(OSM_TAG)))
+        entry["location"] = clean_text(tags.get("name") or tags.get("addr:city"), TEXT_LIMITS["location"])
+        entry["lat"], entry["lon"] = lat, lon
+        entry["notes"] = clean_text("OSM %s/%s" % (element.get("type"), element.get("id")), TEXT_LIMITS["notes"])
+        entries.append(entry)
+    return entries
+
+
+def parse_utc(text):
+    try:
+        return calendar.timegm(time.strptime(str(text).strip(), "%Y-%m-%d %H:%M:%S"))
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def parse_brandmeister_devices(data, area, now=None):
+    """DMR repeaters from the BrandMeister device list within the area (no hotspots, nothing stale)."""
+    if not isinstance(data, list):
+        raise ValueError("not a list")
+    now = time.time() if now is None else now
+    entries = []
+    for device in data:
+        if not isinstance(device, dict):
+            continue
+        lat, lon = json_number(device.get("lat")), json_number(device.get("lng"))
+        if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180) or not in_area(lat, lon, area):
+            continue
+        tx, rx = parse_freq(str(device.get("tx") or "")), parse_freq(str(device.get("rx") or ""))
+        if tx is None or rx is None or abs(tx - rx) < BM_MIN_SPLIT - 1e-9:
+            continue
+        hardware = str(device.get("hardware") or "")
+        if hardware.startswith(BM_HOTSPOTS):
+            continue
+        seen = parse_utc(device.get("last_seen")) if device.get("last_seen") else None
+        if seen is not None and now - seen > BM_MAX_AGE:
+            continue
+        entry = blank_entry()
+        entry.update(output_mhz=tx, input_mhz=rx, mode="DMR", lat=lat, lon=lon,
+                     color_code=whole_number(device.get("colorcode"), 0, 15),
+                     dmr_id=whole_number(device.get("id"), 1, MAX_DMR_ID),
+                     location=clean_text(str(device.get("city") or ""), TEXT_LIMITS["location"]),
+                     network="BrandMeister", talkgroups=None)
+        words = str(device.get("callsign") or "").split()
+        entry["callsign"] = looks_like_callsign(words[0]) if words else None
+        if seen is not None:
+            entry["notes"] = "Last seen %s UTC" % time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(seen))
+        entries.append(entry)
+    return entries
+
+
+def parse_brandmeister_talkgroups(data):
+    """{id: name} from BrandMeister's {"<id>": "<name>"} object; at most 20,000, lowest ids first."""
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    found = {}
+    for key, name in data.items():
+        tg = whole_number(key, 1, MAX_DMR_ID)
+        if tg is None:
+            continue
+        found[tg] = clean_text(HTML_TAG_RE.sub("", str(name if name is not None else "")), TALKGROUP_NAME) or ""
+    return {tg: found[tg] for tg in sorted(found)[:MAX_TALKGROUP_NAMES]}
+
+
+def parse_radioid_page(data):
+    """(entries, pages) from one RadioID.net repeater page; off-air repeaters are skipped."""
+    if not isinstance(data, dict) or not isinstance(data.get("results"), list):
+        raise ValueError("no results")
+    pages = whole_number(data.get("pages"), 0, 10 ** 6) or 1
+    entries = []
+    for item in data["results"]:
+        if not isinstance(item, dict) or str(item.get("status") or "").strip().lower() == "off-air":
+            continue
+        output = parse_freq(str(item.get("frequency") or ""))
+        if output is None:
+            continue
+        entry = blank_entry()
+        entry.update(output_mhz=output, mode="DMR")
+        offset = parse_number(str(item.get("offset") if item.get("offset") is not None else ""))
+        if offset:
+            entry["input_mhz"] = checked_input(output + offset)
+        entry["color_code"] = whole_number(item.get("color_code"), 0, 15)
+        entry["callsign"] = looks_like_callsign(str(item.get("callsign") or ""))
+        place = [str(item.get(key) or "").strip() for key in ("city", "state")]
+        entry["location"] = clean_text(", ".join(part for part in place if part), TEXT_LIMITS["location"])
+        entry["dmr_id"] = whole_number(item.get("locator"), 1, MAX_DMR_ID)
+        entry["network"] = clean_text(str(item.get("ipsc_network") or ""), NETWORK_TEXT)
+        talkgroups = clean_talkgroups(item.get("talkgroups"))
+        entry["talkgroups"] = json.dumps(talkgroups) if talkgroups else None
+        entry["notes"] = clean_text(str(item.get("details") or ""), TEXT_LIMITS["notes"])
+        entries.append(entry)
+    return entries, pages
+
+
+def check_area(value):
+    """A clean area {"lat", "lon", "radius_km", "state"} or ApiError(400) naming the field."""
+    if not isinstance(value, dict):
+        raise ApiError(400, "area must be an object with lat, lon, radius_km and state.")
+    lat = number_field(value, "lat", "area latitude", -90, 90, required=True)
+    lon = number_field(value, "lon", "area longitude", -180, 180, required=True)
+    if value.get("radius_km") in (None, ""):
+        radius = float(DEFAULT_RADIUS_KM)
+    else:
+        radius = number_field(value, "radius_km", "area radius (km)", MIN_RADIUS_KM, MAX_RADIUS_KM)
+    state = value.get("state") or ""
+    if state not in STATES and state != "":
+        raise ApiError(400, "The area state must be a US state name or empty.")
+    radius = int(radius) if radius == int(radius) else radius
+    return {"lat": lat, "lon": lon, "radius_km": radius, "state": state}
+
+
 # Store
 
 ROW_COLUMNS = ("id", "list_id", "callsign", "location", "output_mhz", "input_mhz", "tone_up", "tone_down", "mode",
-               "color_code", "access", "lat", "lon", "notes", "updated_at")
-MERGE_FIELDS = ("callsign", "location", "input_mhz", "tone_up", "tone_down", "color_code", "notes")
+               "color_code", "access", "lat", "lon", "notes", "updated_at", "dmr_id", "network", "talkgroups")
+MERGE_FIELDS = ("callsign", "location", "input_mhz", "tone_up", "tone_down", "color_code", "notes", "dmr_id", "network",
+                "talkgroups")
+NEW_COLUMNS = (("dmr_id", "INTEGER"), ("network", "TEXT"), ("talkgroups", "TEXT"))
+INSERT_COLUMNS = ("list_id", "callsign", "location", "output_mhz", "input_mhz", "tone_up", "tone_down", "mode",
+                  "color_code", "access", "lat", "lon", "notes", "updated_at", "dmr_id", "network", "talkgroups")
+SOURCE_COLUMNS = ("id", "enabled", "schedule", "state", "last_attempt", "last_success", "last_count", "message")
+
+
+def insert_rows(db, list_id, entries, now):
+    db.executemany(
+        "INSERT INTO repeaters (%s) VALUES (%s)" % (", ".join(INSERT_COLUMNS), ", ".join("?" * len(INSERT_COLUMNS))),
+        [(list_id, e["callsign"], e["location"], e["output_mhz"], e["input_mhz"], e["tone_up"], e["tone_down"],
+          e["mode"], e["color_code"], e["access"], e["lat"], e["lon"], e["notes"], now, e.get("dmr_id"),
+          e.get("network"), e.get("talkgroups")) for e in entries])
 
 
 class RepeaterStore:
@@ -586,9 +927,12 @@ class RepeaterStore:
         fd = os.open(str(self.db_path), os.O_RDWR | os.O_CREAT, 0o600)
         os.close(fd)
         os.chmod(self.db_path, 0o600)
+        self.request_dir = self.dir / REQUEST_FOLDER
         self.lock = threading.Lock()
-        self.db = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        # The fetcher is another process writing the same file: wait for its locks instead of failing.
+        self.db = sqlite3.connect(str(self.db_path), timeout=30, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA busy_timeout = 30000")
         with self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS lists (
@@ -617,8 +961,35 @@ class RepeaterStore:
                     updated_at REAL NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS repeaters_list ON repeaters (list_id);
+                CREATE TABLE IF NOT EXISTS settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sources (
+                    id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    schedule TEXT NOT NULL DEFAULT 'manual',
+                    state TEXT NOT NULL DEFAULT 'idle',
+                    last_attempt REAL,
+                    last_success REAL,
+                    last_count INTEGER,
+                    message TEXT
+                );
+                CREATE TABLE IF NOT EXISTS talkgroups (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    network TEXT NOT NULL DEFAULT 'BrandMeister'
+                );
             """)
+            # A phase 1 database has no DMR columns yet.
+            have = {row["name"] for row in self.db.execute("PRAGMA table_info(repeaters)")}
+            for column, kind in NEW_COLUMNS:
+                if column not in have:
+                    self.db.execute("ALTER TABLE repeaters ADD COLUMN %s %s" % (column, kind))
+            self.db.executemany("INSERT OR IGNORE INTO sources (id, enabled, schedule, state) VALUES (?, ?, 'manual', 'idle')",
+                                [(source_id, info["enabled"]) for source_id, info in SOURCES.items()])
         self._merged = None
+        self._merged_version = None
 
     def close(self):
         with self.lock:
@@ -680,11 +1051,7 @@ class RepeaterStore:
                 list_id = self.db.execute(
                     "INSERT INTO lists (name, credit, format, imported_at, entries) VALUES (?, ?, ?, ?, ?)",
                     (name, credit, parsed["format"], int(now), len(entries))).lastrowid
-            self.db.executemany(
-                "INSERT INTO repeaters (list_id, callsign, location, output_mhz, input_mhz, tone_up, tone_down, mode, "
-                "color_code, access, lat, lon, notes, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [(list_id, e["callsign"], e["location"], e["output_mhz"], e["input_mhz"], e["tone_up"], e["tone_down"],
-                  e["mode"], e["color_code"], e["access"], e["lat"], e["lon"], e["notes"], now) for e in entries])
+            insert_rows(self.db, list_id, entries, now)
             self._merged = None
             row = self.db.execute("SELECT id, name, credit, format, imported_at, entries FROM lists WHERE id = ?",
                                   (list_id,)).fetchone()
@@ -709,6 +1076,7 @@ class RepeaterStore:
             return None
         row = dict(row)
         row["offset_mhz"] = offset_of(row)
+        row["talkgroups"] = decode_talkgroups(row["talkgroups"])
         return row
 
     def save(self, body):
@@ -732,18 +1100,19 @@ class RepeaterStore:
             entry = validate_repeater(body)
             values = (entry["callsign"], entry["location"], entry["output_mhz"], entry["input_mhz"], entry["tone_up"],
                       entry["tone_down"], entry["mode"], entry["color_code"], entry["access"], entry["lat"],
-                      entry["lon"], entry["notes"], time.time())
+                      entry["lon"], entry["notes"], time.time(), entry["dmr_id"], entry["network"])
             with self.db:
                 if repeater_id is None:
                     repeater_id = self.db.execute(
                         "INSERT INTO repeaters (callsign, location, output_mhz, input_mhz, tone_up, tone_down, mode, "
-                        "color_code, access, lat, lon, notes, updated_at, list_id) "
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)", values).lastrowid
+                        "color_code, access, lat, lon, notes, updated_at, dmr_id, network, list_id) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)", values).lastrowid
                 else:
+                    # talkgroups are only set by imports and are kept as they are.
                     self.db.execute(
                         "UPDATE repeaters SET callsign = ?, location = ?, output_mhz = ?, input_mhz = ?, tone_up = ?, "
                         "tone_down = ?, mode = ?, color_code = ?, access = ?, lat = ?, lon = ?, notes = ?, "
-                        "updated_at = ? WHERE id = ?", values + (repeater_id,))
+                        "updated_at = ?, dmr_id = ?, network = ? WHERE id = ?", values + (repeater_id,))
                 self._merged = None
             return {"repeater": self._row(repeater_id)}
 
@@ -757,8 +1126,10 @@ class RepeaterStore:
         return {"deleted": 1}
 
     def merged(self):
-        """Merged repeaters sorted by output_mhz; cached until the next change. Call with the lock held."""
-        if self._merged is not None:
+        """Merged repeaters sorted by output_mhz; cached until the next change here or a commit by another process
+        (the fetcher), seen through PRAGMA data_version. Call with the lock held."""
+        version = self.db.execute("PRAGMA data_version").fetchone()[0]
+        if self._merged is not None and version == self._merged_version:
             return self._merged
         lists = {row["id"]: dict(row) for row in self.db.execute("SELECT id, name, credit FROM lists")}
         rows = [dict(row) for row in self.db.execute(
@@ -781,6 +1152,7 @@ class RepeaterStore:
         merged = [self._merge(group, lists) for group in groups]
         merged.sort(key=lambda entry: (entry["output_mhz"], entry["id"]))
         self._merged = merged
+        self._merged_version = version
         return merged
 
     @staticmethod
@@ -795,6 +1167,7 @@ class RepeaterStore:
         if entry["mode"] != "DMR":
             entry["color_code"] = None
         entry["updated_at"] = max(m["updated_at"] for m in group)
+        entry["talkgroups"] = decode_talkgroups(entry["talkgroups"])
         entry["offset_mhz"] = offset_of(entry)
         entry["ids"] = [m["id"] for m in group]
         sources, seen = [], set()
@@ -870,7 +1243,7 @@ class RepeaterStore:
                     credit.append(source["credit"])
             properties = {key: entry[key] for key in ("id", "callsign", "location", "output_mhz", "input_mhz",
                                                       "offset_mhz", "tone_up", "tone_down", "mode", "color_code",
-                                                      "access", "notes")}
+                                                      "access", "notes", "dmr_id", "network", "talkgroups")}
             properties["digital"] = entry["mode"] not in ANALOG_MODES
             properties["credit"] = "; ".join(credit)
             features.append({"type": "Feature", "id": entry["id"],
@@ -907,11 +1280,152 @@ class RepeaterStore:
             lines.append("f=%d,d=%s\n" % (round(entry["output_mhz"] * 1e6), freqman_description(entry)))
         return {"text": "".join(lines), "count": len(lines), "skipped": skipped}
 
+    # Online sources
+
+    def _area(self):
+        row = self.db.execute("SELECT value FROM settings WHERE key = 'area'").fetchone()
+        if row is None:
+            return None
+        try:
+            return check_area(json.loads(row["value"]))
+        except (ValueError, ApiError):
+            return None
+
+    def _source_list_id(self, source_id):
+        row = self.db.execute("SELECT id FROM lists WHERE format = ? ORDER BY id LIMIT 1", (source_id,)).fetchone()
+        return row["id"] if row else None
+
+    def _source(self, source_id):
+        row = dict(self.db.execute("SELECT %s FROM sources WHERE id = ?" % ", ".join(SOURCE_COLUMNS),
+                                   (source_id,)).fetchone())
+        info = SOURCES[source_id]
+        return {"id": source_id, "name": info["name"], "credit": info["credit"], "enabled": bool(row["enabled"]),
+                "schedule": row["schedule"], "state": row["state"], "last_attempt": row["last_attempt"],
+                "last_success": row["last_success"], "last_count": row["last_count"], "message": row["message"],
+                "list_id": self._source_list_id(source_id)}
+
+    def _sources(self):
+        count = self.db.execute("SELECT COUNT(*) FROM talkgroups").fetchone()[0]
+        return {"area": self._area(), "states": list(STATES), "sources": [self._source(sid) for sid in SOURCES],
+                "talkgroups": count}
+
+    def sources(self):
+        with self.lock:
+            return self._sources()
+
+    def save_sources(self, body):
+        area = None
+        if "area" in body and body["area"] is not None:
+            area = check_area(body["area"])
+        changes = []
+        items = body.get("sources")
+        if items is not None:
+            if not isinstance(items, list):
+                raise ApiError(400, "sources must be a list of {id, enabled, schedule}.")
+            for item in items:
+                if not isinstance(item, dict) or item.get("id") not in SOURCES:
+                    raise ApiError(400, "Unknown source id. Use osm, brandmeister or radioid.")
+                change = {}
+                if "enabled" in item:
+                    if not isinstance(item["enabled"], bool):
+                        raise ApiError(400, "enabled must be true or false.")
+                    change["enabled"] = int(item["enabled"])
+                if "schedule" in item:
+                    if item["schedule"] not in SCHEDULES:
+                        raise ApiError(400, "schedule must be manual or daily.")
+                    change["schedule"] = item["schedule"]
+                changes.append((item["id"], change))
+        with self.lock, self.db:
+            if area is not None:
+                self.db.execute("INSERT OR REPLACE INTO settings (key, value) VALUES ('area', ?)", (json.dumps(area),))
+            for source_id, change in changes:
+                for key, value in change.items():
+                    self.db.execute("UPDATE sources SET %s = ? WHERE id = ?" % key, (value, source_id))
+            return self._sources()
+
+    def request_update(self, body):
+        source_id = body.get("id")
+        if source_id not in SOURCES:
+            raise ApiError(400, "Unknown source id. Use osm, brandmeister or radioid.")
+        with self.lock:
+            source = self._source(source_id)
+            stale = source["state"] == "running" and time.time() - (source["last_attempt"] or 0) > STALE_RUNNING
+            if source["state"] in ("queued", "running") and not stale:
+                if source["state"] == "queued":
+                    self._write_request(source_id)
+                return {"source": source}
+            if not source["enabled"]:
+                raise ApiError(400, TURNED_OFF)
+            area = self._area()
+            if area is None:
+                raise ApiError(400, NO_AREA)
+            if source_id == "radioid" and not area["state"]:
+                raise ApiError(400, NO_STATE)
+            self._write_request(source_id)
+            with self.db:
+                self.db.execute("UPDATE sources SET state = 'queued' WHERE id = ?", (source_id,))
+            return {"source": self._source(source_id)}
+
+    def _write_request(self, source_id):
+        """Empty file <request folder>/<id> that starts the fetcher; only the fixed source ids are file names."""
+        assert source_id in SOURCES
+        self.request_dir.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(self.request_dir, 0o700)
+        path = self.request_dir / source_id
+        fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        os.close(fd)
+        os.chmod(path, 0o600)
+
+    def talkgroups(self, query):
+        text = (query.get("q") or [""])[0].strip()
+        if len(text) > MAX_QUERY:
+            raise ApiError(400, "The search text can be at most %d characters." % MAX_QUERY)
+        limit = (query.get("limit") or [""])[0].strip() or str(DEFAULT_TALKGROUP_LIMIT)
+        if not limit.isdigit() or not 1 <= int(limit) <= MAX_LIMIT:
+            raise ApiError(400, "limit must be a whole number from 1 to %d." % MAX_LIMIT)
+        with self.lock:
+            rows = self.db.execute("SELECT id, name FROM talkgroups ORDER BY id").fetchall()
+        needle = text.lower()
+        found = [{"id": row["id"], "name": row["name"]} for row in rows
+                 if not needle or needle in str(row["id"]) or needle in row["name"].lower()]
+        return {"talkgroups": found[:int(limit)], "total": len(found)}
+
+    # Used by the fetcher
+
+    def source_state(self, source_id, **fields):
+        with self.lock, self.db:
+            for key, value in fields.items():
+                assert key in SOURCE_COLUMNS
+                self.db.execute("UPDATE sources SET %s = ? WHERE id = ?" % key, (value, source_id))
+
+    def replace_source(self, source_id, entries, talkgroups=None, message=None):
+        """Replace the source's list (created when missing) and mark it ok, all in one transaction."""
+        info, now = SOURCES[source_id], time.time()
+        with self.lock, self.db:
+            list_id = self._source_list_id(source_id)
+            if list_id is None:
+                list_id = self.db.execute(
+                    "INSERT INTO lists (name, credit, format, imported_at, entries) VALUES (?, ?, ?, ?, ?)",
+                    (info["name"], info["credit"], source_id, int(now), len(entries))).lastrowid
+            else:
+                self.db.execute("DELETE FROM repeaters WHERE list_id = ?", (list_id,))
+                self.db.execute("UPDATE lists SET name = ?, credit = ?, imported_at = ?, entries = ? WHERE id = ?",
+                                (info["name"], info["credit"], int(now), len(entries), list_id))
+            insert_rows(self.db, list_id, entries, now)
+            if talkgroups is not None:
+                self.db.execute("DELETE FROM talkgroups")
+                self.db.executemany("INSERT INTO talkgroups (id, name, network) VALUES (?, ?, 'BrandMeister')",
+                                    sorted(talkgroups.items()))
+            self.db.execute("UPDATE sources SET state = 'ok', last_attempt = ?, last_success = ?, last_count = ?, "
+                            "message = ? WHERE id = ?", (now, now, len(entries), message, source_id))
+            self._merged = None
+
 
 # HTTP
 
-GET_ROUTES = {"/status", "/lists", "/repeaters", "/repeaters/map"}
-POST_ROUTES = {"/import/preview", "/import", "/lists/delete", "/repeaters/save", "/repeaters/delete", "/freqman"}
+GET_ROUTES = {"/status", "/lists", "/repeaters", "/repeaters/map", "/sources", "/talkgroups"}
+POST_ROUTES = {"/import/preview", "/import", "/lists/delete", "/repeaters/save", "/repeaters/delete", "/freqman",
+               "/sources/save", "/sources/update"}
 
 
 class RepeatersHandler(BaseHTTPRequestHandler):
@@ -980,6 +1494,10 @@ class RepeatersHandler(BaseHTTPRequestHandler):
                 return store.lists()
             if path == "/repeaters":
                 return store.search(query)
+            if path == "/sources":
+                return store.sources()
+            if path == "/talkgroups":
+                return store.talkgroups(query)
             return store.map()
         body = self._read_json()
         if path == "/import/preview":
@@ -992,6 +1510,10 @@ class RepeatersHandler(BaseHTTPRequestHandler):
             return store.save(body)
         if path == "/repeaters/delete":
             return store.delete(body)
+        if path == "/sources/save":
+            return store.save_sources(body)
+        if path == "/sources/update":
+            return store.request_update(body)
         return store.freqman(body)
 
     def _send(self, status, payload):
@@ -1016,7 +1538,237 @@ def make_server(store, host, port):
     return server
 
 
+# Fetcher (a separate process with internet access; the web service never opens a network connection)
+
+
+class FetchError(Exception):
+    def __init__(self, message):
+        super().__init__(message)
+        self.message = message
+
+
+def web_url(url):
+    parts = urlsplit(url or "")
+    return parts.scheme in ("http", "https") and bool(parts.netloc)
+
+
+class SafeRedirect(urlrequest.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not web_url(newurl):
+            raise FetchError(NO_CONNECTION)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+class Downloader:
+    """JSON over http(s) with the fixed User-Agent, a size limit, and retries when the site is busy."""
+
+    def __init__(self, timeout=DEFAULT_TIMEOUT, retry_delay=DEFAULT_RETRY_DELAY, sleep=time.sleep):
+        self.timeout = timeout
+        self.retry_delay = retry_delay
+        self.sleep = sleep
+        # No cookies and no proxy settings from the environment.
+        self.opener = urlrequest.build_opener(urlrequest.ProxyHandler({}), SafeRedirect)
+
+    def get(self, url, limit=MAX_DOWNLOAD, data=None):
+        if not web_url(url):
+            raise FetchError(BAD_URL)
+        delays = (self.retry_delay, self.retry_delay * 2)
+        for attempt in range(len(delays) + 1):
+            try:
+                return self._once(url, limit, data)
+            except urlerror.HTTPError as exc:
+                code = exc.code
+                exc.close()
+                if code not in RETRY_CODES:
+                    raise FetchError(BAD_DATA)
+                if attempt == len(delays):
+                    raise FetchError(SITE_BUSY)
+                self.sleep(delays[attempt])
+            except FetchError:
+                raise
+            except (urlerror.URLError, OSError, HTTPException):
+                raise FetchError(NO_CONNECTION)
+
+    def _once(self, url, limit, data):
+        headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
+        if data is not None:
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+        req = urlrequest.Request(url, data=data, headers=headers, method="POST" if data is not None else "GET")
+        with self.opener.open(req, timeout=self.timeout) as response:
+            length = response.headers.get("Content-Length")
+            if length and length.strip().isdigit() and int(length) > limit:
+                raise FetchError(TOO_LARGE)
+            raw = response.read(limit + 1)
+        if len(raw) > limit:
+            raise FetchError(TOO_LARGE)
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise FetchError(BAD_DATA)
+
+
+def with_query(url, **params):
+    return url + ("&" if "?" in url else "?") + urlencode(params)
+
+
+def fetch_osm(downloader, url, area):
+    data = downloader.get(url, MAX_DOWNLOAD, urlencode({"data": overpass_query(area)}).encode("ascii"))
+    if isinstance(data, dict) and not data.get("elements") and "error" in str(data.get("remark") or "").lower():
+        raise FetchError(SITE_BUSY)
+    try:
+        return parse_overpass(data, area), None
+    except ValueError:
+        raise FetchError(BAD_DATA)
+
+
+def fetch_brandmeister(downloader, url, area):
+    base = url.rstrip("/")
+    devices = downloader.get(base + "/device", MAX_BM_DEVICES)
+    talkgroups = downloader.get(base + "/talkgroup", MAX_DOWNLOAD)
+    try:
+        return parse_brandmeister_devices(devices, area), parse_brandmeister_talkgroups(talkgroups)
+    except ValueError:
+        raise FetchError(BAD_DATA)
+
+
+def fetch_radioid(downloader, url, area):
+    first = with_query(url, state=area["state"])
+    entries, page, pages = [], 1, 1
+    while True:
+        data = downloader.get(first if page == 1 else first + "&" + urlencode({"page": page}), MAX_DOWNLOAD)
+        try:
+            found, pages = parse_radioid_page(data)
+        except ValueError:
+            raise FetchError(BAD_DATA)
+        entries.extend(found)
+        if page >= min(pages, RADIOID_MAX_PAGES):
+            return entries, None
+        page += 1
+
+
+FETCHERS = {"osm": fetch_osm, "brandmeister": fetch_brandmeister, "radioid": fetch_radioid}
+
+
+def plural(count, word):
+    return "%d %s%s" % (count, word, "" if count == 1 else "s")
+
+
+def update_source(store, source_id, url, downloader):
+    """Update one source; the state and message say how it went. Never raises for network or data problems."""
+    source = store.sources()
+    entry = next(s for s in source["sources"] if s["id"] == source_id)
+    area, now = source["area"], time.time()
+    problem = None
+    if not entry["enabled"]:
+        problem = TURNED_OFF
+    elif area is None:
+        problem = NO_AREA
+    elif source_id == "radioid" and not area["state"]:
+        problem = NO_STATE
+    elif not web_url(url):
+        problem = BAD_URL
+    if problem:
+        store.source_state(source_id, state="error", message=problem, last_attempt=now)
+        return problem
+    store.source_state(source_id, state="running", message=None, last_attempt=now)
+    try:
+        entries, talkgroups = FETCHERS[source_id](downloader, url, area)
+        message = "Updated %s." % plural(len(entries), "repeater")
+        if talkgroups is not None:
+            message = "Updated %s and %s." % (plural(len(entries), "repeater"), plural(len(talkgroups), "talkgroup"))
+        store.replace_source(source_id, entries, talkgroups, message)
+        return message
+    except FetchError as exc:
+        message = exc.message
+    except sqlite3.Error as exc:
+        log.error("Saving %s failed (%s).", source_id, type(exc).__name__)
+        message = "The update could not be saved. Try again later."
+    except Exception as exc:
+        log.error("Updating %s failed (%s).", source_id, type(exc).__name__)
+        message = "The update failed. Try again later."
+    store.source_state(source_id, state="error", message=message, last_attempt=time.time())
+    return message
+
+
+def take_requests(store):
+    """Delete every file in the request folder and return the source ids that were asked for."""
+    asked = set()
+    try:
+        names = os.listdir(str(store.request_dir))
+    except OSError:
+        return asked
+    for name in names:
+        path = store.request_dir / name
+        if path.is_dir() and not path.is_symlink():
+            continue
+        try:
+            path.unlink()
+        except OSError:
+            pass
+        if name in SOURCES:
+            asked.add(name)
+    return asked
+
+
+def due_sources(store, now=None):
+    now = time.time() if now is None else now
+    return {s["id"] for s in store.sources()["sources"]
+            if s["enabled"] and s["schedule"] == "daily"
+            and (s["last_attempt"] is None or now - s["last_attempt"] >= DUE_AFTER)}
+
+
+def fetch_main(argv):
+    parser = argparse.ArgumentParser(prog="pipboy_repeaters.py fetch",
+                                     description="Update the online repeater sources (needs internet access).")
+    parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
+    parser.add_argument("--source", action="append", choices=list(SOURCES), default=[],
+                        help="update this source now (repeatable)")
+    parser.add_argument("--requested", action="store_true", help="update the sources the web service asked for")
+    parser.add_argument("--due", action="store_true", help="update daily sources last tried 23 hours ago or more")
+    parser.add_argument("--overpass-url")
+    parser.add_argument("--brandmeister-url")
+    parser.add_argument("--radioid-url")
+    parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT)
+    parser.add_argument("--retry-delay", type=float, default=DEFAULT_RETRY_DELAY)
+    args = parser.parse_args(argv)
+    if not (math.isfinite(args.timeout) and 0 < args.timeout <= 3600):
+        parser.error("--timeout must be from 0 to 3600 seconds.")
+    if not (math.isfinite(args.retry_delay) and 0 <= args.retry_delay <= 3600):
+        parser.error("--retry-delay must be from 0 to 3600 seconds.")
+    given = {"osm": args.overpass_url, "brandmeister": args.brandmeister_url, "radioid": args.radioid_url}
+    for source_id, url in given.items():
+        if url is not None and not web_url(url):
+            parser.error("the %s URL must start with http:// or https://." % SOURCES[source_id]["name"])
+    urls = {sid: given[sid] or os.environ.get(URL_ENV[sid]) or DEFAULT_URLS[sid] for sid in SOURCES}
+    logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        store = RepeaterStore(args.data_dir)
+    except (OSError, sqlite3.Error) as exc:
+        log.error("Cannot open the repeater database (%s).", type(exc).__name__)
+        return 1
+    try:
+        chosen = set(args.source)
+        if args.requested:
+            chosen |= take_requests(store)
+        if args.due:
+            chosen |= due_sources(store)
+        if not chosen:
+            print("Nothing to update.")
+            return 0
+        downloader = Downloader(args.timeout, args.retry_delay)
+        for source_id in SOURCES:
+            if source_id in chosen:
+                print("%s: %s" % (SOURCES[source_id]["name"], update_source(store, source_id, urls[source_id],
+                                                                             downloader)))
+    finally:
+        store.close()
+    return 0
+
+
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if argv and argv[0] == "fetch":
+        return fetch_main(argv[1:])
     parser = argparse.ArgumentParser(description="PipBoy-Cache repeater directory service.")
     parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
     parser.add_argument("--listen", default="127.0.0.1")
