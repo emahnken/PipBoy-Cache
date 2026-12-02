@@ -5,6 +5,7 @@ import hmac
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import tempfile
 import threading
@@ -46,6 +47,11 @@ def synchronized(method):
 
 def now():
     return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+SERVICE_NAMES = {'repeaterbook': 'RepeaterBook'}
+SERVICE_TOKEN_RE = re.compile(r'(rbuapp_|app_)[A-Za-z0-9._-]{8,200}')
+USER_AGENT_RE = re.compile(r'[\x20-\x7e]{10,200}')
 
 
 class KeyVault:
@@ -100,6 +106,13 @@ class KeyVault:
                 raise ValueError
             ids.add(key['id']); slots.add(key['slot'])
             KeyVault._validate_cipher(key['secret'])
+        tokens = data.get('service_tokens', {})
+        if not isinstance(tokens, dict):
+            raise ValueError
+        for service, entry in tokens.items():
+            if service not in SERVICE_NAMES or any(not isinstance(entry[k], str) for k in ('created_at', 'last4', 'user_agent')):
+                raise ValueError
+            KeyVault._validate_cipher(entry['secret'])
 
     @staticmethod
     def _validate_cipher(value):
@@ -118,6 +131,12 @@ class KeyVault:
     def _metadata(key):
         return {k: key[k] for k in ('id', 'slot', 'label', 'algorithm', 'created_at', 'note')}
 
+    def _service_tokens(self):
+        if not self._data:
+            return {}
+        return {service: {k: entry[k] for k in ('created_at', 'last4', 'user_agent')}
+                for service, entry in self._data.get('service_tokens', {}).items()}
+
     @synchronized
     def status(self):
         audit = []
@@ -135,7 +154,8 @@ class KeyVault:
         return {'available': self.available, 'exists': self._data is not None or self._error is not None or self.path.exists(),
                 'unlocked': self._master is not None, 'needs_recovery': self._needs_recovery, 'error': self._error,
                 'device_key': {k: device[k] for k in ('algorithm', 'fingerprint_sha256', 'created_at')} if device else None,
-                'radio_keys': [self._metadata(k) for k in sorted(self._data['radio_keys'], key=lambda k: k['slot'])] if self._data else [], 'audit': audit}
+                'radio_keys': [self._metadata(k) for k in sorted(self._data['radio_keys'], key=lambda k: k['slot'])] if self._data else [],
+                'service_tokens': self._service_tokens(), 'audit': audit}
 
     @staticmethod
     def _encrypt(master, value, aad):
@@ -359,6 +379,56 @@ class KeyVault:
     def device_public_pem(self):
         self._require()
         return self._data['device_key']['public_pem']
+
+    @staticmethod
+    def _service(service):
+        if service not in SERVICE_NAMES:
+            raise VaultError(400, 'Unknown service.')
+        return SERVICE_NAMES[service]
+
+    @synchronized
+    def set_service_token(self, service, token, user_agent, *, remote=''):
+        self._require(True)
+        name = self._service(service)
+        token = token.strip() if isinstance(token, str) else ''
+        if not SERVICE_TOKEN_RE.fullmatch(token):
+            raise VaultError(400, 'Enter the RepeaterBook token exactly as shown. It starts with rbuapp_ or app_.')
+        user_agent = user_agent.strip() if isinstance(user_agent, str) else ''
+        if not USER_AGENT_RE.fullmatch(user_agent) or '@' not in user_agent:
+            raise VaultError(400, 'Enter the User-Agent registered with RepeaterBook, with the app name and your contact email.')
+        entry = {'created_at': now(), 'last4': token[-4:], 'user_agent': user_agent}
+        entry['secret'] = self._encrypt(self._master, token.encode('ascii'), b'service-token:' + service.encode())
+        self._data.setdefault('service_tokens', {})[service] = entry
+        self._save()
+        self.record('service-token-saved', f"{name} token ending {entry['last4']}", remote=remote)
+        return self._service_tokens()[service]
+
+    @synchronized
+    def delete_service_token(self, service, *, remote=''):
+        self._require()
+        name = self._service(service)
+        tokens = self._data.get('service_tokens', {})
+        if service not in tokens:
+            raise VaultError(404, f'No {name} token is saved.')
+        del tokens[service]
+        self._save()
+        self.record('service-token-deleted', f'Deleted the {name} token.', remote=remote)
+
+    @synchronized
+    def service_token_info(self, service):
+        self._service(service)
+        return self._service_tokens().get(service)
+
+    @synchronized
+    def use_service_token(self, service, purpose, *, remote=''):
+        self._require(True)
+        name = self._service(service)
+        entry = self._data.get('service_tokens', {}).get(service)
+        if entry is None:
+            raise VaultError(404, f'No {name} token is saved.')
+        token = self._decrypt(self._master, entry['secret'], b'service-token:' + service.encode()).decode('ascii', 'replace')
+        self.record('service-token-used', str(purpose), remote=remote)
+        return token, entry['user_agent']
 
     @synchronized
     def record(self, action, detail, remote=''):

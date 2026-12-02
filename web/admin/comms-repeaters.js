@@ -20,6 +20,13 @@
   const TALKGROUP_LIMIT = 200;
   const DEFAULT_RADIUS_KM = 150;
   const SCHEDULES = [["manual", "Only when I click Update"], ["daily", "Once a day"]];
+  const RB_LINK = "https://www.repeaterbook.com";
+  const RB_CREDIT = "Data courtesy of RepeaterBook.com";
+  const RB_TOKEN_REQUEST = "https://www.repeaterbook.com/api/token_request.php";
+  const RB_AGENT_HINT = "PipBoy-Cache/1.0 (personal radio programming; <your email>)";
+  const RB_SERVICES = { amateur: "Amateur", gmrs: "GMRS" };
+  const RB_MODES = { any: "Any mode", analog: "Analog", tetra: "Tetra" };
+  const RB_STATUS = { "on-air": "On air", "off-air": "Off air", unknown: "Unknown" };
   const STYLE = `
     #comms-repeaters-root [hidden] { display: none !important; }
     #comms-repeaters-root h3 { margin: 16px 0 4px; }
@@ -58,6 +65,7 @@
     #comms-repeaters-root .rp-source > .status { flex: 1 1 100%; margin: 0; }
     #comms-repeaters-root .rp-source > .status:empty { display: none; }
     #comms-repeaters-root details summary { margin-top: 16px; cursor: pointer; }
+    #comms-repeaters-root .rp-rb { min-width: 860px; }
   `;
 
   let built = false;
@@ -86,6 +94,13 @@
   let talkgroupTimer = null;
   let talkgroupSeq = 0;
   const sourceRows = new Map();
+  let rbData = null;
+  let rbSeq = 0;
+  let rbSearchSeq = 0;
+  let rbBusy = false;
+  let rbSearching = false;
+  let rbStateTouched = false;
+  let rbResults = [];
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -201,7 +216,32 @@
       talkgroupSummary: make("summary", { text: "BrandMeister talkgroups (0)" }),
       talkgroupSearch: make("input", { id: id("talkgroup-search"), type: "text", autocomplete: "off", placeholder: "Talkgroup number or name" }),
       talkgroupBody: make("tbody"),
-      talkgroupStatus: make("p", { className: "status", role: "status" })
+      talkgroupStatus: make("p", { className: "status", role: "status" }),
+      rbVault: make("p", { hidden: true }),
+      rbInfo: make("p", { "aria-live": "polite", text: "Loading…" }),
+      rbToken: make("input", { id: id("rb-token"), type: "password", autocomplete: "off", spellcheck: "false", maxlength: "220" }),
+      rbAgent: make("input", { id: id("rb-agent"), type: "text", autocomplete: "off", spellcheck: "false", maxlength: "200", placeholder: RB_AGENT_HINT }),
+      rbSave: make("button", { className: "button", type: "submit", text: "Save token" }),
+      rbTest: make("button", { className: "button", type: "button", text: "Test connection" }),
+      rbDelete: make("button", { className: "button", type: "button", text: "Delete token" }),
+      rbTokenStatus: make("p", { className: "status", role: "status" }),
+      rbState: make("select", { id: id("rb-state") }),
+      rbService: make("select", { id: id("rb-service") }),
+      rbMode: make("select", { id: id("rb-mode") }),
+      rbBand: make("select", { id: id("rb-band") }),
+      rbCity: make("input", { id: id("rb-city"), type: "text", maxlength: "40", autocomplete: "off", placeholder: "Phoenix" }),
+      rbCallsign: make("input", { id: id("rb-callsign"), type: "text", maxlength: "10", autocomplete: "off", spellcheck: "false", placeholder: "W7ABC" }),
+      rbOffAir: make("input", { id: id("rb-off-air"), type: "checkbox" }),
+      rbSearch: make("button", { className: "button", type: "submit", text: "Search RepeaterBook" }),
+      rbSearchStatus: make("p", { className: "status", role: "status" }),
+      rbResultsBox: make("div", { hidden: true }),
+      rbCount: make("p", { "aria-live": "polite" }),
+      rbBody: make("tbody"),
+      rbAnalog: make("button", { className: "button", type: "button", text: "Select all analog" }),
+      rbPicked: make("p", { "aria-live": "polite" }),
+      rbListName: make("input", { id: id("rb-list-name"), type: "text", maxlength: "32", autocomplete: "off", spellcheck: "false", placeholder: "REPEATERBOOK" }),
+      rbSaveList: make("button", { className: "button", type: "submit", text: "Save to PortaPack" }),
+      rbSaveStatus: make("p", { className: "status", role: "status" })
     };
 
     ui.importForm = make("form", { className: "rp-form" }, [
@@ -263,6 +303,44 @@
       make("div", {}, field(id("filter-band"), "Band", ui.filterBand)),
       make("div", {}, field(id("filter-text"), "Search", ui.filterText))
     ]);
+    ui.rbTokenForm = make("form", { className: "rp-form" }, [
+      ...field(id("rb-token"), "RepeaterBook token", ui.rbToken),
+      ...field(id("rb-agent"), "User-Agent registered with the token (app name and your contact email)", ui.rbAgent),
+      make("div", { className: "actions" }, [ui.rbSave, ui.rbTest, ui.rbDelete]),
+      ui.rbTokenStatus
+    ]);
+    ui.rbSearchForm = make("form", { className: "rp-form", role: "search", "aria-label": "Search RepeaterBook", hidden: true }, [
+      make("h3", { text: "Search" }),
+      make("div", { className: "rp-grid" }, [
+        make("div", {}, field(id("rb-state"), "State", ui.rbState)),
+        make("div", {}, field(id("rb-service"), "Service", ui.rbService)),
+        make("div", {}, field(id("rb-mode"), "Mode", ui.rbMode)),
+        make("div", {}, field(id("rb-band"), "Band", ui.rbBand)),
+        make("div", {}, field(id("rb-city"), "City", ui.rbCity)),
+        make("div", {}, field(id("rb-callsign"), "Call sign", ui.rbCallsign))
+      ]),
+      make("label", { className: "rp-check", for: id("rb-off-air") }, [ui.rbOffAir, make("span", { text: "Include off-air repeaters" })]),
+      make("div", { className: "actions" }, [ui.rbSearch]),
+      ui.rbSearchStatus
+    ]);
+    ui.rbSaveForm = make("form", { className: "rp-form" }, [
+      ui.rbPicked,
+      ...field(id("rb-list-name"), "List name on the PortaPack (1-32 letters, digits, _ or -)", ui.rbListName),
+      make("div", { className: "actions" }, [ui.rbSaveList, ui.rbAnalog]),
+      ui.rbSaveStatus
+    ]);
+    ui.rbResultsBox.append(
+      make("h3", { text: "Results" }),
+      ui.rbCount,
+      make("p", { className: "muted" }, [externalLink(RB_LINK, RB_CREDIT)]),
+      make("div", { className: "rp-table-wrap" }, [
+        make("table", { className: "rp-rb" }, [
+          make("thead", {}, [make("tr", {}, ["", "Call sign", "Output (MHz)", "Offset", "Tone", "Modes", "Access", "Status", "Location"].map(text => make("th", { scope: "col", text })))]),
+          ui.rbBody
+        ])
+      ]),
+      ui.rbSaveForm
+    );
     const headings = ["Call sign", "Output (MHz)", "Offset", "Tone", "Mode", "Access", "Location", "Source", "Actions"];
     ui.saveForm = make("form", { className: "rp-form" }, [
       ui.selectedCount,
@@ -285,6 +363,17 @@
         ui.sourcesBox,
         ui.sourcesStatus,
         ui.talkgroups
+      ]),
+      make("section", { className: "card" }, [
+        make("h2", { text: "RepeaterBook" }),
+        make("p", { className: "muted", text: "Search RepeaterBook with your own approved API token. Results are shown here only and are not stored on this server or put on the map." }),
+        make("p", {}, [externalLink(RB_TOKEN_REQUEST, "Request a token")]),
+        make("h3", { text: "Token" }),
+        ui.rbVault,
+        ui.rbInfo,
+        ui.rbTokenForm,
+        ui.rbSearchForm,
+        ui.rbResultsBox
       ]),
       make("section", { className: "card" }, [
         make("h2", { text: "Lists" }),
@@ -372,7 +461,20 @@
       clearTimeout(talkgroupTimer);
       talkgroupTimer = setTimeout(() => loadTalkgroups(), SEARCH_MS);
     });
+    ui.rbTokenForm.addEventListener("submit", saveRbToken);
+    ui.rbTest.addEventListener("click", testRbToken);
+    ui.rbDelete.addEventListener("click", deleteRbToken);
+    ui.rbState.addEventListener("change", () => { rbStateTouched = true; });
+    ui.rbSearchForm.addEventListener("submit", searchRepeaterBook);
+    ui.rbAnalog.addEventListener("click", () => {
+      ui.rbBody.querySelectorAll("input[data-rb]").forEach(input => { if (!input.disabled) input.checked = true; });
+      updateRbPicked();
+    });
+    ui.rbSaveForm.addEventListener("submit", saveRbToPortaPack);
     updateSelected();
+  }
+  function externalLink(href, text) {
+    return make("a", { href, target: "_blank", rel: "noopener noreferrer", text });
   }
 
   async function request(path, body, options) {
@@ -420,7 +522,7 @@
       await loadStatus();
       hideNotice();
       setPageError("");
-      await Promise.all([loadLists(), loadRepeaters(), loadSources()]);
+      await Promise.all([loadLists(), loadRepeaters(), loadSources(), loadRepeaterBook()]);
     } catch (error) {
       if (!error.access) setPageError(error.message);
     }
@@ -540,6 +642,7 @@
     ui.areaState.replaceChildren(option("", "None"), ...states.map(name => option(name, name)));
     ui.areaState.value = states.includes(previous) ? previous : "";
     if (!areaDirty) fillArea(sourcesData.area);
+    defaultRbState();
 
     const items = Array.isArray(sourcesData.sources) ? sourcesData.sources.filter(source => source && source.id) : [];
     const ids = new Set(items.map(source => String(source.id)));
@@ -748,6 +851,246 @@
     } catch (error) {
       if (sequence !== talkgroupSeq) return;
       if (!error.access) ui.talkgroupStatus.textContent = error.message;
+    }
+  }
+
+  // RepeaterBook (results live only in this page)
+
+  const RB_REQUEST = { service: "The portal is not responding.", timeout: 60000 };
+  async function loadRepeaterBook() {
+    const sequence = ++rbSeq;
+    try {
+      const data = await request("/api/repeaterbook", undefined, RB_REQUEST);
+      if (sequence === rbSeq) renderRepeaterBook(data);
+    } catch (error) {
+      if (sequence === rbSeq && !error.access) ui.rbInfo.textContent = error.message;
+    }
+  }
+  function dateText(value) {
+    const date = new Date(typeof value === "number" ? value * 1000 : String(value || ""));
+    return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric" });
+  }
+  function renderRepeaterBook(data) {
+    ++rbSeq;
+    rbData = data || {};
+    const vault = rbData.vault || {};
+    const token = rbData.token && typeof rbData.token === "object" ? rbData.token : null;
+    const ready = !!(vault.available && vault.exists && vault.unlocked);
+    ui.rbVault.hidden = ready;
+    if (!ready) {
+      const security = make("a", { href: "/admin/security.html", text: "Security" });
+      ui.rbVault.replaceChildren(...(vault.available && vault.exists
+        ? ["The key vault is locked, so the RepeaterBook token cannot be used. Sign out and sign in again to unlock it (see ", security, ")."]
+        : ["RepeaterBook tokens are kept in the key vault. Create the key vault first in Settings > ", security, "."]));
+    }
+    ui.rbInfo.hidden = !ready;
+    ui.rbTokenForm.hidden = !ready;
+    ui.rbInfo.textContent = token
+      ? "Saved " + (dateText(token.created_at) || "earlier") + ", ends in " + (token.last4 || "????") + ". User-Agent: " + (token.user_agent || "none")
+      : "No token saved";
+    ui.rbToken.value = "";
+    if (document.activeElement !== ui.rbAgent) ui.rbAgent.value = token?.user_agent || "";
+    ui.rbTest.disabled = ui.rbDelete.disabled = rbBusy || !token;
+    ui.rbSave.disabled = rbBusy;
+
+    const previous = ui.rbState.value;
+    const states = Array.isArray(rbData.states) ? rbData.states.filter(state => state && known(state.id)) : [];
+    ui.rbState.replaceChildren(...states.map(state => option(String(state.id), state.name || String(state.id))));
+    if (states.some(state => String(state.id) === previous)) ui.rbState.value = previous;
+    const fill = (select, values, label) => {
+      const keep = select.value;
+      select.replaceChildren(...(Array.isArray(values) ? values : []).map(value => option(String(value), label(String(value)))));
+      if ([...select.options].some(item => item.value === keep)) select.value = keep;
+    };
+    fill(ui.rbService, rbData.services, value => RB_SERVICES[value] || value);
+    fill(ui.rbMode, rbData.modes, value => RB_MODES[value] || value);
+    fill(ui.rbBand, rbData.bands, value => value === "any" ? "Any band" : (BANDS.find(([key]) => key === value) || [value, value])[1]);
+    defaultRbState();
+
+    ui.rbSearchForm.hidden = !(ready && token);
+    if (ui.rbSearchForm.hidden) dropRbResults();
+    ui.rbSearch.disabled = rbSearching;
+  }
+  function defaultRbState() {
+    if (rbStateTouched || !ui.rbState.options.length) return;
+    const name = String(sourcesData?.area?.state || "").toLowerCase();
+    const match = name && (rbData?.states || []).find(state => String(state?.name || "").toLowerCase() === name);
+    if (match) ui.rbState.value = String(match.id);
+  }
+  function setRbBusy(busy) {
+    rbBusy = busy;
+    const saved = !!rbData?.token;
+    ui.rbSave.disabled = busy;
+    ui.rbTest.disabled = ui.rbDelete.disabled = busy || !saved;
+  }
+  async function saveRbToken(event) {
+    event.preventDefault();
+    if (rbBusy) return;
+    const token = ui.rbToken.value.trim();
+    ui.rbToken.value = "";
+    if (!token) {
+      ui.rbTokenStatus.textContent = "Enter the RepeaterBook token.";
+      ui.rbToken.focus();
+      return;
+    }
+    setRbBusy(true);
+    ui.rbTokenStatus.textContent = "Saving…";
+    try {
+      const data = await request("/api/repeaterbook/token", { token, user_agent: ui.rbAgent.value.trim() }, RB_REQUEST);
+      setRbBusy(false);
+      renderRepeaterBook(data);
+      ui.rbTokenStatus.textContent = "Saved the token.";
+    } catch (error) {
+      setRbBusy(false);
+      if (!error.access) ui.rbTokenStatus.textContent = error.message;
+    } finally {
+      ui.rbToken.value = "";
+    }
+  }
+  async function testRbToken() {
+    if (rbBusy) return;
+    setRbBusy(true);
+    ui.rbTokenStatus.textContent = "Asking RepeaterBook…";
+    try {
+      const data = await request("/api/repeaterbook/test", {}, RB_REQUEST);
+      ui.rbTokenStatus.textContent = data.message || "RepeaterBook accepted the token.";
+    } catch (error) {
+      if (!error.access) ui.rbTokenStatus.textContent = error.message;
+    } finally {
+      setRbBusy(false);
+    }
+  }
+  async function deleteRbToken() {
+    if (rbBusy || !window.confirm("Delete the saved RepeaterBook token from the key vault?")) return;
+    setRbBusy(true);
+    ui.rbTokenStatus.textContent = "Deleting…";
+    try {
+      const data = await request("/api/repeaterbook/token/delete", { confirm: "DELETE" }, RB_REQUEST);
+      setRbBusy(false);
+      renderRepeaterBook(data);
+      ui.rbTokenStatus.textContent = "Deleted the token.";
+    } catch (error) {
+      setRbBusy(false);
+      if (!error.access) ui.rbTokenStatus.textContent = error.message;
+    }
+  }
+  async function searchRepeaterBook(event) {
+    event.preventDefault();
+    if (rbSearching) return;
+    if (!ui.rbState.value) {
+      ui.rbSearchStatus.textContent = "Choose a state.";
+      ui.rbState.focus();
+      return;
+    }
+    const body = { state: ui.rbState.value, service: ui.rbService.value || "amateur", include_off_air: ui.rbOffAir.checked };
+    if (ui.rbMode.value) body.mode = ui.rbMode.value;
+    if (ui.rbBand.value) body.band = ui.rbBand.value;
+    const city = ui.rbCity.value.trim();
+    if (city) body.city = city;
+    const callsign = ui.rbCallsign.value.trim().toUpperCase();
+    if (callsign) body.callsign = callsign;
+    const sequence = ++rbSearchSeq;
+    rbSearching = true;
+    ui.rbSearch.disabled = true;
+    ui.rbSearchStatus.textContent = "Searching RepeaterBook…";
+    try {
+      const data = await request("/api/repeaterbook/search", body, RB_REQUEST);
+      if (sequence !== rbSearchSeq) return;
+      ui.rbSearchStatus.textContent = "";
+      ui.rbSaveStatus.textContent = "";
+      renderRbResults(data);
+    } catch (error) {
+      if (sequence !== rbSearchSeq) return;
+      if (!error.access) ui.rbSearchStatus.textContent = error.message;
+      if (error.status === 409) loadRepeaterBook();
+    } finally {
+      if (sequence === rbSearchSeq) {
+        rbSearching = false;
+        ui.rbSearch.disabled = false;
+      }
+    }
+  }
+  function renderRbResults(data) {
+    rbResults = Array.isArray(data?.repeaters) ? data.repeaters : [];
+    const count = Number(data?.count) || rbResults.length;
+    const total = Number(data?.total) || count;
+    ui.rbCount.textContent = count.toLocaleString("en-US") + " of " + plural(total, "repeater", "repeaters");
+    ui.rbBody.replaceChildren();
+    rbResults.forEach((entry, index) => {
+      const row = make("tr");
+      const box = make("input", { type: "checkbox", disabled: !entry.freqman, "aria-label": "Check " + entryName(entry) });
+      if (!entry.freqman) box.title = entry.freqman_skip || "The PortaPack cannot decode this repeater.";
+      box.dataset.rb = String(index);
+      box.addEventListener("change", updateRbPicked);
+      row.append(make("td", {}, [box]));
+      const link = typeof entry.rb_link === "string" && entry.rb_link.startsWith(RB_LINK + "/") ? entry.rb_link : "";
+      const name = make("strong", { text: entry.callsign || "—" });
+      row.append(make("td", {}, [link ? make("a", { href: link, target: "_blank", rel: "noopener noreferrer" }, [name]) : name]));
+      cell(row, mhz(entry.output_mhz), "rp-nowrap");
+      cell(row, offsetText(entry), "rp-nowrap");
+      cell(row, toneText(entry));
+      cell(row, (Array.isArray(entry.modes) ? entry.modes : [entry.mode]).filter(Boolean).map(mode => MODE_NAMES[mode] || mode).join(", "));
+      cell(row, accessText(entry.access));
+      cell(row, RB_STATUS[entry.status] || entry.status);
+      cell(row, entry.location);
+      ui.rbBody.append(row);
+    });
+    if (!rbResults.length) {
+      const row = make("tr");
+      cell(row, "No repeaters match the search.").colSpan = 9;
+      ui.rbBody.append(row);
+    }
+    ui.rbResultsBox.hidden = false;
+    updateRbPicked();
+  }
+  function rbPickedEntries() {
+    return [...ui.rbBody.querySelectorAll("input[data-rb]:checked")].map(input => rbResults[Number(input.dataset.rb)]).filter(entry => entry?.freqman);
+  }
+  function updateRbPicked() {
+    const count = rbPickedEntries().length;
+    ui.rbPicked.textContent = count ? plural(count, "repeater is", "repeaters are") + " checked." : "No repeaters are checked.";
+    ui.rbAnalog.disabled = !rbResults.some(entry => entry.freqman);
+  }
+  function dropRbResults() {
+    ++rbSearchSeq;
+    rbSearching = false;
+    rbResults = [];
+    if (!built) return;
+    ui.rbBody.replaceChildren();
+    ui.rbCount.textContent = "";
+    ui.rbResultsBox.hidden = true;
+    ui.rbSearch.disabled = false;
+    ui.rbSearchStatus.textContent = "";
+    ui.rbSaveStatus.textContent = "";
+  }
+  async function saveRbToPortaPack(event) {
+    event.preventDefault();
+    if (ui.rbSaveList.disabled) return;
+    const name = ui.rbListName.value.trim();
+    if (!FREQ_NAME.test(name)) {
+      ui.rbSaveStatus.textContent = "Use 1 to 32 letters, digits, _ or - for the list name.";
+      ui.rbListName.focus();
+      return;
+    }
+    const chosen = rbPickedEntries();
+    if (!chosen.length) {
+      ui.rbSaveStatus.textContent = "Check at least one repeater in the table first.";
+      return;
+    }
+    if (chosen.length > MAX_FREQMAN_IDS) {
+      ui.rbSaveStatus.textContent = "Check at most " + MAX_FREQMAN_IDS + " repeaters for one list.";
+      return;
+    }
+    ui.rbSaveList.disabled = true;
+    try {
+      const text = chosen.map(entry => entry.freqman).join("\n") + "\n";
+      if (await writeFreqman(name, text, ui.rbSaveStatus)) {
+        ui.rbSaveStatus.textContent = "Saved " + plural(chosen.length, "repeater", "repeaters") + " to FREQMAN/" + name + ".TXT on the PortaPack.";
+      }
+    } catch (error) {
+      if (!error.access) ui.rbSaveStatus.textContent = error.message || "The frequency list could not be saved.";
+    } finally {
+      ui.rbSaveList.disabled = false;
     }
   }
 
@@ -1146,23 +1489,28 @@
         ui.saveStatus.textContent = "None of the checked repeaters can be saved to the PortaPack." + skippedText;
         return;
       }
-      const service = { service: "The PortaPack service is not responding." };
-      ui.saveStatus.textContent = "Checking the PortaPack…";
-      const listing = await request("/api/sigint/freqman", undefined, service);
-      const files = Array.isArray(listing.files) ? listing.files : [];
-      const exists = files.some(file => String(file?.name || file || "").replace(/\.txt$/i, "").toLowerCase() === name.toLowerCase());
-      if (exists && !window.confirm("Replace the frequency list " + name + ".TXT on the PortaPack?")) {
-        ui.saveStatus.textContent = "Not saved.";
-        return;
-      }
-      ui.saveStatus.textContent = "Saving " + name + ".TXT…";
-      await request("/api/sigint/freqman", { name, text: list.text }, { ...service, timeout: 60000 });
+      if (!(await writeFreqman(name, list.text, ui.saveStatus))) return;
       ui.saveStatus.textContent = "Saved " + plural(count, "repeater", "repeaters") + " to FREQMAN/" + name + ".TXT on the PortaPack." + skippedText;
     } catch (error) {
       if (!error.access) ui.saveStatus.textContent = error.message || "The frequency list could not be saved.";
     } finally {
       ui.saveButton.disabled = false;
     }
+  }
+  // Writes FREQMAN/<name>.TXT, asking before replacing a list. Returns false when the admin declines.
+  async function writeFreqman(name, text, status) {
+    const service = { service: "The PortaPack service is not responding." };
+    status.textContent = "Checking the PortaPack…";
+    const listing = await request("/api/sigint/freqman", undefined, service);
+    const files = Array.isArray(listing.files) ? listing.files : [];
+    const exists = files.some(file => String(file?.name || file || "").replace(/\.txt$/i, "").toLowerCase() === name.toLowerCase());
+    if (exists && !window.confirm("Replace the frequency list " + name + ".TXT on the PortaPack?")) {
+      status.textContent = "Not saved.";
+      return false;
+    }
+    status.textContent = "Saving " + name + ".TXT…";
+    await request("/api/sigint/freqman", { name, text }, { ...service, timeout: 60000 });
+    return true;
   }
 
   function show(view, root, params) {
@@ -1194,6 +1542,9 @@
     pollTimer = null;
     clearTimeout(talkgroupTimer);
     talkgroupTimer = null;
+    ++rbSeq;
+    dropRbResults();
+    if (built) ui.rbToken.value = "";
   }
 
   window.PipBoyComms = window.PipBoyComms || {};

@@ -5,9 +5,9 @@ files they are allowed to use (for example their own RepeaterBook export for
 personal use, a club's CSV, or a CHIRP file). Phase 1 works fully offline: no
 internet access and no API keys. Phase 2 adds free online sources
 (OpenStreetMap, BrandMeister, RadioID.net) that update only when the admin asks
-or on an opt-in daily schedule; the map keeps the last good copy offline. Later
-phases add RepeaterBook with the owner's personal token and DM-32 programming
-files.
+or on an opt-in daily schedule; the map keeps the last good copy offline. Phase 3
+adds RepeaterBook searches with the owner's own token (results are not stored).
+Phase 4 will add DM-32 programming files.
 
 ## Parts
 
@@ -418,6 +418,213 @@ For DMR repeaters the popup also shows the network, DMR ID, and up to 8
 talkgroups as `TG <id> (TS<slot>)`, then "+<n> more". The GeoJSON properties
 gain `dmr_id`, `network` and `talkgroups`.
 
+## RepeaterBook search (phase 3)
+
+RepeaterBook's API needs an approved token (since March 3, 2026 it refuses
+requests without one), and its terms allow approved programming clients to
+keep "only the minimum data reasonably necessary". So PipBoy-Cache uses it as a
+**programming tool**, not as a directory source:
+
+- The admin's own token is stored encrypted in the key vault.
+- A search asks RepeaterBook live and shows the results in Settings. Results
+  are **never stored** on the server or put on the map; they live only in the
+  open page.
+- The admin picks repeaters from the results and saves them to the PortaPack
+  as a frequency list (and, in phase 4, to the DM-32 files).
+- Every result view shows "Data courtesy of RepeaterBook.com" linked to
+  `https://www.repeaterbook.com`, and each repeater links to its RepeaterBook
+  page when the reply has its ids.
+
+RepeaterBook's own rules the client follows: header `X-RB-App-Token`, a
+User-Agent with the app name and the owner's contact email (the one registered
+with the token, otherwise RepeaterBook answers `ua_mismatch`), no automatic
+redirects (any 3xx is an error and the token is never sent elsewhere), TLS
+verification on, back off immediately on 429 and honor `Retry-After`, and no
+retry on auth, scope or User-Agent errors.
+
+### Parts
+
+| Part | File | Notes |
+|---|---|---|
+| Client and parser | `app/pipboy_repeaterbook.py` (new) | Standard library only. Imports helpers from `pipboy_repeaters.py` (same folder). Installed by `scripts/install_portal_service.sh`. |
+| Token storage | `app/preppercache_vault.py` | New "service tokens" in the vault. |
+| API | `app/preppercache_portal.py` | `/api/repeaterbook/*`, handled by the portal itself (it holds the unlocked vault); admin only. |
+| Settings | `web/admin/comms-repeaters.js` | "RepeaterBook" card after "Online sources". |
+
+### Vault: service tokens
+
+The vault file gains an optional top-level object `service_tokens` (a vault
+without it stays valid; `version` stays 1). Only the service id
+`repeaterbook` is allowed. Entry: `{"created_at", "last4", "user_agent",
+"secret": {"nonce", "ciphertext"}}`; the secret is the token encrypted with the
+master key (AES-256-GCM, associated data `b"service-token:repeaterbook"`).
+`_validate_file` checks it like the radio keys (unknown service id, missing
+fields or a bad cipher make the file invalid).
+
+New `KeyVault` methods (all `@synchronized`, `remote` keyword like the others):
+
+- `set_service_token(service, token, user_agent, *, remote='')`: unlocked
+  vault required (423), replaces an existing token. Audit `service-token-saved`,
+  detail `RepeaterBook token ending <last4>`.
+- `delete_service_token(service, *, remote='')`: vault must exist (unlock not
+  needed). 404 "No RepeaterBook token is saved." when absent. Audit
+  `service-token-deleted`.
+- `service_token_info(service)`: `{"created_at", "last4", "user_agent"}` or
+  `None`; no unlock needed.
+- `use_service_token(service, purpose, *, remote='')`: unlocked vault
+  required (423); returns `(token, user_agent)`. Audit `service-token-used`,
+  detail = `purpose` (for example `RepeaterBook search: Arizona`).
+- `status()` gains `"service_tokens": {service: info}` (never the token).
+- `destroy()` removes them with everything else; `rewrap` and `recover` keep
+  them (same master key).
+
+Token rules: `^(rbuapp_|app_)[A-Za-z0-9._-]{8,200}$` (spaces trimmed first),
+else 400 "Enter the RepeaterBook token exactly as shown. It starts with rbuapp_
+or app_." User-Agent: 10-200 printable ASCII characters containing `@`, else
+400 "Enter the User-Agent registered with RepeaterBook, with the app name and
+your contact email." `last4` is the token's last 4 characters. The token never
+appears in any API reply, log line, audit detail or error message.
+
+### Portal API (admin only; 404 for any other `/api/repeaterbook/...` path)
+
+Gate like the repeater routes (an admin password must be set and the request
+signed in). The four POST paths (`token`, `token/delete`, `test`, `search`) are
+added to `RISKY_POST_PATHS` (35 → 39; update the count in
+`tests/test_hardening.py`). Errors are `{"error": "<sentence>"}`.
+
+- `GET /api/repeaterbook` → `{"vault": {"available", "exists", "unlocked"},
+  "token": null or {"created_at", "last4", "user_agent"}, "states": [{"name",
+  "id"}] (50 states plus District of Columbia with two-digit FIPS ids, in name
+  order), "modes": ["any", "analog", "DMR", "NXDN", "P25", "tetra"], "bands":
+  ["any", "10m", "6m", "2m", "1.25m", "70cm", "33cm", "23cm"], "services":
+  ["amateur", "gmrs"], "credit": "Data courtesy of RepeaterBook.com", "link":
+  "https://www.repeaterbook.com"}`.
+- `POST /api/repeaterbook/token` `{"token", "user_agent"}` → same as GET.
+  404 "Create the key vault first in Settings > Security." when there is no
+  vault; 423 "Unlock the key vault first: sign out and sign in again." when
+  locked.
+- `POST /api/repeaterbook/token/delete` `{"confirm": "DELETE"}` → same as GET
+  (400 "Type DELETE to confirm this action." otherwise).
+- `POST /api/repeaterbook/test` `{}` → one request,
+  `export.php?callsign=W1AW`, and `{"ok": true, "message": "RepeaterBook
+  accepted the token."}`, or the error below.
+- `POST /api/repeaterbook/search` `{"state": "<FIPS id>", "service":
+  "amateur"|"gmrs", "mode"?: one of modes, "band"?: one of bands, "city"?: up
+  to 40 letters, digits, spaces, `.`, `'`, `-`, "callsign"?: up to 10 of A-Z
+  0-9 `%` (upper-cased), "include_off_air"?: bool}` → `{"repeaters": [...],
+  "total" (rows RepeaterBook sent), "count" (rows returned), "credit", "link"}`.
+  Bad input → 400 naming the field. No token saved → 409 "Save your RepeaterBook
+  token first." Locked vault → 423 as above.
+
+Request: `GET <base>?state_id=<id>` plus `&mode=<mode>` unless any, `&city=`,
+`&callsign=`, `&stype=gmrs` for GMRS (URL-encoded). `<base>` is
+`https://www.repeaterbook.com/api/export.php`; the environment variable
+`PIPBOY_REPEATERBOOK_URL` overrides it for tests, and only `https` URLs, or
+`http` to `127.0.0.1`/`localhost`, are accepted (else 500 "The RepeaterBook
+address is not allowed."). Headers: `X-RB-App-Token`, `User-Agent` (saved),
+`Accept: application/json`. Timeout 30 s, reply at most 5 MB.
+
+Throttle (in the portal, in memory): at most one RepeaterBook request per
+10 seconds (429 "Wait <n> seconds before asking RepeaterBook again."). After
+RepeaterBook answers 429, refuse further requests until `Retry-After` seconds
+(default 60, at most 3600) have passed, with the same message. Both limits live in
+`pipboy_repeaterbook.py`, which also has `reset_repeaterbook_throttle()` (clears
+both; used by tests only).
+
+Errors from RepeaterBook (the reply body may be JSON with `code` or `error`
+holding one of these codes; match the code first, then the HTTP status):
+
+| Code or status | HTTP to the browser | Message |
+|---|---|---|
+| `auth_missing`, `auth_invalid`, 401 | 502 | RepeaterBook rejected the token. Check it on repeaterbook.com. |
+| `auth_inactive`, `auth_revoked` | 502 | RepeaterBook says this token is no longer active. |
+| `auth_scope_denied`, 403 without a code | 502 | This token is not allowed to use RepeaterBook's North America data. |
+| `ua_mismatch` | 502 | RepeaterBook says the User-Agent does not match the one registered with this token. |
+| `rate_limited`, 429 | 429 | RepeaterBook asked us to slow down. Try again in <n> seconds. |
+| 3xx | 502 | RepeaterBook redirected the request, so it was stopped. |
+| other 4xx/5xx, unreadable JSON | 502 | RepeaterBook sent a reply PipBoy-Cache could not read. |
+| network error, timeout | 502 | No internet connection, or RepeaterBook could not be reached. |
+
+### Parsing the reply
+
+RepeaterBook does not publish its JSON key names, so read them loosely: the
+reply is `{"count", "results": [...]}` (a bare list is also accepted), and each
+key is matched after lower-casing and removing everything but letters and
+digits (`"Input Freq"` → `inputfreq`). Known names (from RepeaterBook's export
+format; the first present wins):
+
+| Field | Keys |
+|---|---|
+| `output_mhz` | Frequency |
+| `input_mhz` | Input Freq, Input Frequency |
+| `tone_up` | PL, PL/CTCSS Uplink, Uplink Tone, CTCSS |
+| `tone_down` | TSQ, PL/CTCSS TSQ Downlink, Downlink Tone |
+| `callsign` | Callsign |
+| `location` | Nearest City, Location, City, then Landmark; `, <State>` added when State is present |
+| `lat`, `lon` | Lat, Latitude / Long, Lon, Longitude |
+| `access` | Use, Use/Membership (same words as the CSV import) |
+| `status` | Operational Status (`on-air`, `off-air`, `unknown` from the text) |
+| `color_code` | DMR Color Code |
+| `dmr_id` | DMR ID |
+| `notes` | Notes |
+| `last_update` | Last Update (text, up to 20 characters) |
+| ids | State ID, Rptr ID / Repeater ID |
+
+Values go through the same helpers as the CSV import (frequencies, tones,
+access, text limits). Modes: the capability flags `FM Analog` / `Analog
+Capable`, `DMR` / `DMR Capable`, `D-Star` / `D-Star Capable`, `System Fusion` /
+`Yaesu System Fusion Capable`, `APCO P-25` / `P-25 Capable`, `NXDN` / `NXDN
+Capable`, `M17`, `Tetra` / `Tetra Capable` count as on when the value is `Yes`,
+`true`, `1` or `On`. `modes` lists every capability that is on (`FM`, `DMR`,
+`DSTAR`, `FUSION`, `P25`, `NXDN`, `M17` → `OTHER`, `TETRA` → `OTHER`, without
+duplicates); `mode` is the first of FM, DMR, DSTAR, FUSION, P25, NXDN, OTHER
+that is on, else FM. Rows without a valid output frequency are skipped.
+`offset_mhz` as elsewhere. `rb_link` =
+`https://www.repeaterbook.com/repeaters/details.php?state_id=<State ID>&ID=<Rptr ID>`
+when both are digits, else null. Off-air rows are dropped unless
+`include_off_air`. The `band` filter uses the repeater service's bands. At most
+1000 rows are returned, sorted by output frequency.
+
+Each returned repeater also has `freqman`: the Mayhem line
+`f=<output Hz>,d=<description>` built with the repeater service's
+`freqman_description`, when `mode` is analog (FM), else null with
+`freqman_skip` "The PortaPack cannot decode <mode>.". The browser joins the
+lines of the repeaters the admin picked and saves them with `POST
+/api/sigint/freqman` like the other lists.
+
+### Settings → Comms → Repeaters: "RepeaterBook" card
+
+After "Online sources":
+
+1. Intro: "Search RepeaterBook with your own approved API token. Results are
+   shown here only and are not stored on this server or put on the map." and a
+   link "Request a token" to
+   `https://www.repeaterbook.com/api/token_request.php` (opens in a new tab,
+   `rel="noopener noreferrer"`).
+2. Token: when the vault is missing or locked, a sentence saying so (with the
+   Security page link) and no form. Otherwise: "Saved <date>, ends in
+   <last4>" and the User-Agent, or "No token saved"; a password field for the
+   token (never pre-filled, `autocomplete="off"`), a User-Agent field
+   (pre-filled with the saved one, else `PipBoy-Cache/1.0 (personal radio
+   programming; <your email>)` as placeholder only), "Save token", "Test
+   connection", and "Delete token" (asks first, sends `confirm: "DELETE"`).
+   The token field is cleared after every save attempt.
+3. Search (only when a token is saved): state (select from `states`,
+   defaulting to the Online sources area state when set), service (Amateur /
+   GMRS), mode, band, city, call sign, "Include off-air repeaters", and
+   "Search RepeaterBook". Shows the throttle and error sentences as returned.
+4. Results: count line ("<count> of <total> repeaters"), the credit line
+   "Data courtesy of RepeaterBook.com" as a link to `https://www.repeaterbook.com`,
+   and a table: checkbox, call sign (linked to `rb_link` when present), output,
+   offset, tone, modes, access, status, location. Checkboxes are disabled for
+   rows without `freqman` (title = `freqman_skip`). "Select all analog", a list
+   name (same rules as the other PortaPack save), and "Save to PortaPack",
+   which joins the picked `freqman` lines and posts
+   `{"name", "text"}` to `/api/sigint/freqman`, with the same replace prompt and
+   messages as the existing Save to PortaPack.
+5. Results are dropped when the view is hidden. Nothing about the results is
+   written to `localStorage`.
+
 ## Not built yet
 
-RepeaterBook with a personal token (phase 3), DM-32 export (phase 4).
+DM-32 export (phase 4).

@@ -35,6 +35,10 @@ from urllib import error, parse, request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from preppercache_vault import KeyVault, VaultError
+try:
+    import pipboy_repeaterbook
+except Exception:
+    pipboy_repeaterbook = None
 
 KIWIX_MIRROR_ROOT = "https://cdimage.debian.org/mirror/kiwix.org/zim/"
 MAP_TERRAIN_SOURCE_DEFAULT = "https://download.mapterhorn.com/planet.pmtiles"
@@ -613,6 +617,7 @@ RISKY_POST_PATHS = frozenset({
     "/api/files/zim-import", "/api/content/remove", "/api/maps/remove", "/api/content/upload",
     "/api/files/copy", "/api/files/move", "/api/files/rename", "/api/files/delete", "/api/files/mkdir",
     "/api/content/set", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove", "/api/maps/floodzones/remove",
+    "/api/repeaterbook/token", "/api/repeaterbook/token/delete", "/api/repeaterbook/test", "/api/repeaterbook/search",
 })
 
 
@@ -639,6 +644,14 @@ REPEATERS_PATH = re.compile(
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000
 REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
+# RepeaterBook searches run in the portal itself because it holds the unlocked key vault.
+REPEATERBOOK_POST_PATH = re.compile(r"/api/repeaterbook/(token|token/delete|test|search)")
+REPEATERBOOK_MAX_BODY = 4096
+REPEATERBOOK_MISSING = "Install the repeater service first."
+REPEATERBOOK_VAULT_ERRORS = {
+    "Create the key vault first.": "Create the key vault first in Settings > Security.",
+    "Unlock the key vault with the admin password first.": "Unlock the key vault first: sign out and sign in again.",
+}
 
 
 def mesh_service_url() -> str:
@@ -5648,6 +5661,10 @@ class PortalHandler(BaseHTTPRequestHandler):
                 self.send_json({"error": "Enter the admin password to unlock Settings."}, status=401)
             return
 
+        if path == "/api/repeaterbook" or path.startswith("/api/repeaterbook/"):
+            if self.repeaterbook_request_allowed(path == "/api/repeaterbook", access):
+                self.send_json(self.repeaterbook_state())
+            return
         if path.startswith("/api/mesh/"):
             if self.mesh_request_allowed(path, access):
                 self.proxy_mesh("GET", parsed, None)
@@ -5801,6 +5818,11 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json({"error": "Enter the admin password to unlock Settings."}, status=401)
             return
 
+        if parsed.path == "/api/repeaterbook" or parsed.path.startswith("/api/repeaterbook/"):
+            allowed = REPEATERBOOK_POST_PATH.fullmatch(parsed.path) is not None
+            if self.repeaterbook_request_allowed(allowed, self.portal_state.admin_access.status(token)):
+                self.handle_repeaterbook_action(parsed.path)
+            return
         if parsed.path.startswith("/api/mesh/"):
             if not self.mesh_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
                 return
@@ -6238,6 +6260,88 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_json(result if result is not None else vault.status())
         except (VaultError, AdminAccessError) as exc:
             self.send_json({"error": str(exc)}, status=exc.status)
+
+    def repeaterbook_request_allowed(self, known: bool, access: dict) -> bool:
+        if not known:
+            self.send_json({"error": "Not found"}, status=404)
+            return False
+        if not access["enabled"]:
+            self.send_json({
+                "error": "Set an admin password in Settings before using this action.",
+                "admin_password_required": True,
+            }, status=403)
+            return False
+        if pipboy_repeaterbook is None:
+            self.send_json({"error": REPEATERBOOK_MISSING}, status=503)
+            return False
+        return True
+
+    def repeaterbook_state(self) -> dict:
+        vault = self.portal_state.key_vault
+        status = vault.status()
+        try:
+            token = vault.service_token_info("repeaterbook")
+        except VaultError:
+            token = None
+        return dict({"vault": {key: status[key] for key in ("available", "exists", "unlocked")}, "token": token},
+                    **pipboy_repeaterbook.options())
+
+    def repeaterbook_credentials(self, purpose: str):
+        """Check the saved token before asking RepeaterBook; the returned callable decrypts it (and audits the use)."""
+        vault = self.portal_state.key_vault
+        status = vault.status()
+        if status["error"]:
+            raise VaultError(500, status["error"])
+        if not status["exists"]:
+            raise VaultError(404, "Create the key vault first.")
+        if vault.service_token_info("repeaterbook") is None:
+            raise VaultError(409, "Save your RepeaterBook token first.")
+        if not status["unlocked"]:
+            raise VaultError(423, "Unlock the key vault with the admin password first.")
+        remote = self.vault_remote()
+        return lambda: vault.use_service_token("repeaterbook", purpose, remote=remote)
+
+    def handle_repeaterbook_action(self, path: str) -> None:
+        # Request bodies hold the token, so they are never logged or echoed.
+        if self.headers.get_content_type() != "application/json":
+            self.send_json({"error": "Send Settings changes as JSON."}, status=415)
+            return
+        length = self.headers.get("Content-Length", "0")
+        if not length.isascii() or not length.isdecimal() or int(length) > REPEATERBOOK_MAX_BODY:
+            self.send_json({"error": "That request is too large."}, status=413)
+            return
+        try:
+            payload = json.loads(self.rfile.read(int(length)).decode("utf-8") or "{}")
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self.send_json({"error": "Invalid JSON"}, status=400)
+            return
+        if not isinstance(payload, dict):
+            self.send_json({"error": "Send a JSON object."}, status=400)
+            return
+        vault = self.portal_state.key_vault
+        action = path.removeprefix("/api/repeaterbook/")
+        try:
+            if action == "token":
+                vault.set_service_token("repeaterbook", payload.get("token"), payload.get("user_agent"), remote=self.vault_remote())
+                result = self.repeaterbook_state()
+            elif action == "token/delete":
+                if payload.get("confirm") != "DELETE":
+                    raise VaultError(400, "Type DELETE to confirm this action.")
+                vault.delete_service_token("repeaterbook", remote=self.vault_remote())
+                result = self.repeaterbook_state()
+            elif action == "test":
+                result = pipboy_repeaterbook.check_token(self.repeaterbook_credentials("RepeaterBook connection test"))
+            else:
+                options = pipboy_repeaterbook.validate_search(payload)
+                credentials = self.repeaterbook_credentials(pipboy_repeaterbook.search_purpose(options))
+                result = pipboy_repeaterbook.search(options, credentials)
+        except VaultError as exc:
+            self.send_json({"error": REPEATERBOOK_VAULT_ERRORS.get(exc.message, exc.message)}, status=exc.status)
+            return
+        except pipboy_repeaterbook.RepeaterBookError as exc:
+            self.send_json({"error": exc.message}, status=exc.status)
+            return
+        self.send_json(result)
 
     def handle_admin_action(self, path: str, token: str, *, secure: bool) -> None:
         access = self.portal_state.admin_access

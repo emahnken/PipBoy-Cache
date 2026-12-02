@@ -303,6 +303,102 @@ class VaultTests(unittest.TestCase):
         self.assertEqual(data['password_wrap']['scrypt']['n'], 2048)
         self.assertTrue(self.vault.unlock('replacement password'))
 
+    SERVICE_TOKEN = 'rbuapp_' + 'Vault7test' * 3 + 'Zq4m'
+    SERVICE_UA = 'PipBoy-Cache/1.0 (personal radio programming; owner@example.com)'
+
+    def test_service_token_lifecycle(self):
+        self.assertIsNone(self.vault.service_token_info('repeaterbook'))
+        with self.assertRaises(VaultError) as error:
+            self.vault.set_service_token('repeaterbook', self.SERVICE_TOKEN, self.SERVICE_UA)
+        self.assertEqual(error.exception.status, 404)
+        self.create()
+        info = self.vault.set_service_token('repeaterbook', '  ' + self.SERVICE_TOKEN + ' ', self.SERVICE_UA, remote='192.0.2.1')
+        self.assertEqual(set(info), {'created_at', 'last4', 'user_agent'})
+        self.assertEqual((info['last4'], info['user_agent']), ('Zq4m', self.SERVICE_UA))
+        self.assertEqual(self.vault.status()['service_tokens'], {'repeaterbook': info})
+        self.assertEqual(self.vault.use_service_token('repeaterbook', 'RepeaterBook search: Ohio'), (self.SERVICE_TOKEN, self.SERVICE_UA))
+        replaced = self.vault.set_service_token('repeaterbook', 'app_' + 'b' * 12, self.SERVICE_UA)
+        self.assertEqual(replaced['last4'], 'bbbb')
+        self.vault.lock()
+        self.assertEqual(self.vault.service_token_info('repeaterbook'), replaced)
+        for call in (lambda: self.vault.use_service_token('repeaterbook', 'x'),
+                     lambda: self.vault.set_service_token('repeaterbook', self.SERVICE_TOKEN, self.SERVICE_UA)):
+            with self.assertRaises(VaultError) as error:
+                call()
+            self.assertEqual(error.exception.status, 423)
+        self.vault.delete_service_token('repeaterbook')
+        self.assertIsNone(self.vault.service_token_info('repeaterbook'))
+        self.assertEqual(self.vault.status()['service_tokens'], {})
+        with self.assertRaises(VaultError) as error:
+            self.vault.delete_service_token('repeaterbook')
+        self.assertEqual((error.exception.status, error.exception.message), (404, 'No RepeaterBook token is saved.'))
+        actions = [json.loads(line) for line in self.vault.audit_path.read_text().splitlines()]
+        details = {(a['action'], a['detail']) for a in actions}
+        self.assertIn(('service-token-saved', 'RepeaterBook token ending Zq4m'), details)
+        self.assertIn(('service-token-used', 'RepeaterBook search: Ohio'), details)
+        self.assertIn('service-token-deleted', {a['action'] for a in actions})
+
+    def test_service_token_validation(self):
+        self.create()
+        for token, user_agent in (('abc_' + 'a' * 20, self.SERVICE_UA), ('app_1234567', self.SERVICE_UA),
+                                  ('app_' + 'a' * 201, self.SERVICE_UA), ('app_has space here', self.SERVICE_UA),
+                                  (None, self.SERVICE_UA), (self.SERVICE_TOKEN, 'no email here'), (self.SERVICE_TOKEN, 'a@b.c'),
+                                  (self.SERVICE_TOKEN, 'x@example.com' + 'x' * 200), (self.SERVICE_TOKEN, 'me@example.com\nX-Other: 1'),
+                                  (self.SERVICE_TOKEN, 'mé@example.com'), (self.SERVICE_TOKEN, None)):
+            with self.subTest(token=token, user_agent=user_agent), self.assertRaises(VaultError) as error:
+                self.vault.set_service_token('repeaterbook', token, user_agent)
+            self.assertEqual(error.exception.status, 400)
+            self.assertNotIn(self.SERVICE_TOKEN, error.exception.message)
+        with self.assertRaises(VaultError) as error:
+            self.vault.set_service_token('other', self.SERVICE_TOKEN, self.SERVICE_UA)
+        self.assertEqual(error.exception.status, 400)
+        self.assertIsNone(self.vault.service_token_info('repeaterbook'))
+
+    def test_service_token_never_plain(self):
+        self.create()
+        self.vault.set_service_token('repeaterbook', self.SERVICE_TOKEN, self.SERVICE_UA)
+        self.vault.use_service_token('repeaterbook', 'check')
+        for path in (self.vault.path, self.vault.audit_path):
+            self.assertNotIn(self.SERVICE_TOKEN[7:], path.read_text())
+        self.assertNotIn(self.SERVICE_TOKEN, json.dumps(self.vault.status()))
+        data = json.loads(self.vault.path.read_text())
+        self.assertEqual(set(data['service_tokens']['repeaterbook']), {'created_at', 'last4', 'user_agent', 'secret'})
+
+    def test_service_token_survives_rewrap_recover_restart(self):
+        code = self.create()
+        self.vault.set_service_token('repeaterbook', self.SERVICE_TOKEN, self.SERVICE_UA)
+        self.vault.rewrap(self.password, 'second password')
+        self.vault.recover(code, 'third password')
+        restarted = KeyVault(self.vault.path, self.vault.audit_path)
+        self.assertEqual(restarted.service_token_info('repeaterbook')['last4'], 'Zq4m')
+        self.assertTrue(restarted.unlock('third password'))
+        self.assertEqual(restarted.use_service_token('repeaterbook', 'x')[0], self.SERVICE_TOKEN)
+        restarted.destroy()
+        self.assertIsNone(restarted.service_token_info('repeaterbook'))
+
+    def test_service_token_file_validation(self):
+        self.create()
+        self.vault.set_service_token('repeaterbook', self.SERVICE_TOKEN, self.SERVICE_UA)
+        good = json.loads(self.vault.path.read_text())
+        entry = good['service_tokens']['repeaterbook']
+        old = json.loads(self.vault.path.read_text())
+        del old['service_tokens']
+        self.vault.path.write_text(json.dumps(old))
+        self.assertIsNone(KeyVault(self.vault.path, self.vault.audit_path).status()['error'])
+        for tokens in ([], {'other': entry}, {'repeaterbook': dict(entry, last4=4)},
+                       {'repeaterbook': {k: v for k, v in entry.items() if k != 'user_agent'}},
+                       {'repeaterbook': dict(entry, secret={'nonce': '00', 'ciphertext': '00' * 16})}):
+            with self.subTest(tokens=tokens):
+                self.vault.path.write_text(json.dumps(dict(good, service_tokens=tokens)))
+                self.assertTrue(KeyVault(self.vault.path, self.vault.audit_path).status()['error'])
+        tampered = dict(good, service_tokens={'repeaterbook': dict(entry, secret=dict(entry['secret'], ciphertext='11' * 32))})
+        self.vault.path.write_text(json.dumps(tampered))
+        restarted = KeyVault(self.vault.path, self.vault.audit_path)
+        restarted.unlock(self.password)
+        with self.assertRaises(VaultError) as error:
+            restarted.use_service_token('repeaterbook', 'x')
+        self.assertEqual(error.exception.status, 500)
+
     def test_password_rewrap_failure_locks(self):
         self.create()
         with patch.object(self.vault, 'rewrap', side_effect=VaultError(403, 'Cannot unlock.')):

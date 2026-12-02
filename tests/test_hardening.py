@@ -45,12 +45,14 @@ class HardeningTests(unittest.TestCase):
 
     def test_all_risky_paths_require_password(self):
         self.assertIsInstance(portal.RISKY_POST_PATHS, frozenset)
-        self.assertEqual(len(portal.RISKY_POST_PATHS), 35)
+        self.assertEqual(len(portal.RISKY_POST_PATHS), 39)
         for path in ("/api/security/tls/renew-server", "/api/security/tls/renew-authority", "/api/files/delete", "/api/files/move", "/api/files/copy", "/api/files/rename",
                      "/api/files/mkdir", "/api/content/set", "/api/maps/terrain/remove", "/api/maps/obstacles/remove", "/api/maps/powerlines/remove", "/api/maps/floodzones/remove"):
             self.assertIn(path, portal.RISKY_POST_PATHS)
         for suffix in ('create', 'unlock', 'lock', 'recover', 'destroy', 'radio-keys/generate', 'radio-keys/import', 'radio-keys/reveal', 'radio-keys/delete', 'device-key/regenerate'):
             self.assertIn("/api/security/vault/" + suffix, portal.RISKY_POST_PATHS)
+        for suffix in ('token', 'token/delete', 'test', 'search'):
+            self.assertIn("/api/repeaterbook/" + suffix, portal.RISKY_POST_PATHS)
         for path in portal.RISKY_POST_PATHS:
             with self.subTest(path=path):
                 self.assertTrue(portal.admin_password_required(path, False))
