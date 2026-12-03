@@ -644,6 +644,9 @@ REPEATERS_PATH = re.compile(
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000
 REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
+HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete)")
+HANDHELD_MAX_BODY = 4096
+HANDHELD_DOWN_ERROR = "The handheld radio service is not running. Check the pipboy-handheld service."
 # RepeaterBook searches run in the portal itself because it holds the unlocked key vault.
 REPEATERBOOK_POST_PATH = re.compile(r"/api/repeaterbook/(token|token/delete|test|search)")
 REPEATERBOOK_MAX_BODY = 4096
@@ -664,6 +667,10 @@ def sigint_service_url() -> str:
 
 def repeaters_service_url() -> str:
     return os.environ.get("PIPBOY_REPEATERS_URL", "http://127.0.0.1:8097").rstrip("/")
+
+
+def handheld_service_url() -> str:
+    return os.environ.get("PIPBOY_HANDHELD_URL", "http://127.0.0.1:8098").rstrip("/")
 
 
 def validate_ap_passphrase(value: object) -> str:
@@ -5680,6 +5687,10 @@ class PortalHandler(BaseHTTPRequestHandler):
             if self.repeaters_request_allowed(path, access):
                 self.proxy_repeaters("GET", parsed, None)
             return
+        if path.startswith("/api/handheld/"):
+            if self.handheld_request_allowed(path, access):
+                self.proxy_handheld("GET", parsed, None)
+            return
         if path == "/api/state":
             self.send_json(self.portal_state.load_state())
             return
@@ -5843,6 +5854,13 @@ class PortalHandler(BaseHTTPRequestHandler):
             body = self.read_proxy_body(REPEATERS_MAX_BODY)
             if body is not None:
                 self.proxy_repeaters("POST", parsed, body)
+            return
+        if parsed.path.startswith("/api/handheld/"):
+            if not self.handheld_request_allowed(parsed.path, self.portal_state.admin_access.status(token)):
+                return
+            body = self.read_proxy_body(HANDHELD_MAX_BODY)
+            if body is not None:
+                self.proxy_handheld("POST", parsed, body)
             return
 
         if admin_password_required(parsed.path, self.portal_state.admin_access.status(token)["enabled"]):
@@ -6502,6 +6520,15 @@ class PortalHandler(BaseHTTPRequestHandler):
         self.proxy_local_json(
             self.local_service_request(repeaters_service_url(), "/api/repeaters", method, parsed, body), 30,
             REPEATERS_DOWN_ERROR, "The repeater service returned an unexpected response.",
+        )
+
+    def handheld_request_allowed(self, path: str, access: dict) -> bool:
+        return self.local_service_allowed(HANDHELD_PATH, path, access, "the handheld radio")
+
+    def proxy_handheld(self, method: str, parsed, body: bytes | None) -> None:
+        self.proxy_local_json(
+            self.local_service_request(handheld_service_url(), "/api/handheld", method, parsed, body), 15,
+            HANDHELD_DOWN_ERROR, "The handheld radio service returned an unexpected response.",
         )
 
     def stream_sigint_download(self, parsed) -> None:

@@ -20,6 +20,7 @@ install -m 0644 "$REPO_ROOT/web/admin/security.html" "$PREPPERCACHE_ADMIN_ROOT/s
 install -m 0644 "$REPO_ROOT/web/admin/comms-mesh.js" "$PREPPERCACHE_ADMIN_ROOT/comms-mesh.js"
 install -m 0644 "$REPO_ROOT/web/admin/comms-vault.js" "$PREPPERCACHE_ADMIN_ROOT/comms-vault.js"
 install -m 0644 "$REPO_ROOT/web/admin/comms-repeaters.js" "$PREPPERCACHE_ADMIN_ROOT/comms-repeaters.js"
+install -m 0644 "$REPO_ROOT/web/admin/comms-handheld.js" "$PREPPERCACHE_ADMIN_ROOT/comms-handheld.js"
 install -m 0644 "$REPO_ROOT/web/admin/sigint-portapack.js" "$PREPPERCACHE_ADMIN_ROOT/sigint-portapack.js"
 install -m 0644 "$REPO_ROOT/web/admin/sigint-frequencies.js" "$PREPPERCACHE_ADMIN_ROOT/sigint-frequencies.js"
 install -m 0644 "$REPO_ROOT/web/admin/sigint-frequencies.json" "$PREPPERCACHE_ADMIN_ROOT/sigint-frequencies.json"

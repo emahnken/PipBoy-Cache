@@ -351,7 +351,8 @@ class BrowserSmokeTests(unittest.TestCase):
                     Map: class {
                         constructor(options) {
                             const canvas = document.querySelector("#map");
-                            const sources = Object.values(options.style.sources);
+                            // Count only map archives (vector sources); the viewer also adds overlays such as the MGRS grid.
+                            const sources = Object.values(options.style.sources).filter((source) => source.type === "vector");
                             canvas.dataset.testSources = sources.length;
                             canvas.dataset.testCameraZoom = options.maxZoom;
                             canvas.dataset.testTileZoom = sources[0].maxzoom;
@@ -371,6 +372,8 @@ class BrowserSmokeTests(unittest.TestCase):
                 } };
             """,
             "basemaps.js": "const basemaps = { layers() { return []; }, namedFlavor() {} };",
+            # maplibre-contour: the viewer checks window.mlcontour before using it, so an empty stub is enough.
+            "index.min.js": "",
         }
         self.page.add_init_script(f"window.testMapsInstalled = {str(bool(files)).lower()}")
         self.page.route(re.compile(r"/maps/vendor/.*\.js$"), lambda route: route.fulfill(

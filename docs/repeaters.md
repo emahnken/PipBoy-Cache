@@ -790,4 +790,5 @@ not change.
 ## Not built yet
 
 DM-32 export (needs a CSV exported from the owner's DM-32 programming
-software), and programming radios straight from the Pi (phase 5).
+software), and writing channels to radios straight from the Pi (phase 5b).
+Reading a UV-82 from the Pi (phase 5a) is in [handheld.md](handheld.md).

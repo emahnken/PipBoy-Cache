@@ -1725,9 +1725,8 @@
       border-bottom: 1px solid var(--border-primary, #8da9a5);
     }
     .comms-tabs .comms-tab {
-      flex: 1 1 0;
+      flex: 1 1 auto;
       width: auto;
-      min-width: 0;
       padding: 10px 12px;
       box-shadow: none;
       white-space: nowrap;
@@ -2528,6 +2527,7 @@
         <a class="button comms-tab" role="tab" id="comms-tab-radio" data-comms-tab="radio" href="#comms/radio" aria-controls="comms-view-radio" aria-selected="true">Radio</a>
         <a class="button comms-tab" role="tab" id="comms-tab-mesh" data-comms-tab="mesh" href="#comms/mesh" aria-controls="comms-view-mesh" aria-selected="false">Mesh</a>
         <a class="button comms-tab" role="tab" id="comms-tab-repeaters" data-comms-tab="repeaters" href="#comms/repeaters" aria-controls="comms-view-repeaters" aria-selected="false">Repeaters</a>
+        <a class="button comms-tab" role="tab" id="comms-tab-handheld" data-comms-tab="handheld" href="#comms/handheld" aria-controls="comms-view-handheld" aria-selected="false">Handheld</a>
         <a class="button comms-tab" role="tab" id="comms-tab-security" data-comms-tab="security" href="#comms/security" aria-controls="comms-view-security" aria-selected="false">Security</a>
       </nav>
       <div class="comms-view" role="tabpanel" id="comms-view-radio" data-comms-view="radio" aria-labelledby="comms-tab-radio">
@@ -2538,6 +2538,9 @@
       </div>
       <div class="comms-view" role="tabpanel" id="comms-view-repeaters" data-comms-view="repeaters" aria-labelledby="comms-tab-repeaters" hidden>
         <div id="comms-repeaters-root"></div>
+      </div>
+      <div class="comms-view" role="tabpanel" id="comms-view-handheld" data-comms-view="handheld" aria-labelledby="comms-tab-handheld" hidden>
+        <div id="comms-handheld-root"></div>
       </div>
       <div class="comms-view" role="tabpanel" id="comms-view-security" data-comms-view="security" aria-labelledby="comms-tab-security" hidden>
         <div id="comms-security-root"></div>
@@ -2675,7 +2678,7 @@
       const [path, query] = window.location.hash.slice(1).split("?");
       const view = path.trim().toLowerCase().split("/")[1];
       return {
-        view: ["radio", "mesh", "repeaters", "security"].includes(view) ? view : "radio",
+        view: ["radio", "mesh", "repeaters", "handheld", "security"].includes(view) ? view : "radio",
         params: new URLSearchParams(query || ""),
       };
     }
@@ -2688,9 +2691,9 @@
       document.querySelectorAll("[data-comms-view]").forEach((panel) => {
         panel.hidden = panel.dataset.commsView !== view;
       });
-      // Radio and Security belong to the vault module; Mesh and Repeaters have their own.
-      const module = view === "mesh" || view === "repeaters" ? view : "vault";
-      ["vault", "mesh", "repeaters"].forEach((name) => {
+      // Radio and Security belong to the vault module; Mesh, Repeaters and Handheld have their own.
+      const module = view === "mesh" || view === "repeaters" || view === "handheld" ? view : "vault";
+      ["vault", "mesh", "repeaters", "handheld"].forEach((name) => {
         if (name !== module) window.PipBoyComms?.[name]?.hide();
       });
       window.PipBoyComms?.[module]?.show(view, document.getElementById("comms-" + view + "-root"), params);
@@ -2700,6 +2703,7 @@
       window.PipBoyComms?.mesh?.hide();
       window.PipBoyComms?.vault?.hide();
       window.PipBoyComms?.repeaters?.hide();
+      window.PipBoyComms?.handheld?.hide();
     }
 
     function showSigintView() {
@@ -6808,6 +6812,7 @@
   <script src="/admin/comms-mesh.js" defer></script>
   <script src="/admin/comms-vault.js" defer></script>
   <script src="/admin/comms-repeaters.js" defer></script>
+  <script src="/admin/comms-handheld.js" defer></script>
   <script src="/admin/sigint-portapack.js" defer></script>
   <script src="/admin/sigint-frequencies.js" defer></script>
 </body>
