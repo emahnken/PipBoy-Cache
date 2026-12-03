@@ -4,7 +4,8 @@ Status: phase 5a (read only). First read from a real UV-82 (firmware N822413) on
 December 2, 2026. Phase 5a.2 adds the full backup (all of the radio's extra
 memory) and a read-only settings view. Phase 5a.3 adds cable detection.
 Phase 5b adds templates and writing channels to the radio (see "Phase 5b"). Phase 5c adds a rules
-check for transmit channels (see "Phase 5c").
+check for transmit channels (see "Phase 5c"). Phase 5d exports a
+template for the DM-32 (see "Phase 5d").
 
 PipBoy-Cache can read the channels stored in a Baofeng UV-82 through its USB
 programming cable, keep the result as a backup, and show the channels on the
@@ -358,6 +359,7 @@ real port is opened). The graders import these names:
   `def write_image(port, make_target, progress=None, sleep=time.sleep)`, and
   `SimulatedUV82.image()` (see Phase 5b).
 - Phase 5c: `def check_rules(channels, license) -> list` (see Phase 5c).
+- Phase 5d: `DM32_HEADER`, `DM32_BANDS`, `def dm32_csv(...)` (see Phase 5d).
 
 ### Simulated radio
 
@@ -458,7 +460,7 @@ Error sentences from the download:
 
 ## Portal
 
-`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only)`
+`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32)`
 is proxied to `PIPBOY_HANDHELD_URL` (default `http://127.0.0.1:8098`) like the
 PortaPack service: admin password required, JSON only, request bodies at most
 4096 bytes, 15 second timeout, and when the service is down: "The handheld radio
@@ -930,3 +932,107 @@ order. `rules` JSON: `{"license", "issues": [...]}`.
   receive only, and opens it.
 - "Write to radio" adds "<n> channels may break the rules (see Rules check)."
   to its confirm text when the template has issues.
+
+## Phase 5d: export a template for the DM-32
+
+A template can be exported as a channel file for the Baofeng DM-32 (DM-32UV)
+programming software (CPS). The DM-32 keeps the channels as **analog**
+channels; DMR digital settings (talkgroups, color codes, time slots) are not
+in a UV-82 template and stay at their defaults. The file format follows the
+DM-32 CPS channel CSV export as documented by community tools (no CPS file or
+code is copied); check the import in the CPS before writing to the radio.
+
+### File format
+
+UTF-8 without a byte order mark, CRLF after every line (the last one too),
+standard CSV quoting (a field is quoted only when it holds a comma, a double
+quote, CR or LF; quotes inside are doubled). The header row, 40 columns in this
+order:
+
+`No.,Channel Name,Channel Type,RX Frequency[MHz],TX Frequency[MHz],Power,Band Width,Scan List,TX Admit,Emergency System,Squelch Level,APRS Report Type,Forbid TX,APRS Receive,Forbid Talkaround,Auto Scan,Lone Work,Emergency Indicator,Emergency ACK,Analog APRS PTT Mode,Digital APRS PTT Mode,TX Contact,RX Group List,Color Code,Time Slot,Encryption,Encryption ID,APRS Report Channel,Direct Dual Mode,Private Confirm,Short Data Confirm,DMR ID,CTC/DCS Decode,CTC/DCS Encode,Scramble,RX Squelch Mode,Signaling Type,PTT ID,VOX Function,PTT ID Display`
+
+Fixed values for every row: `Channel Type` `Analog`, `Scan List` `None`,
+`TX Admit` `Allow TX`, `Emergency System` `None`, `Squelch Level` `3`,
+`APRS Report Type` `Off`, `APRS Receive` `0`, `Forbid Talkaround` `0`,
+`Auto Scan` `0`, `Lone Work` `0`, `Emergency Indicator` `0`, `Emergency ACK`
+`0`, `Analog APRS PTT Mode` `0`, `Digital APRS PTT Mode` `0`, `TX Contact`
+`None`, `RX Group List` `None`, `Color Code` `0`, `Time Slot` `Slot 1`,
+`Encryption` `0`, `Encryption ID` `None`, `APRS Report Channel` `1`, `Direct
+Dual Mode` `0`, `Private Confirm` `0`, `Short Data Confirm` `0`, `DMR ID`
+`None`, `Scramble` `None`, `RX Squelch Mode` `Carrier/CTC`, `Signaling Type`
+`None`, `PTT ID` `OFF`, `VOX Function` `0`, `PTT ID Display` `0`.
+
+### Channels
+
+The template's channels in location order (unreadable locations are left out).
+`DM32_BANDS`: 136.000-174.000 MHz and 400.000-480.000 MHz, inclusive.
+
+- A channel whose receive frequency is outside `DM32_BANDS` is skipped:
+  `{"location", "name", "reason": "Outside the DM-32's bands (136-174 and
+  400-480 MHz)."}` in `skipped`.
+- `No.`: `start`, `start + 1`, ... for the exported channels, in order.
+- `Channel Name`: the channel's name, or `CH<location>` (for example `CH12`)
+  when it is empty.
+- `RX Frequency[MHz]`: the receive frequency with exactly 5 decimals
+  (`146.52000`, `462.56250`), from integer Hz.
+- `TX Frequency[MHz]`: the transmit frequency the same way; the receive
+  frequency for a receive-only channel, and also when the transmit frequency is
+  outside `DM32_BANDS`.
+- `Power`: `High` or `Low` (the UV-82's power; `Unknown` exports as `Low`).
+- `Band Width`: `25KHz` for `FM`, `12.5KHz` for `NFM`.
+- `CTC/DCS Encode` (transmit) and `CTC/DCS Decode` (receive): `None`, a CTCSS
+  tone with 1 decimal (`88.5`, `100.0`), or DCS `D` + 3 digits + `N` (normal)
+  or `I` (reversed), for example `D023N`, `D754I`. From the channel JSON: tone
+  mode `""` both `None`; `Tone` encode `rtone`, decode `None`; `TSQL` both
+  `ctone`; `DTCS` encode `dtcs` with polarity letter 1, decode `rx_dtcs` with
+  polarity letter 2; `Cross`: the side left of `->` (encode) is `Tone` =
+  `rtone`, `DTCS` = `dtcs` with polarity letter 1, empty = `None`; the right
+  side (decode) is `Tone` = `ctone`, `DTCS` = `rx_dtcs` with polarity letter 2,
+  empty = `None`.
+- `Forbid TX`: `1` when the channel is receive only, when its transmit frequency
+  is outside `DM32_BANDS`, or when `forbid` is on and `check_rules` (with the
+  current `license`) has an issue for it; else `0`.
+
+`changes` lists, in order, `{"location", "name", "change"}` for every exported
+channel whose `Forbid TX` is `1` although the template lets it transmit:
+"Transmit frequency outside the DM-32's bands; exported as receive only." or
+"Breaks the rules check (<reason>); exported as receive only." (the first
+applies when both do).
+
+### Python and API
+
+- `DM32_HEADER` (the 40 names), `DM32_BANDS`,
+  `def dm32_csv(channels, start=1, forbid_rules=True, license="none") ->
+  (text, count, skipped, changes)`; `channels` is a list of channel JSON.
+- `GET /api/handheld/templates/dm32?id=<id>&start=<n>&forbid=<1|0>` →
+  `{"filename", "csv", "count", "forbid_tx" (rows with Forbid TX 1),
+  "skipped", "changes"}`. `start` defaults to 1, `forbid` to 1. `start` must be
+  digits only, 1-4000, else 400 "The first channel number must be from 1 to
+  4000."; when `start + count - 1` would pass 4000: 400 "The channels would go
+  past channel 4000. Choose a lower first channel number." `forbid` other than
+  `1`/`0`: 400 "Forbid must be 1 or 0." No exportable channel: 400 "This
+  template has no channels the DM-32 can use." Unknown template: the 404.
+- `filename`: the template name lowercased, every run of characters other than
+  `a`-`z` and `0`-`9` replaced by one `-`, `-` trimmed from both ends, cut to 40
+  characters (then `-` trimmed again), then `-dm32.csv`; `template-dm32.csv` when
+  nothing is left.
+- The portal proxies `templates/dm32` (GET) like the other template paths.
+
+### Page (phase 5d)
+
+In the open template, an "Export for the DM-32" section:
+
+- The line: "Make a channel file for the Baofeng DM-32's programming software
+  (CPS). The channels go in as analog channels."
+- "First channel number" (number box, default 1) and the check box "Make
+  channels that break the rules receive only (Forbid TX)", checked by default.
+- A "Download DM-32 file" button: `GET /templates/dm32`, then saves `csv` as
+  `filename` through a `Blob` (type `text/csv`) and a temporary `<a download>`
+  link. Then it shows "Exported <n> channels to <filename>." (or "1 channel"),
+  "<n> are receive only (Forbid TX)." when `forbid_tx` is more than 0, the
+  `skipped` list ("Left out: ...") and the `changes` list, each as
+  "<location> <name>: <reason or change>".
+- The help: "In the DM-32 CPS, read the radio first so you have a backup, then
+  import this file as the channel list. Importing does not add channels to a
+  zone: add them on the Zone tab (up to 64 channels per zone). Check the
+  channels in the CPS before writing to the radio."

@@ -644,7 +644,7 @@ REPEATERS_PATH = re.compile(
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000
 REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
-HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only)")
+HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32)")
 HANDHELD_MAX_BODY = 4096
 HANDHELD_DOWN_ERROR = "The handheld radio service is not running. Check the pipboy-handheld service."
 # RepeaterBook searches run in the portal itself because it holds the unlocked key vault.
