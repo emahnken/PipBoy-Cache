@@ -371,6 +371,8 @@ class BrowserSmokeTests(unittest.TestCase):
                 } };
             """,
             "basemaps.js": "const basemaps = { layers() { return []; }, namedFlavor() {} };",
+            # maplibre-contour: the viewer checks window.mlcontour before using it, so an empty stub is enough.
+            "index.min.js": "",
         }
         self.page.add_init_script(f"window.testMapsInstalled = {str(bool(files)).lower()}")
         self.page.route(re.compile(r"/maps/vendor/.*\.js$"), lambda route: route.fulfill(
