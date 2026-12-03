@@ -17,6 +17,17 @@
     "Turn the radio on and turn the volume up.",
     "Select Read from radio."
   ];
+  const DM32_STEPS = [
+    "Turn the radio off.",
+    "Plug the programming cable into the radio's side jack and into PipBoy-Cache.",
+    "Turn the radio on.",
+    "Select Read from radio."
+  ];
+  const RADIO_LABELS = { uv82: "Baofeng UV-82", dm32: "Baofeng DM-32UV" };
+  const DM32_READ_ONLY = "Reading only. Writing to the DM-32UV comes later.";
+  const WRITE_UV82_ONLY = "Choose the Baofeng UV-82 under Radio to write a template.";
+  const DM32_CHANNEL_COLUMNS = ["Number", "Name", "Mode", "Receive", "Transmit", "Receive tone", "Transmit tone", "Power", "Width",
+    "Color code", "Time slot", "Talk group", "Forbid TX"];
   // The write job's steps; the one matching the job's stage is marked while it runs.
   const WRITE_STEPS = [
     { stage: "", text: "Keep the radio on and the programming cable plugged in until the check finishes." },
@@ -63,7 +74,7 @@
     #comms-handheld-root progress { display: block; width: 100%; max-width: 420px; margin: 12px 0 4px; }
     #comms-handheld-root .hh-table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     #comms-handheld-root table { width: 100%; border-collapse: collapse; }
-    #comms-handheld-root .hh-backups { min-width: 560px; }
+    #comms-handheld-root .hh-backups { min-width: 680px; }
     #comms-handheld-root .hh-channels { min-width: 760px; }
     #comms-handheld-root th, #comms-handheld-root td { padding: 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
     #comms-handheld-root td { overflow-wrap: break-word; }
@@ -104,6 +115,10 @@
     #comms-handheld-root .hh-dm32-section .hh-check input { flex: none; margin-top: 3px; }
     #comms-handheld-root .hh-dm32-result p { margin: 6px 0; }
     #comms-handheld-root .hh-dm32-result ul { margin: 4px 0 8px; padding-left: 24px; }
+    #comms-handheld-root .hh-write-line { align-self: center; }
+    #comms-handheld-root .hh-dmv-channels { min-width: 1180px; }
+    #comms-handheld-root .hh-dmv-small { min-width: 360px; }
+    #comms-handheld-root .hh-dmv-zones p { margin: 6px 0; }
   `;
 
   let built = false;
@@ -138,6 +153,11 @@
   let dm32Busy = false;
   let dm32Url = "";
   let dm32Timer = null;
+  let radioSaving = false;
+  let radiosKey = "";
+  let stepsKey = "";
+  let dmViewSeq = 0;
+  let dmViewBackupId = "";
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -225,6 +245,19 @@
     const radios = Array.isArray(status?.radios) ? status.radios : [];
     return (radios.find(radio => radio && radio.id === status?.radio) || {}).label || DEFAULT_RADIO;
   }
+  function currentRadio() {
+    return String(status?.radio || "uv82");
+  }
+  function radioList() {
+    const radios = Array.isArray(status?.radios) ? status.radios.filter(radio => radio && radio.id) : [];
+    return radios.length ? radios : [{ id: "uv82", label: DEFAULT_RADIO }];
+  }
+  function backupRadio(backup) {
+    return backup && backup.radio === "dm32" ? "dm32" : "uv82";
+  }
+  function backupLabel(backup) {
+    return String(backup.label || RADIO_LABELS[backupRadio(backup)]);
+  }
 
   function build(root) {
     if (!document.getElementById("comms-handheld-style")) {
@@ -242,6 +275,7 @@
       port: make("input", { id: "comms-handheld-port", type: "text", maxlength: "200", autocomplete: "off", spellcheck: "false", placeholder: "auto" }),
       portSave: make("button", { className: "button", type: "submit", text: "Save" }),
       portStatus: make("p", { className: "status", role: "status" }),
+      steps: make("ol", { className: "hh-steps" }),
       readButton: make("button", { className: "button", type: "button", text: "Read from radio" }),
       progress: document.createElement("progress"),
       jobMessage: make("p", { "aria-live": "polite" }),
@@ -298,6 +332,7 @@
       ui.settingsStatus
     );
     ui.sections = [
+      buildRadioCard(),
       make("section", { className: "card" }, [
         make("h2", { text: "Programming cable" }),
         ui.radio,
@@ -312,7 +347,7 @@
       ]),
       make("section", { className: "card" }, [
         make("h2", { text: "Read from radio" }),
-        make("ol", { className: "hh-steps" }, STEPS.map(text => make("li", { text }))),
+        ui.steps,
         make("div", { className: "actions" }, [ui.readButton]),
         ui.progress,
         ui.jobMessage,
@@ -322,7 +357,7 @@
         make("h2", { text: "Backups" }),
         make("div", { className: "hh-table-wrap" }, [
           make("table", { className: "hh-backups" }, [
-            make("thead", {}, [make("tr", {}, ["Date", "Firmware", "Channels", ""].map(text => make("th", { scope: "col", text })))]),
+            make("thead", {}, [make("tr", {}, ["Date", "Radio", "Firmware", "Channels", ""].map(text => make("th", { scope: "col", text })))]),
             ui.backupsBody
           ])
         ]),
@@ -332,7 +367,8 @@
       buildTemplateCard(),
       buildWriteCard(),
       ui.channelsCard,
-      ui.settingsCard
+      ui.settingsCard,
+      buildDmViewCard()
     ];
     root.replaceChildren(
       make("section", { className: "card" }, [
@@ -347,8 +383,38 @@
     ui.portForm.addEventListener("submit", savePort);
     ui.port.addEventListener("input", () => { portEdited = true; });
     ui.readButton.addEventListener("click", startDownload);
+    renderRadioArea();
     renderBackups();
     renderTemplates();
+  }
+  // Which radio is plugged in: one button per radio the service knows.
+  function buildRadioCard() {
+    ui.radioList = make("ul", { className: "hh-devices", "aria-label": "Radios" });
+    ui.radioNote = make("p", { text: DM32_READ_ONLY, hidden: true });
+    ui.radioStatus = make("p", { className: "status", role: "status" });
+    return make("section", { className: "card" }, [
+      make("h2", { text: "Radio" }),
+      make("p", { text: "Which radio is plugged in:" }),
+      ui.radioList,
+      ui.radioNote,
+      ui.radioStatus
+    ]);
+  }
+  // The read-only view of a DM-32UV backup; its parts are drawn into ui.dmBody.
+  function buildDmViewCard() {
+    ui.dmSummary = make("p", { "aria-live": "polite" });
+    ui.dmWarning = make("p", { className: "hh-notice", role: "alert", hidden: true });
+    ui.dmBody = make("div");
+    ui.dmStatus = make("p", { className: "status", role: "status" });
+    ui.dmCard = make("section", { className: "card", hidden: true }, [
+      make("h2", { text: "DM-32UV backup" }),
+      make("p", { text: "Read only. Writing to the DM-32UV comes later." }),
+      ui.dmSummary,
+      ui.dmWarning,
+      ui.dmBody,
+      ui.dmStatus
+    ]);
+    return ui.dmCard;
   }
   function buildTemplatesCard() {
     ui.templatesBody = make("tbody");
@@ -373,6 +439,7 @@
     ui.templateSummary = make("p", { "aria-live": "polite" });
     ui.addChannel = button("Add channel", () => openChannelForm(null));
     ui.writeButton = button("Write to radio", startWrite);
+    ui.writeRadioLine = make("span", { className: "muted hh-write-line", text: WRITE_UV82_ONLY, hidden: true });
     ui.templateStatus = make("p", { className: "status", role: "status" });
     ui.templateUnreadable = make("p", { className: "hh-error", hidden: true });
     ui.templateBody = make("tbody");
@@ -380,7 +447,7 @@
       ui.templateTitle,
       ui.templateSummary,
       make("p", { className: "muted", text: "Before writing, connect the radio as for Read from radio: cable plugged in, radio on, volume up." }),
-      make("div", { className: "actions" }, [ui.addChannel, ui.writeButton, button("Close", closeTemplate)]),
+      make("div", { className: "actions" }, [ui.addChannel, ui.writeButton, ui.writeRadioLine, button("Close", closeTemplate)]),
       ui.templateStatus,
       buildRulesSection(),
       buildExportSection(),
@@ -573,7 +640,8 @@
     ui.notice.hidden = true;
     ui.sections.forEach(section => {
       section.hidden = (section === ui.channelsCard && !shownBackupId) || (section === ui.settingsCard && !settingsBackupId) ||
-        (section === ui.templateCard && !openView) || (section === ui.writeCard && !writeShown);
+        (section === ui.templateCard && !openView) || (section === ui.writeCard && !writeShown) ||
+        (section === ui.dmCard && !dmViewBackupId);
     });
   }
   function setPageError(text) {
@@ -662,6 +730,7 @@
     else ui.device.textContent = "No programming cable found.";
     ui.simulated.hidden = !status.simulate;
     if (document.activeElement !== ui.port && !portEdited) ui.port.value = settingValue();
+    renderRadioArea();
     renderDevices(devices);
     // A refresh leaves the job area alone unless the job changed, so a download error stays readable.
     if (force || JSON.stringify(status.job || null) !== previousJob) renderJob(status.job || null);
@@ -710,6 +779,57 @@
     ui.autoList.replaceChildren(row);
   }
 
+  // Radio: the buttons, the DM-32 note, the steps for the chosen radio and the Write to radio button.
+
+  function renderRadioArea() {
+    renderRadios();
+    renderSteps();
+    ui.radioNote.hidden = currentRadio() !== "dm32";
+    setJobButtons();
+  }
+  function renderRadios() {
+    const radios = radioList();
+    const current = currentRadio();
+    // Rebuild only when something changed, so a refresh does not take the keyboard focus away.
+    const key = JSON.stringify([radios, current, radioSaving]);
+    if (key === radiosKey) return;
+    radiosKey = key;
+    ui.radioList.replaceChildren(...radios.map(radio => radioRow(radio, String(radio.id) === current)));
+  }
+  function radioRow(radio, selected) {
+    const label = String(radio.label || radio.id);
+    const row = make("li", {}, [button(label, () => saveRadio(String(radio.id)), { "aria-label": "Use the " + label, disabled: radioSaving || selected })]);
+    if (selected) row.append(make("span", { className: "hh-selected", text: "Selected" }));
+    return row;
+  }
+  function renderSteps() {
+    const steps = currentRadio() === "dm32" ? DM32_STEPS : STEPS;
+    const key = steps.join("\n");
+    if (key === stepsKey) return;
+    stepsKey = key;
+    ui.steps.replaceChildren(...steps.map(text => make("li", { text })));
+  }
+  async function saveRadio(id) {
+    if (radioSaving) return;
+    radioSaving = true;
+    ui.radioStatus.textContent = "Saving…";
+    renderRadios();
+    // A status refresh already on its way would show the old setting; drop it.
+    const sequence = ++statusSeq;
+    try {
+      const data = await request("/api/handheld/settings", { radio: id });
+      if (sequence === statusSeq) renderStatus(data, false);
+      else if (status) status.radio = data.radio || id;
+      ui.radioStatus.textContent = "Saved.";
+    } catch (error) {
+      ui.radioStatus.textContent = error.access ? "" : error.message;
+    } finally {
+      radioSaving = false;
+      renderRadioArea();
+      if (sequence === statusSeq) scheduleRefresh();
+    }
+  }
+
   function savePort(event) {
     event.preventDefault();
     saveSetting(ui.port.value.trim() || "auto", ui.portStatus);
@@ -750,8 +870,11 @@
   }
   function setJobButtons() {
     const busy = jobRunning(status?.job) || starting;
+    // Only the UV-82 can be written to.
+    const canWrite = currentRadio() === "uv82";
     ui.readButton.disabled = busy;
-    ui.writeButton.disabled = busy || !openView;
+    ui.writeButton.disabled = busy || !openView || !canWrite;
+    ui.writeRadioLine.hidden = canWrite;
   }
   // One job runs at a time, a read or a write; both are followed with the same 1-second poll.
   function renderJob(job) {
@@ -803,9 +926,16 @@
   async function finishDownload(job) {
     await loadBackups();
     if (!job.backup_id || !active) return;
+    const id = String(job.backup_id);
+    // The backup list knows which radio the backup came from; a failed list load falls back to the setting.
+    const backup = backups.find(item => String(item.id) === id);
+    if ((backup ? backupRadio(backup) : currentRadio()) === "dm32") {
+      showDmView(id);
+      return;
+    }
     // The new backup's channels, then its settings below them.
-    showChannels(String(job.backup_id));
-    showSettings(String(job.backup_id), false);
+    showChannels(id);
+    showSettings(id, false);
   }
   function schedulePoll() {
     clearTimeout(pollTimer);
@@ -885,22 +1015,40 @@
       const date = cell(row, dateText(backup.created), "hh-nowrap");
       if (backup.complete === false) date.append(make("span", { className: "muted", text: "Partial backup" }));
       if (backup.note) date.append(make("span", { className: "muted", text: String(backup.note) }));
+      const dm32 = backupRadio(backup) === "dm32";
+      cell(row, backupLabel(backup), "hh-nowrap");
       const firmware = cell(row, backup.firmware || "(none)");
-      if (backup.known_model === false) firmware.append(make("span", { className: "muted", text: "Not a known UV-82 version" }));
+      if (backup.known_model === false) {
+        firmware.append(make("span", { className: "muted", text: dm32 ? "Not a tested DM-32UV firmware" : "Not a known UV-82 version" }));
+      }
       cell(row, Number(backup.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
-      const when = dateText(backup.created);
-      const open = button("Show channels", () => showChannels(String(backup.id)), { "aria-label": "Show channels from " + when });
-      const settings = button("Show settings", () => showSettings(String(backup.id), true), { "aria-label": "Show settings from " + when });
-      const template = button("Make template", () => templateFromBackup(backup), { "aria-label": "Make a template from the backup from " + when });
-      const remove = button("Delete", () => deleteBackup(backup, remove), { "aria-label": "Delete backup from " + when });
-      row.append(make("td", {}, [open, settings, template, remove]));
+      row.append(make("td", {}, dm32 ? dm32BackupButtons(backup) : uv82BackupButtons(backup)));
       ui.backupsBody.append(row);
     }
     if (!backups.length) {
       const row = make("tr");
-      cell(row, "No backups yet. Read from the radio to make one.").colSpan = 4;
+      cell(row, "No backups yet. Read from the radio to make one.").colSpan = 5;
       ui.backupsBody.append(row);
     }
+  }
+  function uv82BackupButtons(backup) {
+    const when = dateText(backup.created);
+    const remove = button("Delete", () => deleteBackup(backup, remove), { "aria-label": "Delete backup from " + when });
+    return [
+      button("Show channels", () => showChannels(String(backup.id)), { "aria-label": "Show channels from " + when }),
+      button("Show settings", () => showSettings(String(backup.id), true), { "aria-label": "Show settings from " + when }),
+      button("Make template", () => templateFromBackup(backup), { "aria-label": "Make a template from the backup from " + when }),
+      remove
+    ];
+  }
+  // A DM-32UV backup can only be looked at and deleted.
+  function dm32BackupButtons(backup) {
+    const when = dateText(backup.created);
+    const remove = button("Delete", () => deleteBackup(backup, remove), { "aria-label": "Delete backup from " + when });
+    return [
+      button("Show DM-32 backup", () => showDmView(String(backup.id)), { "aria-label": "Show the DM-32 backup from " + when }),
+      remove
+    ];
   }
   async function deleteBackup(backup, button) {
     const when = dateText(backup.created);
@@ -912,6 +1060,7 @@
       ui.backupsStatus.textContent = "Deleted the backup from " + when + ".";
       if (shownBackupId === String(backup.id)) hideChannels();
       if (settingsBackupId === String(backup.id)) hideSettings();
+      if (dmViewBackupId === String(backup.id)) hideDmView();
       backups = backups.filter(item => item.id !== backup.id);
       renderBackups();
       await loadBackups();
@@ -1054,6 +1203,109 @@
       );
     }
     if (!groups.size) ui.settingsGroups.append(make("p", { text: "This backup has no settings." }));
+  }
+
+  // DM-32UV backup (read only)
+
+  function hideDmView() {
+    ++dmViewSeq;
+    dmViewBackupId = "";
+    ui.dmCard.hidden = true;
+    ui.dmBody.replaceChildren();
+  }
+  async function showDmView(id) {
+    const sequence = ++dmViewSeq;
+    dmViewBackupId = id;
+    ui.dmCard.hidden = false;
+    ui.dmStatus.textContent = "Loading the backup…";
+    try {
+      const data = await request("/api/handheld/backups/dm32?id=" + encodeURIComponent(id));
+      if (sequence !== dmViewSeq) return;
+      ui.dmStatus.textContent = "";
+      renderDmView(data);
+      if (active) ui.dmCard.scrollIntoView({ block: "nearest" });
+    } catch (error) {
+      if (sequence !== dmViewSeq) return;
+      ui.dmBody.replaceChildren();
+      ui.dmSummary.textContent = "";
+      ui.dmWarning.hidden = true;
+      if (!error.access) ui.dmStatus.textContent = error.message;
+      if (error.status === 404) loadBackups();
+    }
+  }
+  function listOf(value) {
+    return Array.isArray(value) ? value.filter(item => item && typeof item === "object") : [];
+  }
+  function renderDmView(data) {
+    const backup = data.backup || {};
+    const channels = listOf(data.channels);
+    ui.dmSummary.textContent = "From the backup of " + dateText(backup.created) + ". " + plural(channels.length, "channel", "channels") + ".";
+    ui.dmWarning.textContent = data.warning || "";
+    ui.dmWarning.hidden = !data.warning;
+    ui.dmBody.replaceChildren(
+      ...dmInfoPart(listOf(data.info)),
+      ...dmChannelsPart(channels),
+      ...dmZonesPart(listOf(data.zones), channels),
+      ...dmTalkGroupsPart(listOf(data.talk_groups)),
+      ...dmRadioIdsPart(listOf(data.radio_ids))
+    );
+  }
+  // A table that scrolls sideways in its own box; null values are empty cells.
+  function dmTable(className, headers, rows) {
+    const body = make("tbody", {}, rows.map(values => make("tr", {}, values.map(value =>
+      make("td", { text: value === null || value === undefined ? "" : String(value) })))));
+    return make("div", { className: "hh-table-wrap" }, [
+      make("table", { className }, [
+        make("thead", {}, [make("tr", {}, headers.map(text => make("th", { scope: "col", text })))]),
+        body
+      ])
+    ]);
+  }
+  // A heading, then the table, or the "No ..." line when there are no rows.
+  function dmPart(title, emptyText, className, headers, rows) {
+    return [make("h3", { text: title }), rows.length ? dmTable(className, headers, rows) : make("p", { text: emptyText })];
+  }
+  function dmInfoPart(info) {
+    return [make("h3", { text: "Radio information" }),
+      dmTable("hh-dmv-small", ["Setting", "Value"], info.map(item => [item.name, item.value]))];
+  }
+  function timeSlotText(slot) {
+    return slot === null || slot === undefined ? null : "TS " + slot;
+  }
+  function talkGroupText(group) {
+    if (group && typeof group === "object") return group.name ?? null;
+    return group;
+  }
+  function dmChannelValues(channel) {
+    return [
+      channel.number, channel.name, channel.mode, channel.rx_mhz, channel.tx_mhz, channel.rx_tone, channel.tx_tone,
+      channel.power, channel.bandwidth, channel.color_code, timeSlotText(channel.time_slot),
+      talkGroupText(channel.talk_group), channel.receive_only ? "Yes" : "No"
+    ];
+  }
+  function dmChannelsPart(channels) {
+    return dmPart("Channels", "No channels.", "hh-dmv-channels", DM32_CHANNEL_COLUMNS, channels.map(dmChannelValues));
+  }
+  // One line per zone: "<name> (<count> channels): <number> <name>, ...".
+  function zoneText(zone, names) {
+    const numbers = Array.isArray(zone.channels) ? zone.channels : [];
+    const members = numbers.map(number => {
+      const name = names.get(Number(number));
+      return name ? number + " " + name : String(number);
+    });
+    return String(zone.name || "") + " (" + numbers.length + " channels):" + (members.length ? " " + members.join(", ") : "");
+  }
+  function dmZonesPart(zones, channels) {
+    const names = new Map(channels.map(channel => [Number(channel.number), String(channel.name || "")]));
+    const lines = zones.map(zone => make("p", { text: zoneText(zone, names) }));
+    return [make("h3", { text: "Zones" }), lines.length ? make("div", { className: "hh-dmv-zones" }, lines) : make("p", { text: "No zones." })];
+  }
+  function dmTalkGroupsPart(groups) {
+    return dmPart("Talk groups", "No talk groups.", "hh-dmv-small", ["Name", "Number", "Type"],
+      groups.map(group => [group.name, group.number, group.call_type]));
+  }
+  function dmRadioIdsPart(ids) {
+    return dmPart("Radio IDs", "No radio IDs.", "hh-dmv-small", ["Name", "ID"], ids.map(item => [item.name, item.id]));
   }
 
   // Templates list
@@ -1622,7 +1874,7 @@
   }
   async function startWrite() {
     const view = openView;
-    if (!view || starting || jobRunning(status?.job)) return;
+    if (!view || starting || jobRunning(status?.job) || currentRadio() !== "uv82") return;
     if (!window.confirm(writeConfirmText(view))) return;
     starting = true;
     // A status refresh on its way could show the old job and stop the job poll; drop it.
