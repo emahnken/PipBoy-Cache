@@ -2,17 +2,23 @@
 
 Status: phase 5a (read only). First read from a real UV-82 (firmware N822413) on
 December 2, 2026. Phase 5a.2 adds the full backup (all of the radio's extra
-memory) and a read-only settings view.
+memory) and a read-only settings view. Phase 5a.3 adds cable detection.
+Phase 5b adds templates and writing channels to the radio (see "Phase 5b"). Phase 5c adds a rules
+check for transmit channels (see "Phase 5c").
 
 PipBoy-Cache can read the channels stored in a Baofeng UV-82 through its USB
 programming cable, keep the result as a backup, and show the channels on the
-Comms > Handheld tab.
+Comms > Handheld tab. From phase 5b it can also keep channel templates, edit
+them, and write a template to the radio.
 
-**Reading only.** This phase never changes the radio. The service sends only
-the bytes on a fixed allowlist (below). The clone *write* command (`X`, 0x58) is
-not on it, so the service refuses to send it even by mistake. Reading never makes
-the radio transmit. Writing channels to the radio (phase 5b) comes later, with a
-read-back check after every write.
+**What can be written.** The service sends only the bytes on a fixed allowlist
+(below). Reading never changes the radio and never makes it transmit. The clone
+*write* command (`X`, 0x58) is on the allowlist only for the radio's channel
+memory (radio `0x0000`-`0x07FF`) and channel names (radio `0x1000`-`0x17FF`),
+16 bytes at a time. Settings, VFOs, DTMF codes, calibration and band limits are
+never written: the service refuses to send a write to any other address, even by
+mistake. Every write job backs up the radio first and reads it back afterward to
+check the result. Writing never makes the radio transmit.
 
 The protocol facts below were taken from the public CHIRP UV-5R driver
 (`chirp/drivers/uv5r.py`) as a reference only. PipBoy-Cache's code is its own
@@ -151,7 +157,12 @@ Every write to the port goes through `check_outgoing(data)`, which raises
 - one byte that appears in the UV-82 magic;
 - `02` or `06` alone;
 - 4 bytes `53 hi lo 40` where the address is in `READ_ADDRESSES`;
-- 4 bytes `53 hi lo 10` where the address is in `SMALL_READ_ADDRESSES`.
+- 4 bytes `53 hi lo 10` where the address is in `SMALL_READ_ADDRESSES`;
+- (phase 5b) 20 bytes `58 hi lo 10` followed by 16 data bytes, where the address
+  is in `WRITE_ADDRESSES`: radio `0x0000`-`0x07F0` and `0x1000`-`0x17F0`, in
+  steps of `0x10` (256 addresses, ascending). A write to any other address, a
+  write of another size, or a `58` header without exactly 16 data bytes is
+  refused.
 
 ## Backup image
 
@@ -341,6 +352,12 @@ real port is opened). The graders import these names:
 - `def list_serial_devices(dev_root="/dev", sys_root="/sys") -> list` and
   `def choose_auto(devices) -> (path, problem)` (Cable detection). The listed
   devices have `in_use` null; the service fills it in.
+- Phase 5b: `WRITE_ADDRESSES`, `TONES`, `MAX_TEMPLATES` (50), `WRITE_PAUSE`
+  (3.0), `class ChannelError(ValueError)`, `def encode_channel(fields,
+  old=None) -> bytes` (32 bytes), `def apply_template(image, records) -> bytes`,
+  `def write_image(port, make_target, progress=None, sleep=time.sleep)`, and
+  `SimulatedUV82.image()` (see Phase 5b).
+- Phase 5c: `def check_rules(channels, license) -> list` (see Phase 5c).
 
 ### Simulated radio
 
@@ -441,7 +458,7 @@ Error sentences from the download:
 
 ## Portal
 
-`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete)`
+`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only)`
 is proxied to `PIPBOY_HANDHELD_URL` (default `http://127.0.0.1:8098`) like the
 PortaPack service: admin password required, JSON only, request bodies at most
 4096 bytes, 15 second timeout, and when the service is down: "The handheld radio
@@ -502,3 +519,414 @@ Repeaters and its root `comms-handheld-root`.
   with the radio's menu; changing settings comes later.", the `note` when
   present, then one two-column table (Setting, Value) per group, with the group
   name as its heading, in the order given.
+
+## Phase 5b: templates and writing to the radio
+
+A **template** is a named list of up to 128 channels (locations 0-127) kept on
+PipBoy-Cache. The owner makes one from a backup (a copy of the radio's channels
+at that time) or starts empty, adds, changes, removes and moves channels, and
+writes the template to the radio. Writing a template made from a backup
+restores that backup's channels. Only channels and their names are written;
+the radio's settings stay as they are.
+
+### Template records
+
+A template stores, for every filled location, the radio's own 32 bytes: the
+16-byte channel record (radio `0x0000 + 16n`) followed by the 16-byte name
+record (radio `0x1000 + 16n`). An empty location has no record. Keeping the raw
+bytes means unchanged channels are written back exactly as they were read,
+including bits PipBoy-Cache does not decode.
+
+**From a backup:** every location whose channel record byte 0 is not `FF` is
+copied (image offsets `0x0008 + 16n` and `0x1008 + 16n`), including unreadable
+ones. Partial (legacy) backups work too.
+
+**Decoding** a template uses the channel rules above (Channels): build an image
+of `IMAGE_SIZE` `FF` bytes with the template's records in place and decode it.
+
+### Encoding a channel
+
+`encode_channel(fields, old=None)` returns the 32-byte record for a channel. `old`
+is the location's current 32-byte record, or None.
+
+`fields` is a JSON object. Allowed keys and defaults (any other key:
+"Unknown channel field: <key>."; every key that is present is checked, even
+when the chosen modes do not use it):
+
+| Key | Default | Rule |
+| --- | --- | --- |
+| `name` | `""` | string; uppercased, then trailing spaces removed; at most 7 characters from `A`-`Z`, `0`-`9`, space and `!@#$%^&*()+-=[]:";'<>?,./` |
+| `rx_mhz` | required | frequency string |
+| `duplex` | `""` | `""`, `+`, `-`, `split` or `off` |
+| `offset_mhz` | `"0"` | frequency string; used for `+` and `-` |
+| `tx_mhz` | null | frequency string or null; used (and required) for `split` |
+| `tone_mode` | `""` | `""`, `Tone`, `TSQL`, `DTCS` or `Cross` |
+| `rtone` | `88.5` | CTCSS tone (number) |
+| `ctone` | `88.5` | CTCSS tone (number) |
+| `dtcs` | `23` | DTCS code (number) from `DTCS_CODES` |
+| `rx_dtcs` | `23` | DTCS code |
+| `dtcs_polarity` | `"NN"` | `NN`, `NR`, `RN` or `RR` (transmit, then receive) |
+| `cross_mode` | `"Tone->Tone"` | one of `Tone->Tone`, `Tone->DTCS`, `DTCS->Tone`, `DTCS->DTCS`, `->Tone`, `->DTCS`, `Tone->`, `DTCS->` |
+| `power` | `"High"` | `High` or `Low` |
+| `mode` | `"FM"` | `FM` or `NFM` |
+| `scan` | `true` | boolean |
+| `bcl` | `false` | boolean |
+
+Numbers are JSON numbers and booleans are JSON `true`/`false`; a boolean is
+not a number, and a string is neither.
+
+**Frequency strings** match `^\d{1,3}(\.\d{1,6})?$` (a JSON number or any
+other text is refused). The value in Hz is the whole part times 1,000,000 plus
+the fraction padded to 6 digits. It must be a multiple of 2,500 Hz or of 6,250
+Hz (so 146.520, 162.550 and 462.5625 are fine). The radio stores 10 Hz units.
+
+**Bands.** Receive, and transmit when not `off`, must each be from 136.000 to
+174.000 MHz or from 400.000 to 520.000 MHz (inclusive).
+
+**Transmit frequency** by `duplex`: `""` the receive frequency; `+` receive
+plus offset; `-` receive minus offset (the offset must be more than 0 for `+`
+and `-`); `split` `tx_mhz`; `off` none (receive only).
+
+**CTCSS tones** (`TONES`, 50): 67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5,
+85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8, 123.0,
+127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9,
+171.3, 173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5,
+206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1. A tone matches
+when it is within 0.05 of a listed tone. Stored value: `round(Hz * 10)`.
+
+**DTCS** stored value: `DTCS_CODES.index(code) + 1` for normal polarity,
+`DTCS_CODES.index(code) + 106` for reversed.
+
+**Tones by mode** (transmit value at channel bytes 10-11, receive value at
+bytes 8-9; 0 means off):
+
+| `tone_mode` | Transmit | Receive |
+| --- | --- | --- |
+| `""` | 0 | 0 |
+| `Tone` | `rtone` | 0 |
+| `TSQL` | `ctone` | `ctone` |
+| `DTCS` | `dtcs`, polarity letter 1 | `dtcs`, polarity letter 2 |
+| `Cross` | left of `->`: `Tone` = `rtone`, `DTCS` = `dtcs` with polarity letter 1, empty = 0 | right of `->`: `Tone` = `ctone`, `DTCS` = `rx_dtcs` with polarity letter 2, empty = 0 |
+
+**The 16-byte channel record.** Start from 16 `00` bytes. When `old` is given
+and its byte 0 is not `FF`, keep `old`'s byte 12 bits 3-0 (`scode`) and byte 15
+bits 1-0 (`pttid`). Then:
+
+- bytes 0-3: receive frequency, 10 Hz units, 8 BCD digits little-endian
+  (146.940 MHz = `00 40 69 14`);
+- bytes 4-7: transmit frequency the same way, or `FF FF FF FF` for `off`;
+- bytes 8-9 and 10-11: the receive and transmit tone values, little-endian;
+- byte 14 bits 1-0: 0 for `High`, 1 for `Low` (all other bits 0);
+- byte 15: bit 6 = 1 for `FM` (0 for `NFM`), bit 3 = `bcl`, bit 2 = `scan`,
+  bits 1-0 = the kept `pttid`.
+
+**The 16-byte name record:** the name's ASCII bytes padded to 7 with `FF`,
+then bytes 7-15 of `old`'s name record when `old` is given, else 9 `FF` bytes.
+
+**Errors** (`ChannelError`, a `ValueError` whose message is the sentence;
+the API answers 400 with it):
+
+- name: "A channel name can have up to 7 letters, digits, spaces or these
+  symbols: !@#$%^&*()+-=[]:";'<>?,./"
+- `rx_mhz` missing or not a frequency string: "Enter the receive frequency in
+  MHz, for example 146.520."
+- `offset_mhz` not a frequency string, or 0 with `+`/`-`: "Enter the offset in
+  MHz, for example 0.600."
+- `tx_mhz` not null and not a frequency string, or null with `split`: "Enter
+  the transmit frequency in MHz, for example 146.520."
+- not a multiple of 2.5 or 6.25 kHz (receive, offset or transmit): "Frequencies
+  must be a multiple of 2.5 kHz or 6.25 kHz."
+- receive out of band: "The receive frequency must be from 136 to 174 MHz or
+  from 400 to 520 MHz."
+- transmit out of band: "The transmit frequency must be from 136 to 174 MHz or
+  from 400 to 520 MHz."
+- `duplex`: "Choose a duplex: none, +, -, split or off."
+- `tone_mode`: "Choose a tone mode: none, Tone, TSQL, DTCS or Cross."
+- `rtone`/`ctone`: "Choose a CTCSS tone from the list."
+- `dtcs`/`rx_dtcs`: "Choose a DTCS code from the list."
+- `dtcs_polarity`: "DTCS polarity must be NN, NR, RN or RR."
+- `cross_mode`: "Choose a cross mode from the list."
+- `power`: "Power must be High or Low."
+- `mode`: "Mode must be FM or NFM."
+- `scan`/`bcl` not a boolean: "Scan and busy channel lockout must be true or false."
+
+The checks run in this order: unknown keys, name, `rx_mhz`, `duplex`,
+`offset_mhz`, `tx_mhz`, steps, bands, `tone_mode`, tones, DTCS codes,
+polarity, cross mode, power, mode, booleans. The first failure is reported.
+
+### Transmit warning
+
+The UV-82 transmits on any channel that has a transmit frequency. PipBoy-Cache
+allows any frequency inside the radio's bands, and warns about transmit
+frequencies outside the amateur 2 m band (144.000-148.000 MHz) and 70 cm band
+(420.000-450.000 MHz), inclusive. In a template view each channel has
+`tx_warning`: null, or "Transmits on <MHz> MHz, outside the amateur 2 m and 70
+cm bands. Transmit only where you are licensed to." `<MHz>` is the transmit
+frequency with 3 decimals, or more when needed (at most 5): `462.5625`,
+`151.820`. Receive-only channels never warn.
+
+### Applying a template
+
+`apply_template(image, records)` returns a copy of `image` (`IMAGE_SIZE` or
+`LEGACY_IMAGE_SIZE` bytes) where, for every location 0-127, image
+`0x0008 + 16n` gets the record's first 16 bytes and image `0x1008 + 16n` its
+last 16 bytes, or 16 `FF` bytes each when `records` (a dict of location to 32
+bytes) has no entry. Nothing else changes.
+
+### Write protocol
+
+`write_image(port, make_target, progress=None, sleep=time.sleep)` returns
+`(before, target, written)`:
+
+1. The read protocol, steps 1-7 (handshake and every block, dropped byte
+   included), in the same session. `progress("before", done, total)` after each
+   block. `before` is the `IMAGE_SIZE` image read.
+2. `target = make_target(before)`. It may raise `CloneError` to stop; nothing is
+   then written and the error passes through. `target` is `IMAGE_SIZE` bytes.
+3. `written` is every address in `WRITE_ADDRESSES`, ascending, whose 16 bytes
+   (image offset address + 8) differ between `before` and `target`. Differences
+   anywhere else are ignored. When `written` is empty, return without sending
+   anything more.
+4. Read 1 byte, the radio's answer to the last block's `ACK`. `ACK` or nothing
+   (timeout) are both fine; any other byte fails with the "refused the write"
+   sentence for the first address.
+5. For each address: send `58`, the address as 2 bytes big-endian, `10`, then
+   the 16 bytes, **as one write**; sleep 50 ms; read 1 byte. Anything but `ACK`
+   fails with "The radio refused the write at address 0x<ADDR>." (4 uppercase hex
+   digits). `progress("write", done, len(written))` after each block.
+6. Return. The caller closes the port; the radio leaves clone mode by itself.
+
+### Write job
+
+`POST /api/handheld/templates/write` `{"id"}` starts a job that:
+
+1. Checks like a download (busy: 409; no usable port: the same 400 sentences).
+   It needs room for two backups: with more than `MAX_BACKUPS - 2` (98) backups,
+   400 "Writing makes two backups. Delete some backups first." Unknown template:
+   404. The template's records are copied when the job starts; later edits do
+   not change this job.
+2. Opens the port and runs `write_image`. `make_target` saves `before` as a
+   backup with the note "Before writing <template name>", then requires a known
+   UV-82 firmware (else `CloneError` "PipBoy-Cache writes only to radios with
+   known UV-82 firmware. This radio reported firmware <firmware>. Nothing was
+   written."), then returns `apply_template(before, records)`. Closes the port.
+3. When nothing differed: done, "The radio already matches this template.
+   Nothing was written." (no second read).
+4. Otherwise waits `WRITE_PAUSE` (3 seconds; 0.1 in simulate mode), opens the
+   port again and reads the radio (`download_image`). When it fails with the "did
+   not answer" sentence, it waits 2 seconds (0.1 in simulate mode) and tries
+   again, 3 tries in all. If reading back fails: failed, "The channels were
+   written, but reading the radio back did not work. Turn the radio off and on,
+   then select Read from radio to check them."
+5. Saves the read as a backup with the note "After writing <template name>",
+   then compares the 16 bytes at every `WRITE_ADDRESSES` address with `target`.
+   Differences: failed, "Reading the radio back found differences at channel
+   locations <list>. The backup made before writing is <before id>." (`<list>`:
+   the sorted distinct locations, `address // 16` for channel memory and
+   `(address - 0x1000) // 16` for names, joined with `, `). Otherwise done,
+   "Changed <n> of 128 channel locations. Reading the radio back matched the
+   template." (`n`: distinct locations in `written`).
+
+Any other `CloneError` fails the job with its sentence; `ForbiddenBytes` fails
+it with "The write stopped because of an internal error. Nothing more was sent."
+and other exceptions with "The connection to the radio was lost. The backup made
+before writing is <before id>." (or, before that backup exists, the download's
+"connection was lost" sentence).
+
+**Job JSON** gains `kind` (`"read"` or `"write"`), `stage` (null for reads;
+`"before"`, `"write"` or `"check"`), `template_id`, `before_backup_id`,
+`after_backup_id` and `written` (distinct locations written: 0 when nothing
+differed; null for reads and before a write finishes). For a
+write, `backup_id` is the after backup, or the before backup when there is none.
+Messages while running: "Reading the radio before writing: block <done> of
+<total>.", "Writing block <done> of <total>.", "Checking the radio: block <done>
+of <total>." Reads keep "Reading block <done> of <total>." A second job while a
+write runs: 409 "A write to the radio is running." (while a read runs, the read's
+sentence as before, for both kinds).
+
+**Backups** gain `note` in their metadata: null for an ordinary read, or the
+before/after sentence above. Metadata without `note` reads as null.
+
+**Simulate mode:** the service keeps one simulated radio image for its lifetime
+(starting with `seed_image()`), opens each session as
+`SimulatedUV82(image=<that image>, delay=<sim-delay>)` and, after every session,
+keeps `port.image()`, so downloads see what was written. `SimulatedUV82`
+accepts writes to `WRITE_ADDRESSES` (16 bytes, answers `ACK`) and has
+`image()`, which returns its current `IMAGE_SIZE` image.
+
+### Templates on disk
+
+`DIR/handheld/templates/<id>.json` (folder 0700, files 0600), ids
+`tYYYYMMDD-HHMMSS` in local time with `-2`, `-3`, ... on a clash; an id not
+matching `^t\d{8}-\d{6}(-\d{1,3})?$` is refused (404 "That template was not
+found.") before touching the disk. File: `{"id", "name", "created", "updated"
+(ISO 8601 local time), "radio": "uv82", "source_backup" (backup id or null),
+"records": {"<location>": "<64 lowercase hex digits>"}}`. A file that does not
+parse is left out of the list, and `templates/get` answers 500 "That template
+file is damaged." At most `MAX_TEMPLATES` = 50.
+
+Template names: a string, spaces trimmed, 1 to 40 characters, no control
+characters; else 400 "Give the template a name of 1 to 40 characters."
+
+### Template API
+
+All bodies are JSON objects; unknown keys are refused like the other POSTs.
+`location`, `from` and `to` are JSON integers 0-127 (not booleans, strings or
+fractions), else 400 "Choose a channel
+location from 0 to 127." Template meta: `{"id", "name", "created", "updated",
+"source_backup", "channel_count" (filled locations), "tx_warnings" (channels
+with a warning)}`. A template view: `{"template": meta, "channels": [channel
+JSON plus "tx_warning"], "unreadable": [locations], "free": the number of empty locations}`.
+
+- `GET /api/handheld/templates` → `{"templates": [meta, ...]}`, most recently
+  updated first.
+- `GET /api/handheld/templates/get?id=<id>` → a template view.
+- `POST /api/handheld/templates/create` `{"name", "backup_id"?}` → a template view.
+  From a backup when `backup_id` is given (unknown: 404 "That backup was not
+  found."), else empty. Over 50: 400 "There are already 50 templates. Delete some
+  first."
+- `POST /api/handheld/templates/rename` `{"id", "name"}` → a template view.
+- `POST /api/handheld/templates/delete` `{"id"}` → `{"deleted": id}`.
+- `POST /api/handheld/templates/channel` `{"id", "location", "channel"}` → a
+  template view. Adds or changes the channel at `location`:
+  `encode_channel(channel, old record or None)`.
+- `POST /api/handheld/templates/remove` `{"id", "location"}` → a template view.
+  An empty location: 400 "Channel location <n> is empty."
+- `POST /api/handheld/templates/move` `{"id", "from", "to"}` → a template view.
+  Moves the record from `from` to `to`; when `to` is filled the two swap. An
+  empty `from`: the same "is empty" 400. `from` equal to `to` changes nothing.
+- `POST /api/handheld/templates/write` `{"id"}` → 202 `{"job": job}` (Write job).
+
+Every change updates `updated`. The portal proxies the new paths
+`templates`, `templates/get`, `templates/create`, `templates/rename`,
+`templates/delete`, `templates/channel`, `templates/remove`, `templates/move`
+and `templates/write` with the same rules as the others.
+
+### Page (phase 5b)
+
+- The intro becomes: "Read the channels stored in your handheld radio, keep
+  backups on PipBoy-Cache, and build templates to write back to it. Reading never
+  changes the radio. Writing changes only its channels and names, after a backup."
+- Backups list rows also show the `note` and a "Make template" button that asks
+  for a name with `prompt()` (default "From backup <date>") and creates the
+  template from that backup, then opens it.
+- A "Templates" card under the backups: the line "A template is a list of up to
+  128 channels. Make one from a backup or start empty, edit it here, then write
+  it to the radio.", a "New empty template" button (name with `prompt()`), and
+  one row per template: name, channel count, updated date, "Open", "Rename"
+  (`prompt()`), "Delete" (asks first with `confirm()`). "No templates yet." when
+  there are none.
+- The open template: its name as a heading, "Add channel", "Write to radio" and
+  "Close" buttons, then the channel table (as for backups) with an extra column
+  of buttons per row: "Edit", "Move up", "Move down", "Move to" (asks for the
+  location with `prompt()`), "Remove" (asks first with `confirm()`). "Move up"
+  and "Move down" move to the location above or below (swapping when filled) and
+  are disabled at 0 and 127. A row with `tx_warning` shows the warning under it.
+  Unreadable locations are listed above the table ("Unreadable channel
+  locations: ..."). The table scrolls sideways in its own box at phone width.
+- The channel form ("Add channel" picks the first free location; "Edit" fills
+  the form from the row): "Location", "Name", "Receive (MHz)", "Duplex"
+  (options "Simplex" `""`, "Plus offset (+)", "Minus offset (-)", "Split",
+  "Receive only" `off`), "Offset (MHz)" (shown for + and -), "Transmit (MHz)"
+  (shown for Split), "Tone mode" ("None", "Tone", "TSQL", "DTCS", "Cross"),
+  "Transmit tone" and "Receive tone" (selects of the 50 tones), "DTCS code",
+  "Receive DTCS code" (selects of `DTCS_CODES`, shown with three digits),
+  "DTCS polarity", "Cross mode", "Power", "Mode", "Scan" and "Busy channel
+  lockout" check boxes, then "Save channel" and "Cancel". It posts every field
+  as strings, numbers and booleans as in the table above, and shows the API's
+  error sentence.
+- "Write to radio" first asks with `confirm()`: "Write the template "<name>" to
+  the radio? This replaces all 128 channels and names on the radio.
+  PipBoy-Cache backs up the radio first and checks the result by reading it
+  back.", adding "This template is empty: writing it removes every channel from
+  the radio." when it has no channels, and "<n> channels transmit outside the
+  amateur bands." when `tx_warnings` is more than 0. Then it shows the four
+  steps, the progress bar and the job message like a read (the same 1-second
+  polling), and when the job ends: the message or error, then "Backup before
+  writing:" and "Backup after writing:" each with a "Show channels" button
+  when the job has that backup.
+
+## Phase 5c: rules check
+
+The rules check helps an owner keep the radio legal to transmit with. It looks
+at every channel that can transmit, names the rule each one may break, and can
+make any of them receive only. Receiving is always allowed; only transmitting is
+checked. It covers common U.S. FCC rules for this radio and is a guide, not
+legal advice.
+
+### License setting
+
+`settings` gains `license`: `"none"` (default) or `"amateur"` (an amateur radio
+license, Technician or higher). Anything else: 400 "The license must be none or
+amateur." `POST /api/handheld/settings` accepts it like the other settings and
+`GET /status` reports it.
+
+### Rules
+
+`check_rules(channels, license) -> list of issues`. `channels` is a list of
+channel JSON (Channels section). Channels with `tx_mhz` null are skipped. For
+the others, let `f` be the transmit frequency in Hz (from `tx_mhz`, exact
+integer math) and `margin` 8,000 Hz for mode `FM`, 6,000 Hz for `NFM`. The
+first matching rule wins:
+
+| Rule id | When | Reason (exact text) |
+| --- | --- | --- |
+| `cw_segment` | 144,000,000 <= f < 144,100,000 | 144.000-144.100 MHz is for CW (Morse code) only; FM voice is not allowed there. |
+| amateur band | 144,100,000 <= f <= 148,000,000 or 420,000,000 <= f <= 450,000,000 | see below |
+| `frs_gmrs` | 462,550,000 <= f <= 462,725,000 or 467,550,000 <= f <= 467,725,000 | FRS and GMRS need a radio certified for those services (FCC Part 95). The UV-82 is not certified for them. |
+| `murs` | f is 151,820,000, 151,880,000, 151,940,000, 154,570,000 or 154,600,000 | MURS needs a radio certified for MURS (FCC Part 95). The UV-82 is not certified for it. |
+| `noaa` | 162,400,000 <= f <= 162,550,000 | NOAA Weather Radio is a broadcast service: listen only. |
+| `marine` | 156,000,000 <= f <= 162,025,000 | Marine VHF needs a radio certified for marine use. |
+| `not_amateur` | anything else | Outside the amateur bands. Transmitting here needs a license for that frequency (for example business, public safety or government) and a radio certified for it. |
+
+**Amateur band** (2 m phone segment 144.100-148.000 MHz, 70 cm 420.000-450.000
+MHz): with `license` `"none"`, rule `no_license`, "Transmitting on amateur
+frequencies needs an amateur radio license (Technician or higher)." With
+`"amateur"`: when `f - margin` is below the segment's low edge or `f + margin`
+is above its high edge, rule `band_edge`, "Too close to the edge of the amateur
+band: an FM signal here spills outside it. Keep the transmit frequency at least
+8 kHz (FM) or 6 kHz (NFM) inside the band."; otherwise no issue.
+
+Issue JSON: `{"location", "name", "tx_mhz", "rule", "reason"}`, in channel
+order. `rules` JSON: `{"license", "issues": [...]}`.
+
+### API
+
+- The template view gains `rules` (for the current `license`), and template meta
+  gains `issues` (the number of issues).
+- `GET /api/handheld/backups/channels` gains `rules` too.
+- `POST /api/handheld/templates/receive_only` `{"id", "locations": [...]}` →
+  a template view. `locations` is a list of 1 to 128 distinct JSON integers
+  0-127 (else 400 "Choose the channels to make receive only."; a bad entry
+  gives the location sentence). Each must be filled (else the "is empty" 400;
+  nothing changes when any location fails). For each, set bytes 4-7 of its
+  channel record (the transmit frequency) to `FF FF FF FF` and change nothing
+  else: name, tones, power, scan and unknown bits stay exactly as they were.
+  Updates `updated`.
+- The portal proxies `templates/receive_only` like the other template paths.
+
+### Page (phase 5c)
+
+- In the open template, under the buttons, a "Rules check" section:
+  - "My license" select: "No license" (`none`) and "Amateur radio license
+    (Technician or higher)" (`amateur`). Changing it saves `license` with
+    `POST /settings` and reloads the template.
+  - When `rules.issues` is empty: "Every channel follows the rules for your
+    license." Otherwise "<n> channels may break the rules:" (or "1 channel may
+    break the rules:") and a table (Location, Name, Transmit, Problem with the
+    `reason`) with a "Make receive only" button per row, and a "Make all of
+    these receive only" button that asks first with `confirm()` and posts every
+    issue's location at once.
+  - The note: "This check covers common U.S. FCC rules for this radio. It is a
+    guide, not legal advice; you are responsible for how you transmit. Receiving
+    is always allowed. North of Line A (near the Canadian border), 420-430 MHz is
+    not available."
+- The template list shows a "Rules" column: "OK" or "<n> issues" (`issues`).
+- The backup channel view shows "Rules check: <n> channels may break the rules
+  for your license." (or "Rules check: every channel follows the rules for your
+  license.") and, when there are issues, a "Make a template that follows the
+  rules" button: it asks for a name with `prompt()` (default "Rules-checked
+  <date>"), creates a template from the backup, makes every issue's location
+  receive only, and opens it.
+- "Write to radio" adds "<n> channels may break the rules (see Rules check)."
+  to its confirm text when the template has issues.

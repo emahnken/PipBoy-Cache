@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Handheld radio service (Baofeng UV-82): reads the radio's memory through its USB programming cable, read only,
-# allowlisted bytes only, local JSON API (docs/handheld.md).
+# Handheld radio service (Baofeng UV-82): reads the radio's memory through its USB programming cable, keeps backups and
+# channel templates, writes a template back (channel memory and names only), allowlisted bytes only, local JSON API
+# (docs/handheld.md).
 
 import argparse
 import ipaddress
@@ -54,6 +55,18 @@ DTCS_CODES = (
     452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 645, 654,
     662, 664, 703, 712, 723, 731, 732, 734, 743, 754,
 )
+# Phase 5b: the only addresses ever written, 16 bytes each: channel memory (radio 0x0000-0x07FF) and names
+# (radio 0x1000-0x17FF). Settings, VFOs, DTMF codes, calibration and band limits are never written.
+WRITE_ADDRESSES = tuple(range(0x0000, 0x0800, SMALL_BLOCK_SIZE)) + tuple(range(0x1000, 0x1800, SMALL_BLOCK_SIZE))
+WRITE_SET = frozenset(WRITE_ADDRESSES)
+WRITE_BLOCK = 4 + SMALL_BLOCK_SIZE
+TONES = (
+    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8,
+    123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3, 173.8, 177.3, 179.9,
+    183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
+)
+MAX_TEMPLATES = 50
+WRITE_PAUSE = 3.0
 POWER_LEVELS = {0: ("High", 4.0), 1: ("Low", 1.0)}
 RADIOS = [{"id": "uv82", "label": "Baofeng UV-82"}]
 RADIO_LABELS = {radio["id"]: radio["label"] for radio in RADIOS}
@@ -64,7 +77,7 @@ MAX_PATH = 200
 MAX_BACKUPS = 100
 SERIAL_RE = re.compile(r"^/dev/[A-Za-z0-9._/:+-]+$")
 BACKUP_ID_RE = re.compile(r"^\d{8}-\d{6}(-\d{1,3})?$")
-DEFAULT_SETTINGS = {"serial_port": "auto", "radio": "uv82"}
+DEFAULT_SETTINGS = {"serial_port": "auto", "radio": "uv82", "license": "none"}
 API_PREFIX = "/api/handheld"
 
 NO_ANSWER = ("The radio did not answer. Turn the radio on, push the cable plug fully into the radio, turn the volume "
@@ -85,6 +98,64 @@ LEGACY_NOTE = ("This backup was made before full backups were added. Read the ra
                "squelch levels.")
 UNKNOWN_FIRMWARE = ("This radio reported firmware %s, which is not a known UV-82 version. Check the channels against "
                     "the radio before relying on them.")
+DOWNLOAD_LOST = ("The connection to the radio was lost or the backup could not be saved. Check the cable and try "
+                 "again.")
+
+# Phase 5b sentences (docs/handheld.md, Phase 5b)
+TEMPLATE_ID_RE = re.compile(r"^t\d{8}-\d{6}(-\d{1,3})?$")
+TEMPLATE_NOT_FOUND = "That template was not found."
+TEMPLATE_DAMAGED = "That template file is damaged."
+TEMPLATE_NAME = "Give the template a name of 1 to 40 characters."
+TOO_MANY_TEMPLATES = "There are already %d templates. Delete some first." % MAX_TEMPLATES
+BAD_LOCATION = "Choose a channel location from 0 to 127."
+EMPTY_LOCATION = "Channel location %d is empty."
+MAX_TEMPLATE_NAME = 40
+WRITE_BUSY = "A write to the radio is running."
+NO_ROOM = "Writing makes two backups. Delete some backups first."
+WRITE_REFUSED = "The radio refused the write at address 0x%04X."
+WRITE_UNKNOWN_FIRMWARE = ("PipBoy-Cache writes only to radios with known UV-82 firmware. This radio reported firmware "
+                          "%s. Nothing was written.")
+WRITE_SAME = "The radio already matches this template. Nothing was written."
+WRITE_READBACK_FAILED = ("The channels were written, but reading the radio back did not work. Turn the radio off and on, "
+                         "then select Read from radio to check them.")
+WRITE_DIFFERENT = ("Reading the radio back found differences at channel locations %s. The backup made before writing "
+                   "is %s.")
+WRITE_MATCHED = "Changed %d of 128 channel locations. Reading the radio back matched the template."
+WRITE_INTERNAL = "The write stopped because of an internal error. Nothing more was sent."
+WRITE_LOST = "The connection to the radio was lost. The backup made before writing is %s."
+NOTE_BEFORE = "Before writing %s"
+NOTE_AFTER = "After writing %s"
+READBACK_TRIES = 3
+READBACK_RETRY = 2.0
+SIM_PAUSE = 0.1
+TX_WARNING = ("Transmits on %s MHz, outside the amateur 2 m and 70 cm bands. Transmit only where you are licensed "
+              "to.")
+
+# Phase 5c (docs/handheld.md, Phase 5c: rules check)
+LICENSES = ("none", "amateur")
+BAD_LICENSE = "The license must be none or amateur."
+RECEIVE_ONLY_LOCATIONS = "Choose the channels to make receive only."
+# (low, high) Hz of the amateur 2 m phone segment and the 70 cm band, inclusive
+AMATEUR_SEGMENTS = ((144100000, 148000000), (420000000, 450000000))
+CW_SEGMENT = (144000000, 144100000)  # low inclusive, high exclusive
+FRS_GMRS = ((462550000, 462725000), (467550000, 467725000))
+MURS = (151820000, 151880000, 151940000, 154570000, 154600000)
+NOAA = (162400000, 162550000)
+MARINE = (156000000, 162025000)
+RULE_MARGIN = {"FM": 8000, "NFM": 6000}
+RULE_REASONS = {
+    "cw_segment": "144.000-144.100 MHz is for CW (Morse code) only; FM voice is not allowed there.",
+    "no_license": "Transmitting on amateur frequencies needs an amateur radio license (Technician or higher).",
+    "band_edge": ("Too close to the edge of the amateur band: an FM signal here spills outside it. Keep the transmit "
+                  "frequency at least 8 kHz (FM) or 6 kHz (NFM) inside the band."),
+    "frs_gmrs": ("FRS and GMRS need a radio certified for those services (FCC Part 95). The UV-82 is not certified for "
+                 "them."),
+    "murs": "MURS needs a radio certified for MURS (FCC Part 95). The UV-82 is not certified for it.",
+    "noaa": "NOAA Weather Radio is a broadcast service: listen only.",
+    "marine": "Marine VHF needs a radio certified for marine use.",
+    "not_amateur": ("Outside the amateur bands. Transmitting here needs a license for that frequency (for example "
+                    "business, public safety or government) and a radio certified for it."),
+}
 
 
 class ApiError(Exception):
@@ -114,6 +185,10 @@ def check_outgoing(data):
         if (data[3] == BLOCK_SIZE and addr in READ_ADDRESSES) or \
                 (data[3] == SMALL_BLOCK_SIZE and addr in SMALL_READ_ADDRESSES):
             return data
+    # Phase 5b: one 16-byte write to channel memory or names, header and data together.
+    if len(data) == WRITE_BLOCK and data[0] == 0x58 and data[3] == SMALL_BLOCK_SIZE and \
+            (data[1] << 8 | data[2]) in WRITE_SET:
+        return data
     raise ForbiddenBytes("Refusing to send %s to the radio." % (data[:8].hex() or "nothing"))
 
 
@@ -148,6 +223,36 @@ def _read_ident(port):
 
 def download_image(port, progress=None, sleep=time.sleep):
     """Read the whole radio memory (docs/handheld.md, Read protocol) and return the IMAGE_SIZE backup image."""
+    return _clone_read(port, progress, sleep)
+
+
+def write_image(port, make_target, progress=None, sleep=time.sleep):
+    """Read the radio, then write the channel memory and name blocks that differ from make_target(before), in the
+    same session (docs/handheld.md, Write protocol). Returns (before, target, written addresses)."""
+    before = _clone_read(port, (lambda done, total: progress("before", done, total)) if progress else None, sleep)
+    target = bytes(make_target(before))
+    if len(target) != IMAGE_SIZE:
+        raise ValueError("The image to write must be %d bytes, not %d." % (IMAGE_SIZE, len(target)))
+    written = [addr for addr in WRITE_ADDRESSES
+               if before[addr + IDENT_SIZE:addr + IDENT_SIZE + 16] != target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]]
+    if not written:
+        return before, target, written
+    # The radio's answer to the last block's ACK: ACK or nothing are both fine.
+    if _read(port, 1) not in (b"", bytes([ACK])):
+        raise CloneError(WRITE_REFUSED % written[0])
+    for done, addr in enumerate(written, 1):
+        data = target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]
+        _send(port, bytes([0x58, addr >> 8, addr & 0xFF, SMALL_BLOCK_SIZE]) + data)
+        sleep(0.05)
+        if _read(port, 1) != bytes([ACK]):
+            raise CloneError(WRITE_REFUSED % addr)
+        if progress:
+            progress("write", done, len(written))
+    return before, target, written
+
+
+def _clone_read(port, progress, sleep):
+    """The read protocol, steps 1-7: handshake and every block. Calls progress(done, total) after each block."""
     port.reset_input_buffer()
     for byte in MAGIC_UV82:
         _send(port, bytes([byte]))
@@ -505,6 +610,248 @@ def decode_image(image):
     }
 
 
+# Encoding a channel (phase 5b; docs/handheld.md, Encoding a channel)
+
+class ChannelError(ValueError):
+    """A channel that cannot be encoded; str() is the sentence shown to the user."""
+
+
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 !@#$%^&*()+-=[]:\";'<>?,./")
+FREQ_RE = re.compile(r"[0-9]{1,3}(\.[0-9]{1,6})?")
+DUPLEXES = ("", "+", "-", "split", "off")
+TONE_MODES = ("", "Tone", "TSQL", "DTCS", "Cross")
+POLARITIES = ("NN", "NR", "RN", "RR")
+CROSS_MODES = ("Tone->Tone", "Tone->DTCS", "DTCS->Tone", "DTCS->DTCS", "->Tone", "->DTCS", "Tone->", "DTCS->")
+CHANNEL_DEFAULTS = {
+    "name": "", "rx_mhz": None, "duplex": "", "offset_mhz": "0", "tx_mhz": None, "tone_mode": "", "rtone": 88.5,
+    "ctone": 88.5, "dtcs": 23, "rx_dtcs": 23, "dtcs_polarity": "NN", "cross_mode": "Tone->Tone", "power": "High",
+    "mode": "FM", "scan": True, "bcl": False,
+}
+BANDS = ((136000000, 174000000), (400000000, 520000000))
+AMATEUR_BANDS = ((144000000, 148000000), (420000000, 450000000))
+STEPS_HZ = (2500, 6250)
+TONE_MATCH = 0.05
+
+E_NAME = "A channel name can have up to 7 letters, digits, spaces or these symbols: !@#$%^&*()+-=[]:\";'<>?,./"
+E_RX = "Enter the receive frequency in MHz, for example 146.520."
+E_OFFSET = "Enter the offset in MHz, for example 0.600."
+E_TX = "Enter the transmit frequency in MHz, for example 146.520."
+E_STEP = "Frequencies must be a multiple of 2.5 kHz or 6.25 kHz."
+E_RX_BAND = "The receive frequency must be from 136 to 174 MHz or from 400 to 520 MHz."
+E_TX_BAND = "The transmit frequency must be from 136 to 174 MHz or from 400 to 520 MHz."
+E_DUPLEX = "Choose a duplex: none, +, -, split or off."
+E_TONE_MODE = "Choose a tone mode: none, Tone, TSQL, DTCS or Cross."
+E_TONE = "Choose a CTCSS tone from the list."
+E_DTCS = "Choose a DTCS code from the list."
+E_POLARITY = "DTCS polarity must be NN, NR, RN or RR."
+E_CROSS = "Choose a cross mode from the list."
+E_POWER = "Power must be High or Low."
+E_MODE = "Mode must be FM or NFM."
+E_BOOL = "Scan and busy channel lockout must be true or false."
+
+
+def _freq_hz(value):
+    """A frequency string ("146.52") as integer Hz, or None when it is not one (numbers are refused)."""
+    if not isinstance(value, str) or not FREQ_RE.fullmatch(value):
+        return None
+    whole, _, fraction = value.partition(".")
+    return int(whole) * 1000000 + int((fraction + "000000")[:6])
+
+
+def _is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _ctcss_value(value):
+    """The stored value of a CTCSS tone (round(Hz * 10) of the listed tone), or None when it is not listed."""
+    if not _is_number(value):
+        return None
+    for tone in TONES:
+        if abs(value - tone) <= TONE_MATCH + 1e-9:
+            return round(tone * 10)
+    return None
+
+
+def _in_bands(hz, bands=BANDS):
+    return any(low <= hz <= high for low, high in bands)
+
+
+def _choice(value, options):
+    return isinstance(value, str) and value in options
+
+
+def encode_channel(fields, old=None):
+    """The 32-byte record (16-byte channel record, then 16-byte name record) for a channel's fields, or raise
+    ChannelError with the first problem. old is the location's current 32 bytes or None."""
+    if not isinstance(fields, dict):
+        raise ChannelError(E_RX)
+    unknown = sorted(str(key) for key in fields if key not in CHANNEL_DEFAULTS)
+    if unknown:
+        raise ChannelError("Unknown channel field: %s." % unknown[0][:64])
+    f = dict(CHANNEL_DEFAULTS)
+    f.update(fields)
+
+    name = f["name"]
+    if not isinstance(name, str):
+        raise ChannelError(E_NAME)
+    name = name.upper().rstrip(" ")
+    if len(name) > NAME_LENGTH or any(char not in NAME_CHARS for char in name):
+        raise ChannelError(E_NAME)
+    rx = _freq_hz(f["rx_mhz"])
+    if rx is None:
+        raise ChannelError(E_RX)
+    duplex = f["duplex"]
+    if not _choice(duplex, DUPLEXES):
+        raise ChannelError(E_DUPLEX)
+    offset = _freq_hz(f["offset_mhz"])
+    if offset is None or (duplex in ("+", "-") and offset == 0):
+        raise ChannelError(E_OFFSET)
+    given_tx = None
+    if f["tx_mhz"] is not None:
+        given_tx = _freq_hz(f["tx_mhz"])
+        if given_tx is None:
+            raise ChannelError(E_TX)
+    elif duplex == "split":
+        raise ChannelError(E_TX)
+    tx = {"": rx, "+": rx + offset, "-": rx - offset, "split": given_tx, "off": None}[duplex]
+    for hz in (rx, offset, given_tx, tx):
+        if hz is not None and not any(hz % step == 0 for step in STEPS_HZ):
+            raise ChannelError(E_STEP)
+    if not _in_bands(rx):
+        raise ChannelError(E_RX_BAND)
+    if tx is not None and not _in_bands(tx):
+        raise ChannelError(E_TX_BAND)
+
+    tone_mode = f["tone_mode"]
+    if not _choice(tone_mode, TONE_MODES):
+        raise ChannelError(E_TONE_MODE)
+    rtone, ctone = _ctcss_value(f["rtone"]), _ctcss_value(f["ctone"])
+    if rtone is None or ctone is None:
+        raise ChannelError(E_TONE)
+    for key in ("dtcs", "rx_dtcs"):
+        if not _is_number(f[key]) or f[key] not in DTCS_CODES:
+            raise ChannelError(E_DTCS)
+    polarity = f["dtcs_polarity"]
+    if not _choice(polarity, POLARITIES):
+        raise ChannelError(E_POLARITY)
+    if not _choice(f["cross_mode"], CROSS_MODES):
+        raise ChannelError(E_CROSS)
+    if not _choice(f["power"], ("High", "Low")):
+        raise ChannelError(E_POWER)
+    if not _choice(f["mode"], ("FM", "NFM")):
+        raise ChannelError(E_MODE)
+    if not isinstance(f["scan"], bool) or not isinstance(f["bcl"], bool):
+        raise ChannelError(E_BOOL)
+
+    tx_dtcs = DTCS_CODES.index(f["dtcs"]) + (106 if polarity[0] == "R" else 1)
+    rx_dtcs = DTCS_CODES.index(f["rx_dtcs"]) + (106 if polarity[1] == "R" else 1)
+    if tone_mode == "Tone":
+        tx_tone, rx_tone = rtone, 0
+    elif tone_mode == "TSQL":
+        tx_tone, rx_tone = ctone, ctone
+    elif tone_mode == "DTCS":
+        tx_tone = tx_dtcs
+        rx_tone = DTCS_CODES.index(f["dtcs"]) + (106 if polarity[1] == "R" else 1)  # the same code both ways
+    elif tone_mode == "Cross":
+        left, right = f["cross_mode"].split("->")
+        tx_tone = {"Tone": rtone, "DTCS": tx_dtcs, "": 0}[left]
+        rx_tone = {"Tone": ctone, "DTCS": rx_dtcs, "": 0}[right]
+    else:
+        tx_tone, rx_tone = 0, 0
+
+    record = bytearray(16)
+    if old is not None and len(old) >= 32 and old[0] != 0xFF:
+        record[12] = old[12] & 0x0F  # scode
+        record[15] = old[15] & 0x03  # pttid
+    record[0:4] = _encode_bcd(rx // 10)
+    record[4:8] = b"\xff" * 4 if tx is None else _encode_bcd(tx // 10)
+    record[8:10] = rx_tone.to_bytes(2, "little")
+    record[10:12] = tx_tone.to_bytes(2, "little")
+    record[14] = 1 if f["power"] == "Low" else 0
+    record[15] |= (0x40 if f["mode"] == "FM" else 0) | (0x08 if f["bcl"] else 0) | (0x04 if f["scan"] else 0)
+    tail = bytes(old[23:32]) if old is not None and len(old) >= 32 else b"\xff" * 9
+    name_record = (name.encode("ascii") + b"\xff" * NAME_LENGTH)[:NAME_LENGTH] + tail
+    return bytes(record) + name_record
+
+
+def _short_mhz(hz):
+    """Hz as MHz with 3 decimals, or more when needed (at most 5): 462.5625, 151.820."""
+    fraction = ("%06d" % (hz % 1000000))[:5].rstrip("0")
+    return "%d.%s" % (hz // 1000000, fraction.ljust(3, "0"))
+
+
+def tx_warning(channel):
+    """The transmit warning for a decoded channel, or None (receive only, or inside the amateur 2 m and 70 cm bands)."""
+    hz = _freq_hz(channel.get("tx_mhz"))
+    if hz is None or _in_bands(hz, AMATEUR_BANDS):
+        return None
+    return TX_WARNING % _short_mhz(hz)
+
+
+def _rule(hz, mode, license):
+    """The id of the first rule a transmit frequency (integer Hz) breaks, or None."""
+    if CW_SEGMENT[0] <= hz < CW_SEGMENT[1]:
+        return "cw_segment"
+    for low, high in AMATEUR_SEGMENTS:
+        if low <= hz <= high:
+            if license != "amateur":
+                return "no_license"
+            margin = RULE_MARGIN.get(mode, RULE_MARGIN["FM"])
+            return "band_edge" if hz - margin < low or hz + margin > high else None
+    if _in_bands(hz, FRS_GMRS):
+        return "frs_gmrs"
+    if hz in MURS:
+        return "murs"
+    if NOAA[0] <= hz <= NOAA[1]:
+        return "noaa"
+    if MARINE[0] <= hz <= MARINE[1]:
+        return "marine"
+    return "not_amateur"
+
+
+def check_rules(channels, license):
+    """The issues of decoded channels for a license ("none" or "amateur"), in channel order. Receive-only channels
+    (tx_mhz null) are skipped. Issue: {"location", "name", "tx_mhz", "rule", "reason"}."""
+    issues = []
+    for channel in channels:
+        tx_mhz = channel.get("tx_mhz")
+        if tx_mhz is None:
+            continue
+        hz = _freq_hz(tx_mhz)
+        rule = "not_amateur" if hz is None else _rule(hz, channel.get("mode"), license)
+        if rule is not None:
+            issues.append({"location": channel.get("location"), "name": channel.get("name"), "tx_mhz": tx_mhz,
+                           "rule": rule, "reason": RULE_REASONS[rule]})
+    return issues
+
+
+def apply_template(image, records):
+    """A copy of image with every location's channel and name record replaced by records[location] (32 bytes), or
+    16 FF bytes each when the location has no record. Nothing else changes."""
+    image = bytearray(image)
+    if len(image) not in (IMAGE_SIZE, LEGACY_IMAGE_SIZE):
+        raise ValueError("A UV-82 image is %d bytes (or %d for an older backup)." % (IMAGE_SIZE, LEGACY_IMAGE_SIZE))
+    for location in range(CHANNELS):
+        record = records.get(location)
+        record = bytes(record) if record is not None else b"\xff" * 32
+        if len(record) != 32:
+            raise ValueError("A template record is 32 bytes.")
+        image[CHANNEL_OFFSET + 16 * location:CHANNEL_OFFSET + 16 * location + 16] = record[:16]
+        image[NAME_OFFSET + 16 * location:NAME_OFFSET + 16 * location + 16] = record[16:]
+    return bytes(image)
+
+
+def records_from_image(image):
+    """Every location whose channel record byte 0 is not FF, as {location: 32 bytes} (including unreadable ones)."""
+    records = {}
+    for location in range(CHANNELS):
+        start = CHANNEL_OFFSET + 16 * location
+        if image[start] != 0xFF:
+            name_at = NAME_OFFSET + 16 * location
+            records[location] = bytes(image[start:start + 16]) + bytes(image[name_at:name_at + 16])
+    return records
+
+
 # Simulated radio
 
 SIM_IDENT = bytes.fromhex("AA307604000520DD")
@@ -569,13 +916,15 @@ def seed_image():
 
 
 class SimulatedUV82:
-    """A fake UV-82 behind a port object (write, read, reset_input_buffer, close) that speaks the read protocol."""
+    """A fake UV-82 behind a port object (write, read, reset_input_buffer, close) that speaks the read protocol and
+    accepts 16-byte writes to WRITE_ADDRESSES."""
 
     def __init__(self, image=None, delay=0.0):
         image = seed_image() if image is None else bytes(image)
         if len(image) not in (IMAGE_SIZE, LEGACY_IMAGE_SIZE):
             raise ValueError("A UV-82 image is %d bytes (or %d for an older backup)." % (IMAGE_SIZE, LEGACY_IMAGE_SIZE))
         self.ident = image[0:IDENT_SIZE]
+        self.image_ident = image[0:IDENT_SIZE]
         self.memory = bytearray(b"\xff" * 0x2000)
         self.memory[0x0000:0x1800] = image[IDENT_SIZE:IDENT_SIZE + 0x1800]
         aux = image[IDENT_SIZE + 0x1800:]
@@ -609,6 +958,11 @@ class SimulatedUV82:
     def close(self):
         self.closed = True
 
+    def image(self):
+        """The radio's current memory as an IMAGE_SIZE image (ident, radio 0x0000-0x17FF, radio 0x1EC0-0x1FFF)."""
+        with self.lock:
+            return bytes(self.image_ident) + bytes(self.memory[0x0000:0x1800]) + bytes(self.memory[0x1EC0:0x2000])
+
     def _reply(self, data):
         with self.lock:
             self.out += data
@@ -631,7 +985,26 @@ class SimulatedUV82:
                 self._reply(bytes([ACK]))
                 self.state = "request"
         elif self.state == "request":
+            if not self.pending and byte == MAGIC_UV82[0]:
+                # A new session: the radio left clone mode after the last one.
+                self.state = "magic"
+                self._step(byte)
+                return
             self.pending.append(byte)
+            if self.pending[0] == 0x58:
+                if len(self.pending) == 4 and self.pending[3] != SMALL_BLOCK_SIZE:
+                    self.pending.clear()
+                if len(self.pending) < WRITE_BLOCK:
+                    return
+                block, self.pending = bytes(self.pending), bytearray()
+                addr = block[1] << 8 | block[2]
+                if addr in WRITE_SET:
+                    if self.delay:
+                        time.sleep(self.delay)
+                    with self.lock:
+                        self.memory[addr:addr + SMALL_BLOCK_SIZE] = block[4:]
+                    self._reply(bytes([ACK]))
+                return
             if len(self.pending) < 4:
                 return
             request, self.pending = bytes(self.pending), bytearray()
@@ -669,6 +1042,9 @@ def check_setting(key, value):
     elif key == "radio":
         if value not in RADIO_LABELS:
             raise ApiError(400, "The radio must be uv82 (Baofeng UV-82).")
+    elif key == "license":
+        if not isinstance(value, str) or value not in LICENSES:
+            raise ApiError(400, BAD_LICENSE)
     else:
         raise ApiError(400, "Unknown setting: %s" % str(key)[:64])
     return value
@@ -686,6 +1062,29 @@ def check_body(body, allowed):
 def check_backup_id(value):
     if not isinstance(value, str) or not BACKUP_ID_RE.match(value):
         raise ApiError(400, "That backup id is not valid.")
+    return value
+
+
+def check_template_id(value):
+    """A template id, refused (404) before touching the disk unless it matches TEMPLATE_ID_RE."""
+    if not isinstance(value, str) or not TEMPLATE_ID_RE.match(value):
+        raise ApiError(404, TEMPLATE_NOT_FOUND)
+    return value
+
+
+def check_template_name(value):
+    if not isinstance(value, str):
+        raise ApiError(400, TEMPLATE_NAME)
+    value = value.strip(" ")
+    if not 1 <= len(value) <= MAX_TEMPLATE_NAME or any(ord(char) < 0x20 or 0x7F <= ord(char) < 0xA0 for char in value):
+        raise ApiError(400, TEMPLATE_NAME)
+    return value
+
+
+def check_location(value):
+    """A channel location: a JSON integer 0-127 (not a boolean, string or fraction)."""
+    if type(value) is not int or not 0 <= value < CHANNELS:
+        raise ApiError(400, BAD_LOCATION)
     return value
 
 
@@ -876,11 +1275,19 @@ class HandheldService:
             pass
         self.backups_dir = self.handheld_dir / "backups"
         self.backups_dir.mkdir(mode=0o700, exist_ok=True)
+        self.templates_dir = self.handheld_dir / "templates"
+        self.templates_dir.mkdir(mode=0o700, exist_ok=True)
+        try:
+            os.chmod(self.templates_dir, 0o700)
+        except OSError:
+            pass
         self.settings_path = self.handheld_dir / "settings.json"
         self.lock = threading.RLock()
         self.settings = self.load_settings()
         self.job = None
         self._job_ids = 0
+        # Simulate mode: one radio image for the service's lifetime, so downloads see what was written.
+        self.sim_image = seed_image()
 
     # Settings
 
@@ -965,7 +1372,7 @@ class HandheldService:
         with self.lock:
             return {
                 "serial_port": self.settings["serial_port"], "device": self._device(auto_device),
-                "simulate": self.simulate, "radio": self.settings["radio"],
+                "simulate": self.simulate, "radio": self.settings["radio"], "license": self.settings["license"],
                 "radios": [dict(radio) for radio in RADIOS], "job": dict(self.job) if self.job else None,
                 "backups": len(self._backup_ids()), "devices": devices, "auto_device": auto_device,
                 "auto_problem": auto_problem,
@@ -977,36 +1384,46 @@ class HandheldService:
         with self.lock:
             return {"job": dict(self.job) if self.job else None}
 
+    def _check_busy(self):
+        if self._busy():
+            raise ApiError(409, WRITE_BUSY if self.job.get("kind") == "write" else BUSY)
+
+    def _pick_device(self, scan):
+        """The device to open now ("simulated" or a mapped path), or raise ApiError(400) with the reason."""
+        if self.simulate:
+            return "simulated"
+        devices, auto_device, auto_problem = scan
+        port = self.settings["serial_port"]
+        if port == "auto":
+            if auto_device is None:
+                raise ApiError(400, auto_problem)
+            port = auto_device
+        device = map_dev(port, self.dev_root)
+        if not os.path.exists(device):
+            raise ApiError(400, CABLE_MISSING % port)
+        real = os.path.realpath(device)
+        for listed in devices:
+            if listed["in_use"] and _real(listed["path"], self.dev_root) == real:
+                raise ApiError(400, IN_USE[listed["in_use"]])
+        return device
+
+    def _new_job(self, kind, message, template_id=None):
+        self._job_ids += 1
+        self.job = {"id": self._job_ids, "kind": kind, "state": "running",
+                    "stage": "before" if kind == "write" else None, "done": 0, "total": len(READ_ADDRESSES), "message": message, "error": None, "backup_id": None,
+                    "template_id": template_id, "before_backup_id": None, "after_backup_id": None, "written": None,
+                    "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
+        return self.job
+
     def start_download(self, body):
         check_body(body, ())
         scan = None if self.simulate else self.scan_devices()
         with self.lock:
-            if self._busy():
-                raise ApiError(409, BUSY)
+            self._check_busy()
             if len(self._backup_ids()) >= MAX_BACKUPS:
                 raise ApiError(400, TOO_MANY)
-            if self.simulate:
-                device = "simulated"
-            else:
-                devices, auto_device, auto_problem = scan
-                port = self.settings["serial_port"]
-                if port == "auto":
-                    if auto_device is None:
-                        raise ApiError(400, auto_problem)
-                    port = auto_device
-                device = map_dev(port, self.dev_root)
-                if not os.path.exists(device):
-                    raise ApiError(400, CABLE_MISSING % port)
-                real = os.path.realpath(device)
-                for listed in devices:
-                    if listed["in_use"] and _real(listed["path"], self.dev_root) == real:
-                        raise ApiError(400, IN_USE[listed["in_use"]])
-            self._job_ids += 1
-            total = len(READ_ADDRESSES)
-            self.job = {"id": self._job_ids, "state": "running", "done": 0, "total": total,
-                        "message": "Reading block 0 of %d." % total, "error": None, "backup_id": None,
-                        "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
-            job = self.job
+            device = self._pick_device(scan)
+            job = self._new_job("read", "Reading block 0 of %d." % len(READ_ADDRESSES))
             thread = threading.Thread(target=self._run_download, args=(job, device), name="handheld-download",
                                       daemon=True)
             thread.start()
@@ -1014,7 +1431,8 @@ class HandheldService:
 
     def _open_port(self, device):
         if device == "simulated":
-            return SimulatedUV82(delay=self.sim_delay)
+            with self.lock:
+                return SimulatedUV82(image=self.sim_image, delay=self.sim_delay)
         try:
             import serial
         except ImportError:
@@ -1025,6 +1443,18 @@ class HandheldService:
         except (OSError, ValueError, serial.SerialException) as exc:
             raise CloneError("Could not open the programming cable %s (%s)."
                              % (device, getattr(exc, "strerror", None) or exc))
+
+    def _close_port(self, port):
+        """Close a port; a simulated radio's memory is kept for the next session."""
+        if port is None:
+            return
+        if isinstance(port, SimulatedUV82):
+            with self.lock:
+                self.sim_image = port.image()
+        try:
+            port.close()
+        except Exception:  # noqa: BLE001
+            pass
 
     def _progress(self, job, done, total):
         with self.lock:
@@ -1047,15 +1477,10 @@ class HandheldService:
             return
         except Exception as exc:  # noqa: BLE001 - serial errors, disk errors
             log.error("Download from %s failed (%s): %s", device, type(exc).__name__, exc)
-            self._end_job(job, "failed", "The connection to the radio was lost or the backup could not be saved. "
-                                         "Check the cable and try again.")
+            self._end_job(job, "failed", DOWNLOAD_LOST)
             return
         finally:
-            if port is not None:
-                try:
-                    port.close()
-                except Exception:  # noqa: BLE001
-                    pass
+            self._close_port(port)
         with self.lock:
             job["backup_id"] = backup_id
         log.info("Saved handheld backup %s.", backup_id)
@@ -1064,7 +1489,132 @@ class HandheldService:
     def _end_job(self, job, state, error, message=None):
         with self.lock:
             job["state"], job["error"] = state, error
-            job["message"] = message if message is not None else "The download failed."
+            if message is None:
+                message = "The write failed." if job.get("kind") == "write" else "The download failed."
+            job["message"] = message
+
+    # Writing a template (docs/handheld.md, Write job)
+
+    def start_write(self, body):
+        check_body(body, ("id",))
+        template_id = check_template_id(body.get("id"))
+        scan = None if self.simulate else self.scan_devices()
+        with self.lock:
+            self._check_busy()
+            if len(self._backup_ids()) > MAX_BACKUPS - 2:
+                raise ApiError(400, NO_ROOM)
+            template = self._load_template(template_id)
+            device = self._pick_device(scan)
+            # The records are copied now: later edits do not change this job.
+            records = dict(template["records"])
+            job = self._new_job("write", "Reading the radio before writing: block 0 of %d." % len(READ_ADDRESSES),
+                                template_id)
+            thread = threading.Thread(target=self._run_write, args=(job, device, template["name"], records),
+                                      name="handheld-write", daemon=True)
+            thread.start()
+            return {"job": dict(job)}
+
+    def _write_progress(self, job, stage, done, total):
+        messages = {"before": "Reading the radio before writing: block %d of %d.", "write": "Writing block %d of %d.",
+                    "check": "Checking the radio: block %d of %d."}
+        with self.lock:
+            job["stage"], job["done"], job["total"] = stage, done, total
+            job["message"] = messages[stage] % (done, total)
+
+    def _run_write(self, job, device, name, records):
+        template_id = job["template_id"]
+
+        def make_target(before):
+            before_id, _ = self._save_backup(before, note=NOTE_BEFORE % name)
+            with self.lock:
+                job["before_backup_id"] = job["backup_id"] = before_id
+            firmware = _firmware(before)
+            if not any(mark in firmware for mark in KNOWN_FIRMWARE):
+                raise CloneError(WRITE_UNKNOWN_FIRMWARE % (firmware or "(none)"))
+            return apply_template(before, records)
+
+        port = None
+        try:
+            try:
+                port = self._open_port(device)
+                _, target, written = write_image(
+                    port, make_target, progress=lambda stage, done, total: self._write_progress(job, stage, done, total))
+            finally:
+                self._close_port(port)
+            locations = sorted({_location_of(addr) for addr in written})
+            with self.lock:
+                job["written"] = len(locations)
+            if not written:
+                log.info("Template %s already matches the radio; nothing was written.", template_id)
+                self._end_job(job, "done", None, WRITE_SAME)
+                return
+            log.info("Wrote %d blocks of template %s; reading the radio back.", len(written), template_id)
+            after = self._read_back(job, device)
+        except CloneError as exc:
+            log.error("Writing template %s to %s failed: %s", template_id, device, exc)
+            self._end_job(job, "failed", str(exc))
+            return
+        except ForbiddenBytes as exc:
+            log.error("Writing template %s to %s stopped: %s", template_id, device, exc)
+            self._end_job(job, "failed", WRITE_INTERNAL)
+            return
+        except Exception as exc:  # noqa: BLE001 - serial errors, disk errors
+            log.error("Writing template %s to %s failed (%s): %s", template_id, device, type(exc).__name__, exc)
+            before_id = job["before_backup_id"]
+            self._end_job(job, "failed", WRITE_LOST % before_id if before_id else DOWNLOAD_LOST)
+            return
+        if after is None:
+            self._end_job(job, "failed", WRITE_READBACK_FAILED)
+            return
+        try:
+            after_id, _ = self._save_backup(after, note=NOTE_AFTER % name)
+        except Exception as exc:  # noqa: BLE001 - disk errors
+            log.error("Could not save the backup after writing template %s (%s): %s", template_id,
+                      type(exc).__name__, exc)
+            self._end_job(job, "failed", WRITE_READBACK_FAILED)
+            return
+        with self.lock:
+            job["after_backup_id"] = job["backup_id"] = after_id
+        different = sorted({_location_of(addr) for addr in WRITE_ADDRESSES
+                            if after[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]
+                            != target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]})
+        if different:
+            log.error("Reading the radio back after writing template %s found %d different locations.", template_id,
+                      len(different))
+            self._end_job(job, "failed", WRITE_DIFFERENT % (", ".join(str(n) for n in different),
+                                                            job["before_backup_id"]))
+            return
+        log.info("Template %s written and checked; backups %s and %s.", template_id, job["before_backup_id"], after_id)
+        self._end_job(job, "done", None, WRITE_MATCHED % len(locations))
+
+    def _read_back(self, job, device):
+        """Read the radio again after writing (up to READBACK_TRIES tries); the image, or None when it fails."""
+        pause, retry = (SIM_PAUSE, SIM_PAUSE) if self.simulate else (WRITE_PAUSE, READBACK_RETRY)
+        with self.lock:
+            job["stage"] = "check"
+            job["done"], job["total"] = 0, len(READ_ADDRESSES)
+            job["message"] = "Checking the radio: block 0 of %d." % len(READ_ADDRESSES)
+        time.sleep(pause)
+        for attempt in range(1, READBACK_TRIES + 1):
+            port = None
+            try:
+                port = self._open_port(device)
+                return download_image(port, progress=lambda done, total: self._write_progress(job, "check", done,
+                                                                                               total))
+            except ForbiddenBytes:
+                raise
+            except CloneError as exc:
+                log.error("Reading the radio back (try %d) failed: %s", attempt, exc)
+                if str(exc) != NO_ANSWER:
+                    return None
+            except Exception as exc:  # noqa: BLE001 - serial errors
+                log.error("Reading the radio back (try %d) failed (%s): %s", attempt, type(exc).__name__, exc)
+                return None
+            finally:
+                self._close_port(port)
+            if attempt < READBACK_TRIES:
+                time.sleep(retry)
+        return None
 
     # Backups
 
@@ -1078,7 +1628,7 @@ class HandheldService:
             pass
         return ids
 
-    def _save_backup(self, image):
+    def _save_backup(self, image, note=None):
         decoded = decode_image(image)
         now = time.localtime()
         base = time.strftime("%Y%m%d-%H%M%S", now)
@@ -1094,7 +1644,7 @@ class HandheldService:
             meta = {"id": backup_id, "created": time.strftime("%Y-%m-%dT%H:%M:%S", now), "radio": "uv82",
                     "label": RADIO_LABELS["uv82"], "firmware": decoded["firmware"],
                     "known_model": decoded["known_model"], "channel_count": len(decoded["channels"]),
-                    "size": len(image), "complete": decoded["complete"]}
+                    "size": len(image), "complete": decoded["complete"], "note": note}
             self._write_file(self.backups_dir / (backup_id + ".img"), image, self.backups_dir)
             self._write_json(self.backups_dir / (backup_id + ".json"), meta, self.backups_dir)
         return backup_id, meta
@@ -1110,6 +1660,7 @@ class HandheldService:
         if not isinstance(meta, dict):
             return None
         meta["id"] = backup_id
+        meta.setdefault("note", None)  # metadata written before phase 5b
         if "complete" not in meta:
             # Metadata written before full backups: the image size tells.
             try:
@@ -1146,7 +1697,7 @@ class HandheldService:
     def backup_channels(self, backup_id):
         meta, decoded = self._load_backup(backup_id)
         return {"backup": meta, "channels": decoded["channels"], "unreadable": decoded["unreadable"],
-                "warning": decoded["warning"]}
+                "warning": decoded["warning"], "rules": self._rules(decoded["channels"])}
 
     def backup_settings(self, backup_id):
         meta, decoded = self._load_backup(backup_id)
@@ -1169,11 +1720,251 @@ class HandheldService:
         log.info("Deleted handheld backup %s.", backup_id)
         return {"deleted": backup_id}
 
+    # Templates (docs/handheld.md, Templates on disk and Template API)
+
+    def _template_path(self, template_id):
+        return self.templates_dir / (template_id + ".json")
+
+    def _template_ids(self):
+        ids = []
+        try:
+            for path in self.templates_dir.glob("*.json"):
+                if TEMPLATE_ID_RE.match(path.stem):
+                    ids.append(path.stem)
+        except OSError:
+            pass
+        return ids
+
+    def _load_template(self, template_id):
+        """The template as a dict with records {location: 32 bytes}, or raise ApiError (404 missing, 500 damaged)."""
+        try:
+            data = json.loads(self._template_path(template_id).read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            raise ApiError(404, TEMPLATE_NOT_FOUND)
+        except (OSError, ValueError) as exc:
+            log.error("Could not read template %s: %s", template_id, type(exc).__name__)
+            raise ApiError(500, TEMPLATE_DAMAGED)
+        template = _parse_template(data, template_id)
+        if template is None:
+            log.error("Template %s is damaged.", template_id)
+            raise ApiError(500, TEMPLATE_DAMAGED)
+        return template
+
+    def _save_template(self, template):
+        data = {
+            "id": template["id"], "name": template["name"], "created": template["created"],
+            "updated": template["updated"], "radio": "uv82", "source_backup": template["source_backup"],
+            "records": {str(location): record.hex() for location, record in sorted(template["records"].items())},
+        }
+        self._write_json(self._template_path(template["id"]), data, self.templates_dir)
+
+    def _rules(self, channels):
+        """The rules JSON of decoded channels for the current license."""
+        license = self.settings["license"]
+        return {"license": license, "issues": check_rules(channels, license)}
+
+    def _template_meta(self, template, channels=None, rules=None):
+        if channels is None:
+            channels = _template_channels(template["records"])[0]
+        if rules is None:
+            rules = self._rules(channels)
+        return {"id": template["id"], "name": template["name"], "created": template["created"],
+                "updated": template["updated"], "source_backup": template["source_backup"],
+                "channel_count": len(template["records"]),
+                "tx_warnings": sum(1 for channel in channels if channel["tx_warning"]),
+                "issues": len(rules["issues"])}
+
+    def _template_view(self, template):
+        channels, unreadable = _template_channels(template["records"])
+        rules = self._rules(channels)
+        return {"template": self._template_meta(template, channels, rules), "channels": channels,
+                "unreadable": unreadable, "free": CHANNELS - len(template["records"]), "rules": rules}
+
+    def list_templates(self):
+        templates = []
+        for template_id in self._template_ids():
+            try:
+                templates.append(self._template_meta(self._load_template(template_id)))
+            except ApiError:
+                continue
+        templates.sort(key=lambda meta: (meta["updated"], _template_sort_key(meta["id"])), reverse=True)
+        return {"templates": templates}
+
+    def get_template(self, template_id):
+        template_id = check_template_id(template_id)
+        with self.lock:
+            return self._template_view(self._load_template(template_id))
+
+    def create_template(self, body):
+        check_body(body, ("name", "backup_id"))
+        name = check_template_name(body.get("name"))
+        backup_id = body.get("backup_id")
+        with self.lock:
+            if len(self._template_ids()) >= MAX_TEMPLATES:
+                raise ApiError(400, TOO_MANY_TEMPLATES)
+            records = {}
+            if backup_id is not None:
+                records = records_from_image(self._backup_image(backup_id))
+            now = time.localtime()
+            base = "t" + time.strftime("%Y%m%d-%H%M%S", now)
+            template_id = base
+            for number in range(2, 1000):
+                if not self._template_path(template_id).exists():
+                    break
+                template_id = "%s-%d" % (base, number)
+            else:
+                raise RuntimeError("No free template id.")
+            stamp = time.strftime("%Y-%m-%dT%H:%M:%S", now)
+            template = {"id": template_id, "name": name, "created": stamp, "updated": stamp,
+                        "source_backup": backup_id, "records": records}
+            self._save_template(template)
+        log.info("Created handheld template %s.", template_id)
+        return self._template_view(template)
+
+    def _change_template(self, body, keys, change):
+        """Load the template named in body, apply change(template) and save it with a new updated time."""
+        check_body(body, ("id",) + keys)
+        template_id = check_template_id(body.get("id"))
+        with self.lock:
+            template = self._load_template(template_id)
+            if change(template) is not False:
+                template["updated"] = time.strftime("%Y-%m-%dT%H:%M:%S")
+                self._save_template(template)
+            return self._template_view(template)
+
+    def rename_template(self, body):
+        def change(template):
+            template["name"] = check_template_name(body.get("name"))
+        return self._change_template(body, ("name",), change)
+
+    def set_channel(self, body):
+        def change(template):
+            location = check_location(body.get("location"))
+            try:
+                template["records"][location] = encode_channel(body.get("channel"), template["records"].get(location))
+            except ChannelError as exc:
+                raise ApiError(400, str(exc))
+        return self._change_template(body, ("location", "channel"), change)
+
+    def remove_channel(self, body):
+        def change(template):
+            location = check_location(body.get("location"))
+            if location not in template["records"]:
+                raise ApiError(400, EMPTY_LOCATION % location)
+            del template["records"][location]
+        return self._change_template(body, ("location",), change)
+
+    def move_channel(self, body):
+        def change(template):
+            source, dest = check_location(body.get("from")), check_location(body.get("to"))
+            records = template["records"]
+            if source not in records:
+                raise ApiError(400, EMPTY_LOCATION % source)
+            if source == dest:
+                return False
+            moving = records.pop(source)
+            if dest in records:
+                records[source] = records[dest]
+            records[dest] = moving
+        return self._change_template(body, ("from", "to"), change)
+
+    def receive_only(self, body):
+        """Set bytes 4-7 (the transmit frequency) of each listed location's channel record to FF and change nothing
+        else. Every location is checked before any changes."""
+        def change(template):
+            locations = body.get("locations")
+            if not isinstance(locations, list) or not 1 <= len(locations) <= CHANNELS:
+                raise ApiError(400, RECEIVE_ONLY_LOCATIONS)
+            for location in locations:
+                check_location(location)
+            if len(set(locations)) != len(locations):
+                raise ApiError(400, RECEIVE_ONLY_LOCATIONS)
+            records = template["records"]
+            for location in locations:
+                if location not in records:
+                    raise ApiError(400, EMPTY_LOCATION % location)
+            for location in locations:
+                record = records[location]
+                records[location] = record[:4] + b"\xff" * 4 + record[8:]
+        return self._change_template(body, ("locations",), change)
+
+    def delete_template(self, body):
+        check_body(body, ("id",))
+        template_id = check_template_id(body.get("id"))
+        with self.lock:
+            try:
+                self._template_path(template_id).unlink()
+            except FileNotFoundError:
+                raise ApiError(404, TEMPLATE_NOT_FOUND)
+        log.info("Deleted handheld template %s.", template_id)
+        return {"deleted": template_id}
+
+    def _backup_image(self, backup_id):
+        """The raw image of a backup, or raise ApiError (404 unknown, 500 damaged)."""
+        if not isinstance(backup_id, str) or not BACKUP_ID_RE.match(backup_id) or self._read_meta(backup_id) is None:
+            raise ApiError(404, NOT_FOUND)
+        try:
+            image = (self.backups_dir / (backup_id + ".img")).read_bytes()
+        except FileNotFoundError:
+            raise ApiError(404, NOT_FOUND)
+        if len(image) not in (IMAGE_SIZE, LEGACY_IMAGE_SIZE):
+            log.error("Backup %s has the wrong size.", backup_id)
+            raise ApiError(500, "That backup file is damaged.")
+        return image
+
+
+def _location_of(addr):
+    """The channel location of a WRITE_ADDRESSES address (channel memory or names)."""
+    return addr // 16 if addr < 0x1000 else (addr - 0x1000) // 16
+
+
+def _template_sort_key(template_id):
+    return template_id[:16], int(template_id[17:] or 1)
+
+
+def _template_channels(records):
+    """Decode template records like a backup: (channels with tx_warning, unreadable locations)."""
+    image = apply_template(b"\xff" * IMAGE_SIZE, records)
+    channels, unreadable = [], []
+    for location in range(CHANNELS):
+        if image[CHANNEL_OFFSET + 16 * location] == 0xFF:
+            continue
+        channel = _decode_channel(image, location)
+        if channel is None:
+            unreadable.append(location)
+        else:
+            channel["tx_warning"] = tx_warning(channel)
+            channels.append(channel)
+    return channels, unreadable
+
+
+def _parse_template(data, template_id):
+    """A template file's JSON as a template dict with records {location: 32 bytes}, or None when it is damaged."""
+    if not isinstance(data, dict):
+        return None
+    name, records = data.get("name"), data.get("records")
+    if not isinstance(name, str) or not isinstance(records, dict):
+        return None
+    parsed = {}
+    for key, value in records.items():
+        if not (isinstance(key, str) and re.fullmatch(r"[0-9]{1,3}", key) and int(key) < CHANNELS):
+            return None
+        if not (isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value)):
+            return None
+        parsed[int(key)] = bytes.fromhex(value)
+    source = data.get("source_backup")
+    return {"id": template_id, "name": name, "created": str(data.get("created") or ""),
+            "updated": str(data.get("updated") or ""), "source_backup": source if isinstance(source, str) else None,
+            "records": parsed}
+
 
 # HTTP API
 
-GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings")
-POST_ROUTES = ("/settings", "/download", "/backups/delete")
+GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings", "/templates",
+              "/templates/get")
+POST_ROUTES = ("/settings", "/download", "/backups/delete", "/templates/create", "/templates/rename",
+               "/templates/delete", "/templates/channel", "/templates/remove", "/templates/move", "/templates/write",
+               "/templates/receive_only")
 
 
 class HandheldHandler(BaseHTTPRequestHandler):
@@ -1243,12 +2034,24 @@ class HandheldHandler(BaseHTTPRequestHandler):
                 return 200, service.list_backups()
             if path == "/backups/settings":
                 return 200, service.backup_settings((query.get("id") or [""])[0])
+            if path == "/templates":
+                return 200, service.list_templates()
+            if path == "/templates/get":
+                return 200, service.get_template((query.get("id") or [""])[0])
             return 200, service.backup_channels((query.get("id") or [""])[0])
         body = self._read_json()
         if path == "/settings":
             return 200, service.update_settings(body)
         if path == "/download":
             return 202, service.start_download(body)
+        if path == "/templates/write":
+            return 202, service.start_write(body)
+        handlers = {"/templates/create": service.create_template, "/templates/rename": service.rename_template,
+                    "/templates/delete": service.delete_template, "/templates/channel": service.set_channel,
+                    "/templates/remove": service.remove_channel, "/templates/move": service.move_channel,
+                    "/templates/receive_only": service.receive_only}
+        if path in handlers:
+            return 200, handlers[path](body)
         return 200, service.delete_backup(body)
 
     def _send(self, status, payload):
@@ -1274,7 +2077,8 @@ def make_server(service, host, port):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PipBoy-Cache handheld radio (Baofeng UV-82) service, read only.")
+    parser = argparse.ArgumentParser(description="PipBoy-Cache handheld radio (Baofeng UV-82) service: backups, "
+                                                 "templates, and writing channels.")
     parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8098)

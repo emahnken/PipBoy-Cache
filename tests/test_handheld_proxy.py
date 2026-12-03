@@ -120,6 +120,48 @@ class HandheldProxyTests(unittest.TestCase):
                 for name in ("cookie", "authorization", "x-extra"):
                     self.assertNotIn(name, names)
 
+    def test_template_paths_are_forwarded(self):
+        status, payload = self.call("GET", "/api/handheld/templates")
+        self.assertEqual((status, payload), (200, {"path": "/templates", "method": "GET"}))
+        status, payload = self.call("GET", "/api/handheld/templates/get?id=20261203-101500-ab12")
+        self.assertEqual((status, payload), (200, {"path": "/templates/get?id=20261203-101500-ab12", "method": "GET"}))
+        tid = "20261203-101500-ab12"
+        channel = {"name": "CALL", "rx_mhz": "146.520000", "tx_mode": "simplex", "power": "high"}
+        for path, body in (("templates/create", {"name": "Local", "backup_id": "20261203-101500"}),
+                           ("templates/rename", {"id": tid, "name": "Local 2"}),
+                           ("templates/delete", {"id": tid}),
+                           ("templates/channel", {"id": tid, "location": 1, "channel": channel}),
+                           ("templates/remove", {"id": tid, "location": 1}),
+                           ("templates/move", {"id": tid, "from": 1, "to": 5}),
+                           ("templates/write", {"id": tid}),
+                           ("templates/receive_only", {"id": tid, "locations": [0, 5, 127]})):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/handheld/" + path + "?x=1", body, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path + "?x=1", "method": "POST"}))
+                request = FakeHandheld.seen[-1]
+                self.assertEqual(json.loads(request["body"]), body)
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_template_near_misses_are_not_found(self):
+        for path in ("templatesx", "templates/", "templates/x", "templates/write/1", "templates/get/1",
+                     "templates/writex", "template", "templates/../status", "templates/receive_onlyx",
+                     "templates/receive_only/1", "templates/receive-only", "templates/receive_only/"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, "/api/handheld/" + path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_template_paths_need_sign_in(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/handheld/templates")[0], 401)
+        self.assertEqual(self.call("POST", "/api/handheld/templates/write", {"id": "20261203-101500-ab12"})[0], 401)
+        self.assertEqual(self.call("POST", "/api/handheld/templates/receive_only",
+                                   {"id": "20261203-101500-ab12", "locations": [1]})[0], 401)
+        self.assertEqual(FakeHandheld.seen, [])
+
     def test_upstream_status_and_errors_pass_through(self):
         FakeHandheld.reply_status = 409
         FakeHandheld.reply_body = b'{"error": "A download is already running."}'

@@ -478,7 +478,7 @@ class ServiceTests(unittest.TestCase):
         status, s = self.call('GET', '/status')
         self.assertEqual(status, 200)
         self.assertEqual(s, {'serial_port': 'auto', 'device': 'simulated', 'simulate': True, 'radio': 'uv82',
-                             'radios': [{'id': 'uv82', 'label': 'Baofeng UV-82'}], 'job': None, 'backups': 0,
+                             'license': 'none', 'radios': [{'id': 'uv82', 'label': 'Baofeng UV-82'}], 'job': None, 'backups': 0,
                              'devices': [], 'auto_device': None, 'auto_problem': NONE_MSG})
         # In simulate mode the device list is still the real one.
         (self.dev / 'ttyUSB0').write_text('')
@@ -1001,6 +1001,580 @@ class MissingCableTests(unittest.TestCase):
                 service.start_download({})
             self.assertEqual(ctx.exception.message, NONE_MSG)
             self.assertIsNone(service.job)
+
+
+# Phase 5b: templates and writing
+
+D16 = bytes(range(16))
+
+
+def rec16(rx, tx, rx_tone=0, tx_tone=0, low=0, wide=1, scan=1, bcl=0, b12=0, pttid=0):
+    data = bytearray(record(rx, tx, rx_tone, tx_tone, low, wide, scan, bcl))
+    data[12] = b12
+    data[15] |= pttid
+    return bytes(data)
+
+
+def name16(name, tail=b'\xff' * 9):
+    return (name + b'\xff' * 7)[:7] + tail
+
+
+class WriteAllowlistTests(unittest.TestCase):
+    def test_write_blocks(self):
+        self.assertEqual(len(hh.WRITE_ADDRESSES), 256)
+        self.assertEqual((hh.WRITE_ADDRESSES[0], hh.WRITE_ADDRESSES[127], hh.WRITE_ADDRESSES[128],
+                          hh.WRITE_ADDRESSES[-1]), (0x0000, 0x07F0, 0x1000, 0x17F0))
+        for addr in (0x0000, 0x0340, 0x07F0, 0x1000, 0x17F0):
+            data = bytes([0x58, addr >> 8, addr & 0xFF, 0x10]) + D16
+            self.assertEqual(hh.check_outgoing(data), data)
+        for data in [b'X\x08\x00\x10' + D16, b'X\x0e\x20\x10' + D16, b'X\x0f\xf0\x10' + D16, b'X\x18\x00\x10' + D16,
+                     b'X\x1e\xc0\x10' + D16, b'X\x1f\x00\x10' + D16, b'X\x00\x08\x10' + D16, b'X\x00\x00\x40' + D16 * 4,
+                     b'X\x00\x00\x10' + D16[:15], b'X\x00\x00\x10' + D16 + b'\x00', b'X\x00\x00\x10',
+                     b'X\x0b\x00\x10' + D16, b'X\x0e\x00\x10' + D16, b'S\x00\x00\x10' + D16]:
+            with self.subTest(data=data[:4].hex(), size=len(data)):
+                with self.assertRaises(hh.ForbiddenBytes):
+                    hh.check_outgoing(data)
+
+    def test_constants(self):
+        self.assertEqual(len(hh.TONES), 50)
+        self.assertEqual((hh.TONES[0], hh.TONES[12], hh.TONES[-1]), (67.0, 100.0, 254.1))
+        self.assertEqual((hh.MAX_TEMPLATES, hh.WRITE_PAUSE), (50, 3.0))
+        self.assertTrue(issubclass(hh.ChannelError, ValueError))
+
+
+class EncodeChannelTests(unittest.TestCase):
+    def test_bytes(self):
+        old = bytearray(rec16(14652000, 14652000, b12=0x1F, pttid=3, bcl=1))
+        old[13], old[14], old[15] = 0x01, 0xE0, old[15] | 0x80
+        old = bytes(old) + b'OLDNAME' + bytes(range(9))
+        cases = [
+            ({'name': 'w7tst', 'rx_mhz': '146.94', 'duplex': '-', 'offset_mhz': '0.6', 'tone_mode': 'Tone',
+              'rtone': 100.0}, None, rec16(14694000, 14634000, tx_tone=1000) + name16(b'W7TST')),
+            ({'name': 'UHF RPT', 'rx_mhz': '444.100', 'duplex': '+', 'offset_mhz': '5', 'tone_mode': 'TSQL',
+              'ctone': 127.3, 'power': 'Low', 'mode': 'NFM', 'scan': False}, None,
+             rec16(44410000, 44910000, 1273, 1273, low=1, wide=0, scan=0) + name16(b'UHF RPT')),
+            ({'rx_mhz': '446.000', 'tone_mode': 'DTCS', 'dtcs': 23, 'dtcs_polarity': 'NR'}, None,
+             rec16(44600000, 44600000, dcs(23, True), dcs(23)) + name16(b'')),
+            ({'rx_mhz': '145.5', 'duplex': 'split', 'tx_mhz': '435.0', 'tone_mode': 'Cross',
+              'cross_mode': 'Tone->DTCS', 'rtone': 100.0, 'rx_dtcs': 754, 'dtcs_polarity': 'NR'}, None,
+             rec16(14550000, 43500000, dcs(754, True), 1000) + name16(b'')),
+            ({'rx_mhz': '146.52', 'tone_mode': 'Cross', 'cross_mode': 'DTCS->', 'dtcs': 754, 'dtcs_polarity': 'RN'},
+             None, rec16(14652000, 14652000, 0, dcs(754, True)) + name16(b'')),
+            ({'rx_mhz': '146.52', 'tone_mode': 'Cross', 'cross_mode': '->Tone', 'ctone': 67.0}, None,
+             rec16(14652000, 14652000, 670, 0) + name16(b'')),
+            ({'name': 'NOAA1', 'rx_mhz': '162.550', 'duplex': 'off', 'power': 'Low'}, None,
+             rec16(16255000, None, low=1) + name16(b'NOAA1')),
+            ({'name': 'GMRS 1', 'rx_mhz': '462.5625', 'bcl': True}, None,
+             rec16(46256250, 46256250, bcl=1) + name16(b'GMRS 1')),
+            ({'name': 'abc  ', 'rx_mhz': '151.820000', 'tone_mode': 'Tone', 'rtone': 100.04}, None,
+             rec16(15182000, 15182000, tx_tone=1000) + name16(b'ABC')),
+            ({'name': ':";\'<>?', 'rx_mhz': '520'}, None, rec16(52000000, 52000000) + name16(b':";\'<>?')),
+            # A filled old record keeps scode and pttid; the old name record keeps bytes 7-15.
+            ({'name': 'NEW', 'rx_mhz': '146.52'}, old,
+             rec16(14652000, 14652000, b12=0x0F, pttid=3) + b'NEW\xff\xff\xff\xff' + bytes(range(9))),
+            ({'name': 'NEW', 'rx_mhz': '146.52'}, b'\xff' * 16 + old[16:],
+             rec16(14652000, 14652000) + b'NEW\xff\xff\xff\xff' + bytes(range(9))),
+        ]
+        for fields, previous, want in cases:
+            with self.subTest(fields=fields):
+                self.assertEqual(hh.encode_channel(dict(fields), previous).hex(' '), want.hex(' '))
+
+    def test_decodes_back(self):
+        got = hh.encode_channel({'name': 'xband', 'rx_mhz': '145.5', 'duplex': 'split', 'tx_mhz': '435',
+                                 'tone_mode': 'Cross', 'cross_mode': '->DTCS', 'rx_dtcs': 754, 'dtcs_polarity': 'NR',
+                                 'scan': False})
+        channel = one(got[:16], got[16:23])
+        self.assertEqual((channel['name'], channel['rx_mhz'], channel['tx_mhz'], channel['duplex'],
+                          channel['tone_mode'], channel['cross_mode'], channel['rx_dtcs'], channel['dtcs_polarity'],
+                          channel['scan']),
+                         ('XBAND', '145.500000', '435.000000', 'split', 'Cross', '->DTCS', 754, 'NR', False))
+
+    def test_errors(self):
+        name = 'A channel name can have up to 7 letters, digits, spaces or these symbols: !@#$%^&*()+-=[]:";\'<>?,./'
+        rx = 'Enter the receive frequency in MHz, for example 146.520.'
+        offset = 'Enter the offset in MHz, for example 0.600.'
+        tx = 'Enter the transmit frequency in MHz, for example 146.520.'
+        step = 'Frequencies must be a multiple of 2.5 kHz or 6.25 kHz.'
+        rx_band = 'The receive frequency must be from 136 to 174 MHz or from 400 to 520 MHz.'
+        tx_band = 'The transmit frequency must be from 136 to 174 MHz or from 400 to 520 MHz.'
+        ok = {'rx_mhz': '146.52'}
+        cases = [
+            (dict(ok, foo=1), 'Unknown channel field: foo.'),
+            (dict(ok, name='12345678'), name), (dict(ok, name='a~'), name), (dict(ok, name=5), name),
+            (dict(ok, name='é'), name),
+            ({}, rx), ({'rx_mhz': 146.52}, rx), ({'rx_mhz': '146.5200001'}, rx), ({'rx_mhz': ' 146.52'}, rx),
+            ({'rx_mhz': '1146.52'}, rx), ({'rx_mhz': None}, rx), ({'rx_mhz': '146.52\n'}, rx),
+            (dict(ok, duplex='x'), 'Choose a duplex: none, +, -, split or off.'),
+            (dict(ok, duplex='+', offset_mhz='0'), offset), (dict(ok, duplex='-'), offset),
+            (dict(ok, offset_mhz='abc'), offset),
+            (dict(ok, tx_mhz='x'), tx), (dict(ok, tx_mhz=146.0), tx), (dict(ok, duplex='split'), tx),
+            ({'rx_mhz': '146.521'}, step), (dict(ok, duplex='+', offset_mhz='0.6001'), step),
+            (dict(ok, duplex='split', tx_mhz='146.5201'), step),
+            ({'rx_mhz': '180'}, rx_band), ({'rx_mhz': '135.9975'}, rx_band), ({'rx_mhz': '520.0025'}, rx_band),
+            ({'rx_mhz': '173.5', 'duplex': '+', 'offset_mhz': '1.0'}, tx_band),
+            ({'rx_mhz': '146.52', 'duplex': 'split', 'tx_mhz': '225.0'}, tx_band),
+            (dict(ok, tone_mode='XYZ'), 'Choose a tone mode: none, Tone, TSQL, DTCS or Cross.'),
+            (dict(ok, rtone=100.1), 'Choose a CTCSS tone from the list.'),
+            (dict(ok, ctone='100.0'), 'Choose a CTCSS tone from the list.'),
+            (dict(ok, rtone=True), 'Choose a CTCSS tone from the list.'),
+            (dict(ok, dtcs=24), 'Choose a DTCS code from the list.'),
+            (dict(ok, rx_dtcs='023'), 'Choose a DTCS code from the list.'),
+            (dict(ok, dtcs=True), 'Choose a DTCS code from the list.'),
+            (dict(ok, dtcs_polarity='NX'), 'DTCS polarity must be NN, NR, RN or RR.'),
+            (dict(ok, cross_mode='Tone'), 'Choose a cross mode from the list.'),
+            (dict(ok, power='Med'), 'Power must be High or Low.'),
+            (dict(ok, mode='AM'), 'Mode must be FM or NFM.'),
+            (dict(ok, scan='yes'), 'Scan and busy channel lockout must be true or false.'),
+            (dict(ok, bcl=1), 'Scan and busy channel lockout must be true or false.'),
+            # The first failure in the documented order is reported.
+            ({'name': 'TOOLONGNAME', 'rx_mhz': 'abc'}, name), ({'rx_mhz': 'abc', 'duplex': 'x'}, rx),
+            ({'rx_mhz': '180.0', 'power': 'x'}, rx_band), ({'rx_mhz': '146.521', 'rx_dtcs': 24}, step),
+            (dict(ok, mode='x', scan='x'), 'Mode must be FM or NFM.'),
+        ]
+        for fields, sentence in cases:
+            with self.subTest(fields=fields):
+                with self.assertRaises(hh.ChannelError) as ctx:
+                    hh.encode_channel(fields)
+                self.assertEqual(str(ctx.exception), sentence)
+
+    def test_tx_warning(self):
+        def warning(tx_mhz):
+            return hh.tx_warning({'tx_mhz': tx_mhz})
+        self.assertIsNone(warning(None))
+        self.assertIsNone(warning('146.940000'))
+        self.assertIsNone(warning('144.000000'))
+        self.assertIsNone(warning('450.000000'))
+        self.assertEqual(warning('462.562500'), 'Transmits on 462.5625 MHz, outside the amateur 2 m and 70 cm '
+                                                'bands. Transmit only where you are licensed to.')
+        self.assertIn(' 151.820 MHz', warning('151.820000'))
+        self.assertIn(' 148.00125 MHz', warning('148.001250'))
+
+
+class ApplyTemplateTests(unittest.TestCase):
+    def test_apply(self):
+        image = image_with({0: record(14694000, 14634000), 2: record(44410000, 44910000), 7: record(16255000, None)},
+                           {0: b'ONE', 2: b'TWO', 7: b'WX'}, extra={0x0E28: bytes(range(40)), **WHOLE})
+        a = rec16(14652000, 14652000) + name16(b'SIMPLEX')
+        b = rec16(44500000, 44000000, low=1) + name16(b'RPT', bytes(range(9)))
+        want = bytearray(image)
+        for loc in range(128):
+            want[8 + 16 * loc:24 + 16 * loc] = b'\xff' * 16
+            want[0x1008 + 16 * loc:0x1018 + 16 * loc] = b'\xff' * 16
+        want[8:24], want[0x1008:0x1018] = a[:16], a[16:]
+        want[8 + 16 * 127:24 + 16 * 127], want[0x1008 + 16 * 127:0x1018 + 16 * 127] = b[:16], b[16:]
+        self.assertEqual(hh.apply_template(image, {0: a, 127: b}), bytes(want))
+        legacy = hh.apply_template(image[:hh.LEGACY_IMAGE_SIZE], {0: a, 127: b})
+        self.assertEqual(legacy, bytes(want[:hh.LEGACY_IMAGE_SIZE]))
+        self.assertEqual(hh.records_from_image(image).keys(), {0, 2, 7})
+
+
+class LoggingPort:
+    """A port in front of a radio that logs writes and sleeps in one event list."""
+
+    def __init__(self, radio):
+        self.radio, self.events = radio, []
+
+    def write(self, data):
+        self.events.append(('w', bytes(data)))
+        return self.radio.write(data)
+
+    def read(self, size=1):
+        return self.radio.read(size)
+
+    def reset_input_buffer(self):
+        self.radio.reset_input_buffer()
+
+    def sleep(self, seconds):
+        self.events.append(('s', seconds))
+
+
+class RefusingRadio(hh.SimulatedUV82):
+    """The simulator, answering NAK (0x15) to a write at one address and then nothing."""
+
+    def __init__(self, image, addr):
+        super().__init__(image)
+        self.refuse = addr
+
+    def write(self, data):
+        data = bytes(data)
+        if len(data) == 20 and data[0] == 0x58 and (data[1] << 8 | data[2]) == self.refuse:
+            self.writes.append(data)
+            self._reply(b'\x15')
+            self.state = 'dead'
+            return len(data)
+        return super().write(data)
+
+
+class WriteImageTests(unittest.TestCase):
+    def setUp(self):
+        self.image = image_with({0: record(14694000, 14634000), 2: record(44410000, 44910000)}, {0: b'ONE', 2: b'TWO'},
+                                extra=WHOLE)
+        records = hh.records_from_image(self.image)
+        records[0] = rec16(14694000, 14634000, tx_tone=1000) + name16(b'ONE')  # channel changed, name the same
+        del records[2]                                                          # removed: both blocks
+        records[50] = rec16(14652000, 14652000) + name16(b'SIMPLEX')            # added
+        self.target = hh.apply_template(self.image, records)
+        self.changed = [0x0000, 0x0020, 0x0320, 0x1020, 0x1320]
+
+    def test_changed_blocks_only(self):
+        radio = hh.SimulatedUV82(self.image)
+        port = LoggingPort(radio)
+        progress, seen = [], []
+
+        def make_target(before):
+            seen.append(before)
+            return self.target
+
+        before, target, written = hh.write_image(port, make_target, progress=lambda *a: progress.append(a),
+                                                 sleep=port.sleep)
+        self.assertEqual((before, target, written, seen), (self.image, self.target, self.changed, [self.image]))
+        self.assertEqual(radio.image(), self.target)
+        writes = [(i, data) for i, (kind, data) in enumerate(port.events) if kind == 'w' and data[:1] == b'\x58']
+        self.assertEqual([(d[1] << 8 | d[2], len(d)) for _, d in writes], [(a, 20) for a in self.changed])
+        for i, data in writes:
+            self.assertEqual(port.events[i + 1], ('s', 0.05))
+            self.assertEqual(data[4:], self.target[(data[1] << 8 | data[2]) + 8:][:16])
+        for data in radio.writes:
+            hh.check_outgoing(data)
+        self.assertEqual(progress[0], ('before', 1, 102))
+        self.assertEqual([p for p in progress if p[0] == 'before'][-1], ('before', 102, 102))
+        self.assertEqual([p for p in progress if p[0] == 'write'], [('write', n, 5) for n in range(1, 6)])
+
+    def test_nothing_to_write(self):
+        odd = bytearray(self.image)
+        odd[0x0E28] ^= 0xFF  # settings differences are ignored
+        radio = hh.SimulatedUV82(self.image)
+        before, target, written = hh.write_image(radio, lambda before: bytes(odd), sleep=lambda s: None)
+        self.assertEqual(written, [])
+        self.assertFalse(any(w[:1] == b'\x58' for w in radio.writes))
+        self.assertEqual(radio.writes[-1], b'\x06')
+        self.assertEqual(radio.image(), self.image)
+
+    def test_make_target_stops(self):
+        radio = hh.SimulatedUV82(self.image)
+
+        def stop(before):
+            raise hh.CloneError('stop here')
+        with self.assertRaises(hh.CloneError) as ctx:
+            hh.write_image(radio, stop, sleep=lambda s: None)
+        self.assertEqual(str(ctx.exception), 'stop here')
+        self.assertFalse(any(w[:1] == b'\x58' for w in radio.writes))
+
+    def test_refused_block(self):
+        radio = RefusingRadio(self.image, 0x0020)
+        with self.assertRaises(hh.CloneError) as ctx:
+            hh.write_image(radio, lambda before: self.target, sleep=lambda s: None)
+        self.assertEqual(str(ctx.exception), 'The radio refused the write at address 0x0020.')
+        self.assertEqual([w[1] << 8 | w[2] for w in radio.writes if w[:1] == b'\x58'], [0x0000, 0x0020])
+
+    def test_simulator_new_session(self):
+        radio = hh.SimulatedUV82(self.image)
+        hh.write_image(radio, lambda before: self.target, sleep=lambda s: None)
+        # A new magic after the last write starts a new session.
+        self.assertEqual(hh.download_image(radio, sleep=lambda s: None), self.target)
+        self.assertEqual(hh.SimulatedUV82(self.image).image(), self.image)
+
+
+class TemplateServiceTests(unittest.TestCase):
+    """The template API and a simulated write job over HTTP."""
+    setUp, tearDown, call = ServiceTests.setUp, ServiceTests.tearDown, ServiceTests.call
+
+    def wait_job(self):
+        # A write reads the radio twice with the real 50 ms pause per block: allow a minute.
+        for _ in range(1200):
+            job = self.call('GET', '/job')[1]['job']
+            if job and job['state'] != 'running':
+                return job
+            time.sleep(0.05)
+        self.fail('the job did not finish')
+
+    def test_templates_and_write(self):
+        self.assertEqual(self.call('GET', '/templates'), (200, {'templates': []}))
+        self.call('POST', '/download', {})
+        job = self.wait_job()
+        self.assertEqual((job['kind'], job['stage'], job['written']), ('read', None, None))
+        bid = job['backup_id']
+        self.assertIsNone(self.call('GET', '/backups')[1]['backups'][0]['note'])
+
+        status, view = self.call('POST', '/templates/create', {'name': ' Field kit ', 'backup_id': bid})
+        self.assertEqual(status, 200)
+        meta = view['template']
+        tid = meta['id']
+        self.assertRegex(tid, r'^t\d{8}-\d{6}$')
+        self.assertEqual((meta['name'], meta['source_backup'], meta['channel_count'], meta['tx_warnings']),
+                         ('Field kit', bid, 5, 0))
+        self.assertEqual((view['free'], view['unreadable']), (123, []))
+        backup = self.call('GET', '/backups/channels?id=' + bid)[1]
+        self.assertEqual([{k: v for k, v in c.items() if k != 'tx_warning'} for c in view['channels']],
+                         backup['channels'])
+        path = Path(self.tmp.name) / 'handheld' / 'templates' / (tid + '.json')
+        saved = json.loads(path.read_text())
+        self.assertEqual(saved['records']['0'], (hh.seed_image()[8:24] + hh.seed_image()[0x1008:0x1018]).hex())
+        if os.name == 'posix':
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+
+        status, view = self.call('POST', '/templates/channel', {'id': tid, 'location': 10,
+                                                                'channel': {'name': 'gmrs 1', 'rx_mhz': '462.5625'}})
+        self.assertEqual(status, 200)
+        added = [c for c in view['channels'] if c['location'] == 10][0]
+        self.assertEqual(added['tx_warning'], 'Transmits on 462.5625 MHz, outside the amateur 2 m and 70 cm bands. '
+                                              'Transmit only where you are licensed to.')
+        self.assertEqual((view['template']['channel_count'], view['template']['tx_warnings']), (6, 1))
+        self.assertEqual(self.call('POST', '/templates/channel', {'id': tid, 'location': 11,
+                                                                  'channel': {'rx_mhz': '180'}}),
+                         (400, {'error': 'The receive frequency must be from 136 to 174 MHz or from 400 to 520 MHz.'}))
+        for bad in (128, -1, '1', True, 1.5, None):
+            with self.subTest(location=bad):
+                self.assertEqual(self.call('POST', '/templates/channel', {'id': tid, 'location': bad,
+                                                                          'channel': {'rx_mhz': '146.52'}}),
+                                 (400, {'error': 'Choose a channel location from 0 to 127.'}))
+        self.assertEqual(self.call('POST', '/templates/remove', {'id': tid, 'location': 7}),
+                         (400, {'error': 'Channel location 7 is empty.'}))
+        self.assertEqual(self.call('POST', '/templates/remove', {'id': tid, 'location': 1})[0], 200)
+        records = json.loads(path.read_text())['records']
+        self.call('POST', '/templates/move', {'id': tid, 'from': 0, 'to': 4})
+        self.call('POST', '/templates/move', {'id': tid, 'from': 4, 'to': 2})
+        moved = json.loads(path.read_text())['records']
+        self.assertEqual((moved['2'], moved['4'], '0' in moved), (records['0'], records['2'], False))
+        self.assertEqual(self.call('POST', '/templates/move', {'id': tid, 'from': 0, 'to': 3}),
+                         (400, {'error': 'Channel location 0 is empty.'}))
+        self.assertEqual(self.call('POST', '/templates/rename', {'id': tid, 'name': 'Go kit'})[1]['template']['name'],
+                         'Go kit')
+
+        status, r = self.call('POST', '/templates/write', {'id': tid})
+        self.assertEqual((status, r['job']['kind'], r['job']['template_id']), (202, 'write', tid))
+        self.assertEqual(self.call('POST', '/download', {}), (409, {'error': 'A write to the radio is running.'}))
+        job = self.wait_job()
+        final = {int(k): bytes.fromhex(v) for k, v in json.loads(path.read_text())['records'].items()}
+        target = hh.apply_template(hh.seed_image(), final)
+        changed = {a // 16 if a < 0x1000 else (a - 0x1000) // 16 for a in hh.WRITE_ADDRESSES
+                   if target[a + 8:a + 24] != hh.seed_image()[a + 8:a + 24]}
+        self.assertEqual((job['state'], job['message'], job['written']),
+                         ('done', 'Changed %d of 128 channel locations. Reading the radio back matched the template.'
+                          % len(changed), len(changed)))
+        self.assertEqual(job['backup_id'], job['after_backup_id'])
+        notes = {b['id']: b['note'] for b in self.call('GET', '/backups')[1]['backups']}
+        self.assertEqual((notes[job['before_backup_id']], notes[job['after_backup_id']]),
+                         ('Before writing Go kit', 'After writing Go kit'))
+        folder = Path(self.tmp.name) / 'handheld' / 'backups'
+        self.assertEqual((folder / (job['after_backup_id'] + '.img')).read_bytes(), target)
+        self.assertEqual((folder / (job['before_backup_id'] + '.img')).read_bytes(), hh.seed_image())
+
+        # The simulated radio keeps what was written; writing again changes nothing.
+        self.call('POST', '/download', {})
+        self.assertEqual((folder / (self.wait_job()['backup_id'] + '.img')).read_bytes(), target)
+        self.call('POST', '/templates/write', {'id': tid})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['message'], job['written'], job['after_backup_id']),
+                         ('done', 'The radio already matches this template. Nothing was written.', 0, None))
+        self.assertEqual(job['backup_id'], job['before_backup_id'])
+
+    def test_template_errors(self):
+        name = 'Give the template a name of 1 to 40 characters.'
+        for bad in ('', '   ', 'x' * 41, 'a\x01b', 5, None):
+            with self.subTest(name=bad):
+                self.assertEqual(self.call('POST', '/templates/create', {'name': bad}), (400, {'error': name}))
+        self.assertEqual(self.call('POST', '/templates/create', {'name': 'x', 'backup_id': '20990101-000000'}),
+                         (404, {'error': 'That backup was not found.'}))
+        self.assertEqual(self.call('POST', '/templates/create', {'name': 'x', 'extra': 1})[0], 400)
+        for bad in ('t20990101-000000', '../x', '20260101-000000', 't2026'):
+            with self.subTest(id=bad):
+                self.assertEqual(self.call('GET', '/templates/get?id=' + bad),
+                                 (404, {'error': 'That template was not found.'}))
+        self.assertEqual(self.call('POST', '/templates/write', {'id': 't20990101-000000'}),
+                         (404, {'error': 'That template was not found.'}))
+        status, view = self.call('POST', '/templates/create', {'name': 'Empty'})
+        tid = view['template']['id']
+        self.assertEqual((status, view['channels'], view['free'], view['template']['source_backup']),
+                         (200, [], 128, None))
+        folder = Path(self.tmp.name) / 'handheld'
+        (folder / 'templates' / 't20200101-000000.json').write_text('{not json')
+        self.assertEqual([t['id'] for t in self.call('GET', '/templates')[1]['templates']], [tid])
+        self.assertEqual(self.call('GET', '/templates/get?id=t20200101-000000'),
+                         (500, {'error': 'That template file is damaged.'}))
+        for i in range(99):
+            (folder / 'backups' / ('20000101-%06d.json' % i)).write_text('{}')
+        self.assertEqual(self.call('POST', '/templates/write', {'id': tid}),
+                         (400, {'error': 'Writing makes two backups. Delete some backups first.'}))
+        for i in range(48):
+            (folder / 'templates' / ('t20100101-%06d.json' % i)).write_text('{}')
+        self.assertEqual(self.call('POST', '/templates/create', {'name': 'one too many'}),
+                         (400, {'error': 'There are already 50 templates. Delete some first.'}))
+        self.assertEqual(self.call('POST', '/templates/delete', {'id': tid}), (200, {'deleted': tid}))
+        self.assertEqual(self.call('POST', '/templates/delete', {'id': tid})[0], 404)
+
+    def test_unknown_firmware(self):
+        self.service.sim_image = image_with({0: record(14694000, 14634000)}, {0: b'ONE'}, firmware=b'UV5R-XYZ',
+                                            extra=WHOLE)
+        tid = self.call('POST', '/templates/create', {'name': 'Empty'})[1]['template']['id']
+        self.call('POST', '/templates/write', {'id': tid})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['error']),
+                         ('failed', 'PipBoy-Cache writes only to radios with known UV-82 firmware. This radio reported '
+                                    'firmware UV5R-XYZ. Nothing was written.'))
+        self.assertTrue(job['before_backup_id'])
+        self.assertEqual(self.service.sim_image[8:24], record(14694000, 14634000))
+
+
+def tx(mhz, mode='FM', location=0, name='T'):
+    return {'location': location, 'name': name, 'rx_mhz': '146.520000', 'tx_mhz': mhz, 'mode': mode,
+            'duplex': 'split'}
+
+
+class CheckRulesTests(unittest.TestCase):
+    """check_rules rule by rule, at the edges, with exact integer Hz."""
+
+    def rule(self, mhz, mode='FM', license='none'):
+        issues = hh.check_rules([tx(mhz, mode)], license)
+        self.assertLessEqual(len(issues), 1)
+        return issues[0]['rule'] if issues else None
+
+    def test_rules_and_edges(self):
+        cases = [
+            # (tx, mode, rule with no license, rule with an amateur license)
+            ('144.000000', 'FM', 'cw_segment', 'cw_segment'), ('144.097500', 'NFM', 'cw_segment', 'cw_segment'),
+            ('144.100000', 'NFM', 'no_license', 'band_edge'), ('144.106000', 'NFM', 'no_license', None),
+            ('144.105500', 'NFM', 'no_license', 'band_edge'), ('144.108000', 'FM', 'no_license', None),
+            ('144.107500', 'FM', 'no_license', 'band_edge'), ('146.520000', 'FM', 'no_license', None),
+            ('147.992000', 'FM', 'no_license', None), ('147.992500', 'FM', 'no_license', 'band_edge'),
+            ('147.994000', 'NFM', 'no_license', None), ('147.995000', 'NFM', 'no_license', 'band_edge'),
+            ('148.000000', 'FM', 'no_license', 'band_edge'), ('148.002500', 'FM', 'not_amateur', 'not_amateur'),
+            ('143.997500', 'FM', 'not_amateur', 'not_amateur'),
+            ('420.000000', 'FM', 'no_license', 'band_edge'), ('420.008000', 'FM', 'no_license', None),
+            ('449.992000', 'FM', 'no_license', None), ('449.992500', 'FM', 'no_license', 'band_edge'),
+            ('450.000000', 'NFM', 'no_license', 'band_edge'), ('419.997500', 'FM', 'not_amateur', 'not_amateur'),
+            ('462.550000', 'NFM', 'frs_gmrs', 'frs_gmrs'), ('462.725000', 'FM', 'frs_gmrs', 'frs_gmrs'),
+            ('462.737500', 'FM', 'not_amateur', 'not_amateur'), ('467.550000', 'FM', 'frs_gmrs', 'frs_gmrs'),
+            ('467.725000', 'FM', 'frs_gmrs', 'frs_gmrs'), ('467.537500', 'FM', 'not_amateur', 'not_amateur'),
+            ('151.820000', 'NFM', 'murs', 'murs'), ('154.600000', 'FM', 'murs', 'murs'),
+            ('151.830000', 'NFM', 'not_amateur', 'not_amateur'),
+            ('162.400000', 'FM', 'noaa', 'noaa'), ('162.550000', 'FM', 'noaa', 'noaa'),
+            ('162.562500', 'FM', 'not_amateur', 'not_amateur'),
+            ('156.000000', 'FM', 'marine', 'marine'), ('162.025000', 'FM', 'marine', 'marine'),
+            ('162.037500', 'FM', 'not_amateur', 'not_amateur'), ('155.997500', 'FM', 'not_amateur', 'not_amateur'),
+            ('136.000000', 'FM', 'not_amateur', 'not_amateur'), ('520.000000', 'NFM', 'not_amateur', 'not_amateur'),
+        ]
+        for mhz, mode, none_rule, ham_rule in cases:
+            with self.subTest(tx=mhz, mode=mode):
+                self.assertEqual(self.rule(mhz, mode, 'none'), none_rule)
+                self.assertEqual(self.rule(mhz, mode, 'amateur'), ham_rule)
+
+    def test_issue_json_and_order(self):
+        channels = [tx(None, location=1, name='WX'), tx('151.940000', location=9, name='B'),
+                    tx('146.520000', location=2, name='SIMPLEX'), tx('162.400000', location=4, name='A')]
+        channels[0]['duplex'] = 'off'
+        self.assertEqual(hh.check_rules(channels, 'amateur'), [
+            {'location': 9, 'name': 'B', 'tx_mhz': '151.940000', 'rule': 'murs',
+             'reason': 'MURS needs a radio certified for MURS (FCC Part 95). The UV-82 is not certified for it.'},
+            {'location': 4, 'name': 'A', 'tx_mhz': '162.400000', 'rule': 'noaa',
+             'reason': 'NOAA Weather Radio is a broadcast service: listen only.'}])
+        issues = hh.check_rules(channels, 'none')
+        self.assertEqual([(i['location'], i['rule']) for i in issues], [(9, 'murs'), (2, 'no_license'), (4, 'noaa')])
+        self.assertEqual(issues[1]['reason'], 'Transmitting on amateur frequencies needs an amateur radio license '
+                                              '(Technician or higher).')
+        self.assertEqual(hh.check_rules([], 'none'), [])
+        reasons = {
+            '144.050000': '144.000-144.100 MHz is for CW (Morse code) only; FM voice is not allowed there.',
+            '148.000000': 'Too close to the edge of the amateur band: an FM signal here spills outside it. Keep the '
+                          'transmit frequency at least 8 kHz (FM) or 6 kHz (NFM) inside the band.',
+            '462.562500': 'FRS and GMRS need a radio certified for those services (FCC Part 95). The UV-82 is not '
+                          'certified for them.',
+            '157.000000': 'Marine VHF needs a radio certified for marine use.',
+            '409.400000': 'Outside the amateur bands. Transmitting here needs a license for that frequency (for example '
+                          'business, public safety or government) and a radio certified for it.',
+        }
+        for mhz, reason in reasons.items():
+            with self.subTest(tx=mhz):
+                self.assertEqual(hh.check_rules([tx(mhz)], 'amateur')[0]['reason'], reason)
+
+
+class RulesServiceTests(unittest.TestCase):
+    """The license setting, rules in views and POST /templates/receive_only over HTTP."""
+    setUp, tearDown, call = ServiceTests.setUp, ServiceTests.tearDown, ServiceTests.call
+    wait_job = ServiceTests.wait_job
+
+    def test_license_setting(self):
+        self.assertEqual(self.call('GET', '/status')[1]['license'], 'none')
+        for bad in ('ham', '', None, 1, True, ['amateur']):
+            with self.subTest(license=bad):
+                self.assertEqual(self.call('POST', '/settings', {'license': bad}),
+                                 (400, {'error': 'The license must be none or amateur.'}))
+        status, s = self.call('POST', '/settings', {'license': 'amateur'})
+        self.assertEqual((status, s['license']), (200, 'amateur'))
+        settings = json.loads((Path(self.tmp.name) / 'handheld' / 'settings.json').read_text())
+        self.assertEqual(settings['license'], 'amateur')
+        # A new service reads it back; a bad stored value falls back to none.
+        again = hh.HandheldService(self.tmp.name, simulate=True, dev_root=str(self.dev), sigint_url=NOBODY,
+                                   mesh_url=NOBODY)
+        self.assertEqual(again.settings['license'], 'amateur')
+        (Path(self.tmp.name) / 'handheld' / 'settings.json').write_text(json.dumps({'license': 'pirate'}))
+        again = hh.HandheldService(self.tmp.name, simulate=True, dev_root=str(self.dev), sigint_url=NOBODY,
+                                   mesh_url=NOBODY)
+        self.assertEqual(again.settings['license'], 'none')
+
+    def test_rules_in_views_and_receive_only(self):
+        self.call('POST', '/download', {})
+        bid = self.wait_job()['backup_id']
+        rules = self.call('GET', '/backups/channels?id=' + bid)[1]['rules']
+        # The seed transmits at 0 (146.340), 2 (449.100), 3 (446.000) and 5 (435.000); 1 is receive only.
+        self.assertEqual(rules['license'], 'none')
+        self.assertEqual([(i['location'], i['name'], i['tx_mhz'], i['rule']) for i in rules['issues']],
+                         [(0, 'W7TST', '146.340000', 'no_license'), (2, 'UHF RPT', '449.100000', 'no_license'),
+                          (3, 'DCS', '446.000000', 'no_license'), (5, 'XBAND', '435.000000', 'no_license')])
+        view = self.call('POST', '/templates/create', {'name': 'Rules', 'backup_id': bid})[1]
+        tid = view['template']['id']
+        self.assertEqual((view['rules'], view['template']['issues']), (rules, 4))
+        self.call('POST', '/templates/channel', {'id': tid, 'location': 10,
+                                                 'channel': {'name': 'GMRS', 'rx_mhz': '462.5625', 'mode': 'NFM'}})
+        self.call('POST', '/settings', {'license': 'amateur'})
+        view = self.call('GET', '/templates/get?id=' + tid)[1]
+        self.assertEqual(view['rules'], {'license': 'amateur', 'issues': [
+            {'location': 10, 'name': 'GMRS', 'tx_mhz': '462.562500', 'rule': 'frs_gmrs',
+             'reason': 'FRS and GMRS need a radio certified for those services (FCC Part 95). The UV-82 is not '
+                       'certified for them.'}]})
+        self.assertEqual([t['issues'] for t in self.call('GET', '/templates')[1]['templates']], [1])
+
+        path = Path(self.tmp.name) / 'handheld' / 'templates' / (tid + '.json')
+        before = json.loads(path.read_text())
+        choose = 'Choose the channels to make receive only.'
+        where = 'Choose a channel location from 0 to 127.'
+        for locations, sentence in (([], choose), ('10', choose), (10, choose), (None, choose), ({'0': 1}, choose),
+                                    ([0, 0], choose), (list(range(128)) + [0], choose), ([200], where),
+                                    ([-1], where), ([True], where), ([1.5], where), (['0'], where), ([0, None], where),
+                                    ([10, 7], 'Channel location 7 is empty.'),
+                                    ([7, 10], 'Channel location 7 is empty.')):
+            with self.subTest(locations=locations):
+                self.assertEqual(self.call('POST', '/templates/receive_only', {'id': tid, 'locations': locations}),
+                                 (400, {'error': sentence}))
+        self.assertEqual(self.call('POST', '/templates/receive_only', {'id': tid}), (400, {'error': choose}))
+        self.assertEqual(self.call('POST', '/templates/receive_only', {'id': tid, 'locations': [0], 'x': 1})[0], 400)
+        self.assertEqual(self.call('POST', '/templates/receive_only', {'id': 't20990101-000000', 'locations': [0]}),
+                         (404, {'error': 'That template was not found.'}))
+        self.assertEqual(json.loads(path.read_text()), before)
+
+        time.sleep(1.1)  # so updated changes
+        status, view = self.call('POST', '/templates/receive_only', {'id': tid, 'locations': [10, 0]})
+        self.assertEqual(status, 200)
+        after = json.loads(path.read_text())
+        self.assertNotEqual(after['updated'], before['updated'])
+        self.assertEqual(view['template']['updated'], after['updated'])
+        for loc in ('0', '10'):
+            old = bytes.fromhex(before['records'][loc])
+            self.assertEqual(bytes.fromhex(after['records'][loc]), old[:4] + b'\xff' * 4 + old[8:])
+        self.assertEqual({k: v for k, v in after['records'].items() if k not in ('0', '10')},
+                         {k: v for k, v in before['records'].items() if k not in ('0', '10')})
+        channels = {c['location']: c for c in view['channels']}
+        self.assertEqual((channels[0]['duplex'], channels[0]['tx_mhz'], channels[0]['name'], channels[0]['rtone']),
+                         ('off', None, 'W7TST', 100.0))
+        self.assertEqual((channels[10]['duplex'], view['rules']['issues'], view['template']['issues']),
+                         ('off', [], 0))
+        # Making a receive-only channel receive only again changes nothing in its record.
+        self.call('POST', '/templates/receive_only', {'id': tid, 'locations': [1]})
+        self.assertEqual(json.loads(path.read_text())['records']['1'], before['records']['1'])
+        self.assertEqual(self.call('POST', '/templates/receive_only',
+                                   {'id': tid, 'locations': list(range(128))}),
+                         (400, {'error': 'Channel location 4 is empty.'}))
 
 
 if __name__ == '__main__':
