@@ -6,6 +6,8 @@
 # (docs/handheld.md).
 
 import argparse
+import csv
+import io
 import ipaddress
 import json
 import logging
@@ -156,6 +158,35 @@ RULE_REASONS = {
     "not_amateur": ("Outside the amateur bands. Transmitting here needs a license for that frequency (for example "
                     "business, public safety or government) and a radio certified for it."),
 }
+
+# Phase 5d (docs/handheld.md, Phase 5d: export a template for the DM-32)
+DM32_HEADER = (
+    "No.", "Channel Name", "Channel Type", "RX Frequency[MHz]", "TX Frequency[MHz]", "Power", "Band Width",
+    "Scan List", "TX Admit", "Emergency System", "Squelch Level", "APRS Report Type", "Forbid TX", "APRS Receive",
+    "Forbid Talkaround", "Auto Scan", "Lone Work", "Emergency Indicator", "Emergency ACK", "Analog APRS PTT Mode",
+    "Digital APRS PTT Mode", "TX Contact", "RX Group List", "Color Code", "Time Slot", "Encryption", "Encryption ID",
+    "APRS Report Channel", "Direct Dual Mode", "Private Confirm", "Short Data Confirm", "DMR ID", "CTC/DCS Decode",
+    "CTC/DCS Encode", "Scramble", "RX Squelch Mode", "Signaling Type", "PTT ID", "VOX Function", "PTT ID Display",
+)
+DM32_BANDS = ((136000000, 174000000), (400000000, 480000000))
+DM32_FIXED = {
+    "Channel Type": "Analog", "Scan List": "None", "TX Admit": "Allow TX", "Emergency System": "None",
+    "Squelch Level": "3", "APRS Report Type": "Off", "APRS Receive": "0", "Forbid Talkaround": "0", "Auto Scan": "0",
+    "Lone Work": "0", "Emergency Indicator": "0", "Emergency ACK": "0", "Analog APRS PTT Mode": "0",
+    "Digital APRS PTT Mode": "0", "TX Contact": "None", "RX Group List": "None", "Color Code": "0",
+    "Time Slot": "Slot 1", "Encryption": "0", "Encryption ID": "None", "APRS Report Channel": "1",
+    "Direct Dual Mode": "0", "Private Confirm": "0", "Short Data Confirm": "0", "DMR ID": "None", "Scramble": "None",
+    "RX Squelch Mode": "Carrier/CTC", "Signaling Type": "None", "PTT ID": "OFF", "VOX Function": "0",
+    "PTT ID Display": "0",
+}
+DM32_MAX_CHANNEL = 4000
+DM32_SKIP = "Outside the DM-32's bands (136-174 and 400-480 MHz)."
+DM32_TX_OUT = "Transmit frequency outside the DM-32's bands; exported as receive only."
+DM32_RULES = "Breaks the rules check (%s); exported as receive only."
+DM32_BAD_START = "The first channel number must be from 1 to 4000."
+DM32_PAST_END = "The channels would go past channel 4000. Choose a lower first channel number."
+DM32_BAD_FORBID = "Forbid must be 1 or 0."
+DM32_EMPTY = "This template has no channels the DM-32 can use."
 
 
 class ApiError(Exception):
@@ -823,6 +854,85 @@ def check_rules(channels, license):
             issues.append({"location": channel.get("location"), "name": channel.get("name"), "tx_mhz": tx_mhz,
                            "rule": rule, "reason": RULE_REASONS[rule]})
     return issues
+
+
+def _dm32_mhz(hz):
+    """Integer Hz as MHz with exactly 5 decimals: 146.52000, 462.56250."""
+    return "%d.%05d" % (hz // 1000000, hz % 1000000 // 10)
+
+
+def _dm32_tone(kind, channel, ctcss_key, dtcs_key, polarity_index):
+    """A DM-32 CTC/DCS value: None, a CTCSS tone with 1 decimal, or D + 3 digits + N (normal) or I (reversed)."""
+    if kind == "Tone":
+        value = channel.get(ctcss_key)
+        return "None" if not _is_number(value) else "%.1f" % value
+    if kind == "DTCS":
+        code = channel.get(dtcs_key)
+        if not _is_number(code):
+            return "None"
+        polarity = str(channel.get("dtcs_polarity") or "NN").ljust(2, "N")[polarity_index]
+        return "D%03d%s" % (code, "I" if polarity == "R" else "N")
+    return "None"
+
+
+def _dm32_tones(channel):
+    """(encode, decode) DM-32 tone values of a channel JSON."""
+    mode = channel.get("tone_mode") or ""
+    if mode == "Tone":
+        sides = ("Tone", "")
+    elif mode == "TSQL":
+        return (_dm32_tone("Tone", channel, "ctone", None, 0),) * 2
+    elif mode == "DTCS":
+        sides = ("DTCS", "DTCS")
+    elif mode == "Cross":
+        left, _, right = str(channel.get("cross_mode") or "").partition("->")
+        sides = (left, right)
+    else:
+        sides = ("", "")
+    return (_dm32_tone(sides[0], channel, "rtone", "dtcs", 0), _dm32_tone(sides[1], channel, "ctone", "rx_dtcs", 1))
+
+
+def dm32_csv(channels, start=1, forbid_rules=True, license="none"):
+    """A DM-32 CPS channel CSV of decoded channels (analog channels): (text, count, skipped, changes)."""
+    issues = {}
+    for issue in check_rules(channels, license):
+        issues.setdefault(issue["location"], issue)
+    out = io.StringIO(newline="")
+    writer = csv.writer(out, quoting=csv.QUOTE_MINIMAL, lineterminator="\r\n")
+    writer.writerow(DM32_HEADER)
+    count, skipped, changes = 0, [], []
+    for channel in channels:
+        location, name = channel.get("location"), channel.get("name") or ""
+        rx = _freq_hz(channel.get("rx_mhz"))
+        if rx is None or not _in_bands(rx, DM32_BANDS):
+            skipped.append({"location": location, "name": name, "reason": DM32_SKIP})
+            continue
+        tx = _freq_hz(channel.get("tx_mhz"))
+        forbid, change = tx is None, None
+        if tx is not None and not _in_bands(tx, DM32_BANDS):
+            forbid, change, tx = True, DM32_TX_OUT, None
+        elif tx is not None and forbid_rules and location in issues:
+            forbid, change = True, DM32_RULES % issues[location]["reason"]
+        if change:
+            changes.append({"location": location, "name": name, "change": change})
+        encode, decode = _dm32_tones(channel)
+        row = dict(DM32_FIXED)
+        row.update({
+            "No.": str(start + count), "Channel Name": name or "CH%d" % location,
+            "RX Frequency[MHz]": _dm32_mhz(rx), "TX Frequency[MHz]": _dm32_mhz(rx if tx is None else tx),
+            "Power": "High" if channel.get("power") == "High" else "Low",
+            "Band Width": "25KHz" if channel.get("mode") == "FM" else "12.5KHz", "Forbid TX": "1" if forbid else "0",
+            "CTC/DCS Decode": decode, "CTC/DCS Encode": encode,
+        })
+        writer.writerow([row[column] for column in DM32_HEADER])
+        count += 1
+    return out.getvalue(), count, skipped, changes
+
+
+def dm32_filename(name):
+    """The export file name of a template name: lowercase a-z0-9 runs joined by -, at most 40, then -dm32.csv."""
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40].strip("-")
+    return (base or "template") + "-dm32.csv"
 
 
 def apply_template(image, records):
@@ -1888,6 +1998,28 @@ class HandheldService:
                 records[location] = record[:4] + b"\xff" * 4 + record[8:]
         return self._change_template(body, ("locations",), change)
 
+    def export_dm32(self, template_id, start="1", forbid="1"):
+        """The template as a DM-32 CPS channel CSV (docs/handheld.md, Phase 5d)."""
+        template_id = check_template_id(template_id)
+        if not (isinstance(start, str) and re.fullmatch(r"0*[0-9]{1,4}", start)
+                and 1 <= int(start) <= DM32_MAX_CHANNEL):
+            raise ApiError(400, DM32_BAD_START)
+        if forbid not in ("1", "0"):
+            raise ApiError(400, DM32_BAD_FORBID)
+        with self.lock:
+            template = self._load_template(template_id)
+            license = self.settings["license"]
+        channels = _template_channels(template["records"])[0]
+        text, count, skipped, changes = dm32_csv(channels, int(start), forbid == "1", license)
+        if count == 0:
+            raise ApiError(400, DM32_EMPTY)
+        if int(start) + count - 1 > DM32_MAX_CHANNEL:
+            raise ApiError(400, DM32_PAST_END)
+        forbid_tx = sum(1 for row in list(csv.reader(io.StringIO(text, newline="")))[1:]
+                        if row[DM32_HEADER.index("Forbid TX")] == "1")
+        return {"filename": dm32_filename(template["name"]), "csv": text, "count": count, "forbid_tx": forbid_tx,
+                "skipped": skipped, "changes": changes}
+
     def delete_template(self, body):
         check_body(body, ("id",))
         template_id = check_template_id(body.get("id"))
@@ -1961,7 +2093,7 @@ def _parse_template(data, template_id):
 # HTTP API
 
 GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings", "/templates",
-              "/templates/get")
+              "/templates/get", "/templates/dm32")
 POST_ROUTES = ("/settings", "/download", "/backups/delete", "/templates/create", "/templates/rename",
                "/templates/delete", "/templates/channel", "/templates/remove", "/templates/move", "/templates/write",
                "/templates/receive_only")
@@ -2038,6 +2170,9 @@ class HandheldHandler(BaseHTTPRequestHandler):
                 return 200, service.list_templates()
             if path == "/templates/get":
                 return 200, service.get_template((query.get("id") or [""])[0])
+            if path == "/templates/dm32":
+                return 200, service.export_dm32((query.get("id") or [""])[0], (query.get("start") or ["1"])[0],
+                                                (query.get("forbid") or ["1"])[0])
             return 200, service.backup_channels((query.get("id") or [""])[0])
         body = self._read_json()
         if path == "/settings":

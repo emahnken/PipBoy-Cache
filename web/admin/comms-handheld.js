@@ -96,6 +96,14 @@
     #comms-handheld-root .hh-write-steps .hh-current { font-weight: bold; }
     #comms-handheld-root .hh-write-result p { margin: 6px 0; }
     #comms-handheld-root .hh-write-result .button { margin-left: 8px; }
+    #comms-handheld-root .hh-dm32-section { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); }
+    #comms-handheld-root .hh-dm32-section h3 { margin-top: 0; }
+    #comms-handheld-root .hh-dm32-section label[for="hh-dm32-start"] { display: block; margin: 8px 0 4px; }
+    #comms-handheld-root .hh-dm32-section input[type="number"] { display: block; width: 100%; max-width: 160px; box-sizing: border-box; }
+    #comms-handheld-root .hh-dm32-section .hh-check { align-items: flex-start; margin-bottom: 8px; }
+    #comms-handheld-root .hh-dm32-section .hh-check input { flex: none; margin-top: 3px; }
+    #comms-handheld-root .hh-dm32-result p { margin: 6px 0; }
+    #comms-handheld-root .hh-dm32-result ul { margin: 4px 0 8px; padding-left: 24px; }
   `;
 
   let built = false;
@@ -126,6 +134,10 @@
   let editLocation = null;
   let writeShown = false;
   let writeTemplateName = "";
+  let dm32Seq = 0;
+  let dm32Busy = false;
+  let dm32Url = "";
+  let dm32Timer = null;
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -371,6 +383,7 @@
       make("div", { className: "actions" }, [ui.addChannel, ui.writeButton, button("Close", closeTemplate)]),
       ui.templateStatus,
       buildRulesSection(),
+      buildExportSection(),
       buildChannelForm(),
       ui.templateUnreadable,
       make("div", { className: "hh-table-wrap" }, [
@@ -406,6 +419,28 @@
       ui.rulesTable,
       ui.rulesStatus,
       make("p", { className: "muted", text: RULES_NOTE })
+    ]);
+  }
+  // Export of the open template as a channel file for the Baofeng DM-32's programming software.
+  function buildExportSection() {
+    ui.dm32Start = make("input", { id: "hh-dm32-start", type: "number", min: "1", max: "4000", step: "1", inputmode: "numeric", value: "1" });
+    ui.dm32Forbid = make("input", { id: "hh-dm32-forbid", type: "checkbox" });
+    ui.dm32Forbid.checked = true;
+    ui.dm32Button = button("Download DM-32 file", downloadDm32);
+    ui.dm32Status = make("p", { className: "status", role: "status" });
+    ui.dm32Error = make("p", { className: "hh-error", role: "alert", hidden: true });
+    ui.dm32Result = make("div", { className: "hh-dm32-result", "aria-live": "polite", hidden: true });
+    return make("div", { className: "hh-dm32-section" }, [
+      make("h3", { text: "Export for the DM-32" }),
+      make("p", { text: "Make a channel file for the Baofeng DM-32's programming software (CPS). The channels go in as analog channels." }),
+      make("label", { for: "hh-dm32-start", text: "First channel number" }),
+      ui.dm32Start,
+      make("label", { className: "hh-check", for: "hh-dm32-forbid" }, [ui.dm32Forbid, "Make channels that break the rules receive only (Forbid TX)"]),
+      make("div", { className: "actions" }, [ui.dm32Button]),
+      ui.dm32Status,
+      ui.dm32Error,
+      ui.dm32Result,
+      make("p", { className: "muted", text: "In the DM-32 CPS, read the radio first so you have a backup, then import this file as the channel list. Importing does not add channels to a zone: add them on the Zone tab (up to 64 channels per zone). Check the channels in the CPS before writing to the radio." })
     ]);
   }
   function buildWriteCard() {
@@ -1142,7 +1177,10 @@
   function showTemplate(view) {
     if (!view || typeof view !== "object") return;
     // A form left open for another template must not save into this one.
-    if (!isOpen(view.template?.id)) closeChannelForm();
+    if (!isOpen(view.template?.id)) {
+      closeChannelForm();
+      resetExport();
+    }
     openView = view;
     ++templateSeq;
     renderTemplate();
@@ -1153,6 +1191,7 @@
     ++templateSeq;
     openView = null;
     closeChannelForm();
+    resetExport();
     ui.templateCard.hidden = true;
     ui.templateBody.replaceChildren();
     ui.templateStatus.textContent = "";
@@ -1306,6 +1345,90 @@
       if (locations.length) await postTemplate("/api/handheld/templates/receive_only", { id: made.template.id, locations });
       ui.templateCard.scrollIntoView({ block: "nearest" });
     }, "Made the template \"" + name + "\" from the backup from " + when + ". Every channel that may break the rules is now receive only.");
+  }
+
+  // Export for the DM-32
+  function resetExport() {
+    ++dm32Seq;
+    dm32Busy = false;
+    ui.dm32Button.disabled = false;
+    ui.dm32Status.textContent = "";
+    ui.dm32Error.hidden = true;
+    ui.dm32Result.hidden = true;
+    ui.dm32Result.replaceChildren();
+  }
+  function exportItemText(item, text) {
+    const name = item.name ? " " + item.name : "";
+    return String(item.location) + name + ": " + String(text || "");
+  }
+  function exportList(items, key) {
+    return make("ul", {}, items.map(item => make("li", { text: exportItemText(item, item[key]) })));
+  }
+  function renderExport(data, filename) {
+    const count = Number(data.count) || 0;
+    const forbidTx = Number(data.forbid_tx) || 0;
+    const skipped = Array.isArray(data.skipped) ? data.skipped.filter(item => item && typeof item === "object") : [];
+    const changes = Array.isArray(data.changes) ? data.changes.filter(item => item && typeof item === "object") : [];
+    const nodes = [make("p", { text: "Exported " + plural(count, "channel", "channels") + " to " + filename + "." })];
+    if (forbidTx > 0) nodes.push(make("p", { text: countText(forbidTx) + " are receive only (Forbid TX)." }));
+    if (skipped.length) nodes.push(make("p", { text: "Left out: " }), exportList(skipped, "reason"));
+    if (changes.length) nodes.push(exportList(changes, "change"));
+    ui.dm32Result.replaceChildren(...nodes);
+    ui.dm32Result.hidden = false;
+  }
+  // Frees the last file's object URL; the link's download has started by then.
+  function revokeExportUrl() {
+    clearTimeout(dm32Timer);
+    dm32Timer = null;
+    if (dm32Url) URL.revokeObjectURL(dm32Url);
+    dm32Url = "";
+  }
+  function saveCsv(text, filename) {
+    revokeExportUrl();
+    dm32Url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = dm32Url;
+    link.download = filename;
+    link.hidden = true;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    dm32Timer = setTimeout(revokeExportUrl, 1000);
+  }
+  async function downloadDm32() {
+    if (!openView || dm32Busy) return;
+    const sequence = ++dm32Seq;
+    const id = openView.template.id;
+    // The service checks the number; send what was typed.
+    const start = String(ui.dm32Start.value || "").trim();
+    const forbid = ui.dm32Forbid.checked ? "1" : "0";
+    dm32Busy = true;
+    ui.dm32Button.disabled = true;
+    ui.dm32Status.textContent = "Making the file…";
+    ui.dm32Error.hidden = true;
+    ui.dm32Result.hidden = true;
+    try {
+      const data = await request("/api/handheld/templates/dm32?id=" + encodeURIComponent(id) +
+        "&start=" + encodeURIComponent(start) + "&forbid=" + forbid);
+      if (sequence !== dm32Seq) return;
+      const filename = String(data.filename || "template-dm32.csv");
+      saveCsv(String(data.csv || ""), filename);
+      ui.dm32Status.textContent = "";
+      renderExport(data, filename);
+    } catch (error) {
+      if (sequence !== dm32Seq) return;
+      ui.dm32Status.textContent = "";
+      if (!error.access) {
+        ui.dm32Error.textContent = error.message;
+        ui.dm32Error.hidden = false;
+      }
+      if (error.status === 404) loadTemplates();
+    } finally {
+      if (sequence === dm32Seq) {
+        dm32Busy = false;
+        ui.dm32Button.disabled = false;
+      }
+    }
   }
 
   function moveChannel(from, to) {
@@ -1610,6 +1733,7 @@
     ++statusSeq;
     stopPoll();
     stopRefresh();
+    revokeExportUrl();
   }
 
   window.PipBoyComms = window.PipBoyComms || {};

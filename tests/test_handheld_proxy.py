@@ -154,6 +154,28 @@ class HandheldProxyTests(unittest.TestCase):
                     self.assertEqual((status, payload), (404, {"error": "Not found"}))
         self.assertEqual(FakeHandheld.seen, [])
 
+    def test_dm32_export_is_forwarded(self):
+        query = "?id=20261203-101500-ab12&start=5&forbid=0"
+        status, payload = self.call("GET", "/api/handheld/templates/dm32" + query, None, {"X-Extra": "1"})
+        self.assertEqual((status, payload), (200, {"path": "/templates/dm32" + query, "method": "GET"}))
+        names = {name.lower() for name in FakeHandheld.seen[-1]["headers"]}
+        for name in ("cookie", "authorization", "x-extra"):
+            self.assertNotIn(name, names)
+
+    def test_dm32_near_misses_are_not_found(self):
+        for path in ("templates/dm32x", "templates/dm32/1", "templates/dm-32", "templates/dm32/",
+                     "templates/DM32", "templates/dm3"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, "/api/handheld/" + path + "?id=x", {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_dm32_export_needs_sign_in(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/handheld/templates/dm32?id=20261203-101500-ab12")[0], 401)
+        self.assertEqual(FakeHandheld.seen, [])
+
     def test_template_paths_need_sign_in(self):
         self.state.admin_access.authenticated = False
         self.assertEqual(self.call("GET", "/api/handheld/templates")[0], 401)

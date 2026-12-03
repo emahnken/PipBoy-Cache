@@ -1577,5 +1577,149 @@ class RulesServiceTests(unittest.TestCase):
                          (400, {'error': 'Channel location 4 is empty.'}))
 
 
+def dm32_ch(location, name, rx, tx, tone_mode='', rtone=88.5, ctone=88.5, dtcs=23, rx_dtcs=23, pol='NN', cross='',
+            power='High', mode='FM'):
+    return {'location': location, 'name': name, 'rx_mhz': rx, 'tx_mhz': tx, 'tone_mode': tone_mode, 'rtone': rtone,
+            'ctone': ctone, 'dtcs': dtcs, 'rx_dtcs': rx_dtcs, 'dtcs_polarity': pol, 'cross_mode': cross,
+            'power': power, 'mode': mode, 'scan': True, 'bcl': False}
+
+
+DM32_FIXED_TAIL = ['None', 'Allow TX', 'None', '3', 'Off']
+
+
+def dm32_row(no, name, rx, tx, power, width, forbid, decode, encode):
+    """A DM-32 row written out column by column from the docs."""
+    return ','.join([str(no), name, 'Analog', rx, tx, power, width] + DM32_FIXED_TAIL + [forbid] +
+                    ['0'] * 8 +['None', 'None', '0', 'Slot 1', '0', 'None', '1', '0', '0', '0', 'None'] +
+                    [decode, encode, 'None', 'Carrier/CTC', 'None', 'OFF', '0', '0'])
+
+
+class Dm32CsvTests(unittest.TestCase):
+    """dm32_csv(): the DM-32 CPS channel CSV."""
+
+    def test_dm32_header_and_bands(self):
+        self.assertEqual(len(hh.DM32_HEADER), 40)
+        self.assertEqual(hh.DM32_HEADER[:3], ('No.', 'Channel Name', 'Channel Type'))
+        self.assertEqual(hh.DM32_HEADER[-1], 'PTT ID Display')
+        self.assertEqual(hh.DM32_BANDS, ((136000000, 174000000), (400000000, 480000000)))
+        text, count, skipped, changes = hh.dm32_csv([])
+        self.assertEqual((text, count, skipped, changes), (','.join(hh.DM32_HEADER) + '\r\n', 0, [], []))
+
+    def test_dm32_rows(self):
+        channels = [
+            dm32_ch(0, 'W7TST', '146.940000', '146.340000', 'Tone', rtone=100.0),
+            dm32_ch(1, '', '162.550000', None, power='Low'),
+            dm32_ch(2, 'GMRS', '462.562500', '467.562500', 'DTCS', dtcs=754, rx_dtcs=754, pol='NR', mode='NFM'),
+            dm32_ch(3, 'X,Y', '446.000000', '446.000000', 'Cross', ctone=67.0, dtcs=23, cross='DTCS->Tone',
+                    pol='RN', power='Unknown'),
+            dm32_ch(4, 'HI', '500.000000', '500.000000'),
+            dm32_ch(5, 'Q"T', '136.000000', '480.000000', 'TSQL', ctone=127.3),
+            dm32_ch(6, 'OUT', '146.520000', '520.000000', 'Cross', rtone=88.5, cross='Tone->'),
+        ]
+        text, count, skipped, changes = hh.dm32_csv(channels, start=5)
+        self.assertTrue(text.endswith('\r\n'))
+        lines = text.split('\r\n')[:-1]
+        self.assertEqual(lines[0], ','.join(hh.DM32_HEADER))
+        self.assertEqual(lines[1:], [
+            dm32_row(5, 'W7TST', '146.94000', '146.34000', 'High', '25KHz', '1', 'None', '100.0'),
+            dm32_row(6, 'CH1', '162.55000', '162.55000', 'Low', '25KHz', '1', 'None', 'None'),
+            dm32_row(7, 'GMRS', '462.56250', '467.56250', 'High', '12.5KHz', '1', 'D754I', 'D754N'),
+            dm32_row(8, '"X,Y"', '446.00000', '446.00000', 'Low', '25KHz', '1', '67.0', 'D023I'),
+            dm32_row(9, '"Q""T"', '136.00000', '480.00000', 'High', '25KHz', '1', '127.3', '127.3'),
+            dm32_row(10, 'OUT', '146.52000', '146.52000', 'High', '25KHz', '1', 'None', '88.5'),
+        ])
+        self.assertEqual(count, 6)
+        self.assertEqual(skipped, [{'location': 4, 'name': 'HI',
+                                    'reason': "Outside the DM-32's bands (136-174 and 400-480 MHz)."}])
+        license_reason = hh.RULE_REASONS['no_license']
+        self.assertEqual(changes, [
+            {'location': 0, 'name': 'W7TST', 'change': 'Breaks the rules check (%s); exported as receive only.'
+             % license_reason},
+            {'location': 2, 'name': 'GMRS', 'change': 'Breaks the rules check (%s); exported as receive only.'
+             % hh.RULE_REASONS['frs_gmrs']},
+            {'location': 3, 'name': 'X,Y', 'change': 'Breaks the rules check (%s); exported as receive only.'
+             % license_reason},
+            {'location': 5, 'name': 'Q"T', 'change': 'Breaks the rules check (%s); exported as receive only.'
+             % hh.RULE_REASONS['not_amateur']},
+            {'location': 6, 'name': 'OUT',
+             'change': "Transmit frequency outside the DM-32's bands; exported as receive only."},
+        ])
+
+    def test_dm32_forbid_off_and_license(self):
+        channels = [dm32_ch(0, 'A', '146.520000', '146.520000'), dm32_ch(1, 'B', '148.000000', '148.000000'),
+                    dm32_ch(2, 'C', '146.520000', '520.000000')]
+        text, count, _, changes = hh.dm32_csv(channels, start=1, forbid_rules=False, license='none')
+        rows = text.split('\r\n')[1:-1]
+        self.assertEqual([row.split(',')[12] for row in rows], ['0', '0', '1'])
+        self.assertEqual([c['location'] for c in changes], [2])
+        text, _, _, changes = hh.dm32_csv(channels, license='amateur')
+        self.assertEqual([row.split(',')[12] for row in text.split('\r\n')[1:-1]], ['0', '1', '1'])
+        self.assertEqual([c['location'] for c in changes], [1, 2])
+        self.assertIn('Too close to the edge', changes[0]['change'])
+
+    def test_dm32_filename(self):
+        for name, want in (('Field Kit #1', 'field-kit-1-dm32.csv'), ('--!!--', 'template-dm32.csv'),
+                           ('ÉÉ', 'template-dm32.csv'), ('a' * 39 + ' b', 'a' * 39 + '-dm32.csv'),
+                           ('x' * 50, 'x' * 40 + '-dm32.csv'), ('UHF/VHF  Mix', 'uhf-vhf-mix-dm32.csv')):
+            with self.subTest(name=name):
+                self.assertEqual(hh.dm32_filename(name), want)
+
+
+class Dm32ServiceTests(unittest.TestCase):
+    """GET /templates/dm32 over HTTP."""
+    setUp, tearDown, call = ServiceTests.setUp, ServiceTests.tearDown, ServiceTests.call
+    wait_job = ServiceTests.wait_job
+
+    def test_dm32_export(self):
+        self.call('POST', '/download', {})
+        bid = self.wait_job()['backup_id']
+        view = self.call('POST', '/templates/create', {'name': 'Field Kit 1', 'backup_id': bid})[1]
+        tid = view['template']['id']
+        status, r = self.call('GET', '/templates/dm32?id=' + tid)
+        self.assertEqual(status, 200)
+        self.assertEqual(set(r), {'filename', 'csv', 'count', 'forbid_tx', 'skipped', 'changes'})
+        text, count, skipped, changes = hh.dm32_csv(view['channels'], 1, True, 'none')
+        self.assertEqual((r['filename'], r['csv'], r['count'], r['skipped'], r['changes']),
+                         ('field-kit-1-dm32.csv', text, count, skipped, changes))
+        self.assertEqual(r['forbid_tx'], sum(1 for row in text.split('\r\n')[1:-1] if row.split(',')[12] == '1'))
+        self.assertEqual([c['location'] for c in r['changes']], [0, 2, 3, 5])
+        r = self.call('GET', '/templates/dm32?id=%s&forbid=0&start=10' % tid)[1]
+        self.assertEqual((r['changes'], r['csv'].split('\r\n')[1].split(',')[0]), ([], '10'))
+        self.call('POST', '/settings', {'license': 'amateur'})
+        r = self.call('GET', '/templates/dm32?id=%s&forbid=1' % tid)[1]
+        self.assertEqual(r['csv'], hh.dm32_csv(view['channels'], 1, True, 'amateur')[0])
+
+        start = 'The first channel number must be from 1 to 4000.'
+        for bad in ('0', '4001', '-1', '1.5', 'x', '', ' 1', '+1', '99999999999999999999'):
+            with self.subTest(start=bad):
+                self.assertEqual(self.call('GET', '/templates/dm32?id=%s&start=%s' % (tid, request.quote(bad))),
+                                 (400, {'error': start}))
+        last = 4001 - count
+        self.assertEqual(self.call('GET', '/templates/dm32?id=%s&start=%d' % (tid, last))[0], 200)
+        self.assertEqual(self.call('GET', '/templates/dm32?id=%s&start=%d' % (tid, last + 1)),
+                         (400, {'error': 'The channels would go past channel 4000. Choose a lower first channel '
+                                         'number.'}))
+        for bad in ('yes', '', '2', 'true'):
+            with self.subTest(forbid=bad):
+                self.assertEqual(self.call('GET', '/templates/dm32?id=%s&forbid=%s' % (tid, bad)),
+                                 (400, {'error': 'Forbid must be 1 or 0.'}))
+        self.assertEqual(self.call('GET', '/templates/dm32?id=t20990101-000000'),
+                         (404, {'error': 'That template was not found.'}))
+        self.assertEqual(self.call('GET', '/templates/dm32?id=../x'), (404, {'error': 'That template was not found.'}))
+        self.assertEqual(self.call('POST', '/templates/dm32', {'id': tid})[0], 405)
+
+        empty = self.call('POST', '/templates/create', {'name': '!!!'})[1]['template']['id']
+        self.assertEqual(self.call('GET', '/templates/dm32?id=' + empty),
+                         (400, {'error': 'This template has no channels the DM-32 can use.'}))
+        self.call('POST', '/templates/channel', {'id': empty, 'location': 3,
+                                                 'channel': {'name': 'HI', 'rx_mhz': '500.000'}})
+        self.assertEqual(self.call('GET', '/templates/dm32?id=' + empty),
+                         (400, {'error': 'This template has no channels the DM-32 can use.'}))
+        self.call('POST', '/templates/channel', {'id': empty, 'location': 4, 'channel': {'rx_mhz': '146.520'}})
+        r = self.call('GET', '/templates/dm32?id=' + empty)[1]
+        self.assertEqual((r['filename'], r['count'], len(r['skipped'])), ('template-dm32.csv', 1, 1))
+        self.assertEqual(r['csv'].split('\r\n')[1].split(',')[1], 'CH4')
+
+
 if __name__ == '__main__':
     unittest.main()
