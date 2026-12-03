@@ -1,0 +1,200 @@
+# PrepperCache
+# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Regression checks for the admin-only /api/handheld/* proxy to the pipboy-handheld service.
+
+from http.client import HTTPConnection
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import os
+import threading
+import unittest
+from unittest.mock import patch
+
+from test_kiwix_catalog import portal
+
+
+class FakeHandheld(BaseHTTPRequestHandler):
+    seen = []
+    reply_status = 200
+    reply_body = None
+
+    def handle_request(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        FakeHandheld.seen.append({
+            "method": self.command,
+            "path": self.path,
+            "body": self.rfile.read(length),
+            "headers": dict(self.headers),
+        })
+        raw = FakeHandheld.reply_body
+        if raw is None:
+            raw = json.dumps({"path": self.path, "method": self.command}).encode()
+        self.send_response(FakeHandheld.reply_status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    do_GET = do_POST = handle_request
+
+    def log_message(self, fmt, *args):
+        return
+
+
+class StubAccess:
+    def __init__(self):
+        self.enabled = True
+        self.authenticated = True
+
+    def status(self, token):
+        return {"enabled": self.enabled, "authenticated": self.authenticated}
+
+
+class StubState:
+    def __init__(self):
+        self.admin_access = StubAccess()
+
+
+def serve(handler):
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+class HandheldProxyTests(unittest.TestCase):
+    def setUp(self):
+        FakeHandheld.seen = []
+        FakeHandheld.reply_status = 200
+        FakeHandheld.reply_body = None
+        self.upstream = serve(FakeHandheld)
+        self.addCleanup(self.upstream.server_close)
+        self.addCleanup(self.upstream.shutdown)
+        env = patch.dict(os.environ, {"PIPBOY_HANDHELD_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
+        env.start()
+        self.addCleanup(env.stop)
+        self.state = StubState()
+        handler = type("Handler", (portal.PortalHandler,), {"portal_state": self.state})
+        self.portal = serve(handler)
+        self.addCleanup(self.portal.server_close)
+        self.addCleanup(self.portal.shutdown)
+
+    def send(self, method, path, body=None, headers=None):
+        connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
+        self.addCleanup(connection.close)
+        sent = {"Content-Type": "application/json", "Cookie": "preppercache_admin=abc", "Authorization": "Bearer x"}
+        sent.update(headers or {})
+        if isinstance(body, dict):
+            body = json.dumps(body).encode()
+        connection.request(method, path, body=body, headers=sent)
+        return connection.getresponse()
+
+    def call(self, method, path, body=None, headers=None):
+        response = self.send(method, path, body, headers)
+        return response.status, json.loads(response.read() or b"{}")
+
+    def test_default_url(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PIPBOY_HANDHELD_URL", None)
+            self.assertEqual(portal.handheld_service_url(), "http://127.0.0.1:8098")
+
+    def test_get_paths_are_forwarded(self):
+        for path in ("status", "job", "backups"):
+            with self.subTest(path=path):
+                status, payload = self.call("GET", "/api/handheld/" + path)
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "GET"}))
+        status, payload = self.call("GET", "/api/handheld/backups/channels?id=20261203-101500")
+        self.assertEqual((status, payload["path"]), (200, "/backups/channels?id=20261203-101500"))
+        status, payload = self.call("GET", "/api/handheld/backups/settings?id=20261203-101500")
+        self.assertEqual((status, payload), (200, {"path": "/backups/settings?id=20261203-101500", "method": "GET"}))
+
+    def test_post_paths_forward_body_without_client_headers(self):
+        for path, body in (("settings", {"serial_port": "auto"}), ("download", {}),
+                           ("backups/delete", {"id": "20261203-101500"})):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/handheld/" + path, body, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path, "method": "POST"}))
+                request = FakeHandheld.seen[-1]
+                self.assertEqual(json.loads(request["body"]), body)
+                self.assertEqual(request["headers"].get("Content-Type"), "application/json")
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_upstream_status_and_errors_pass_through(self):
+        FakeHandheld.reply_status = 409
+        FakeHandheld.reply_body = b'{"error": "A download is already running."}'
+        status, payload = self.call("POST", "/api/handheld/download", {})
+        self.assertEqual((status, payload), (409, {"error": "A download is already running."}))
+        FakeHandheld.reply_status = 404
+        FakeHandheld.reply_body = b'{"error": "That backup was not found."}'
+        status, payload = self.call("GET", "/api/handheld/backups/channels?id=20261203-101500")
+        self.assertEqual((status, payload), (404, {"error": "That backup was not found."}))
+        FakeHandheld.reply_status = 200
+        FakeHandheld.reply_body = b"<html>"
+        status, payload = self.call("GET", "/api/handheld/status")
+        self.assertEqual(status, 502)
+        self.assertIn("unexpected response", payload["error"])
+
+    def test_unlisted_paths_are_not_found(self):
+        for path in ("/api/handheld/", "/api/handheld/x", "/api/handheld/statusx", "/api/handheld/status/",
+                     "/api/handheld/../sigint/status", "/api/handheld/backups/1", "/api/handheld/backups/channelsx",
+                     "/api/handheld/backups/settingsx", "/api/handheld/backups/settings/1",
+                     "/api/handheld/backups/settings/", "/api/handheld/backups/delete/1", "/api/handheld/job/cancel", "/api/handheld/write",
+                     "/api/handheld/upload"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_signed_out_is_rejected(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/handheld/status")[0], 401)
+        self.assertEqual(self.call("GET", "/api/handheld/backups")[0], 401)
+        self.assertEqual(self.call("POST", "/api/handheld/download", {})[0], 401)
+        self.assertEqual(self.call("POST", "/api/handheld/backups/delete", {"id": "20261203-101500"})[0], 401)
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_admin_password_is_required(self):
+        self.state.admin_access.enabled = False
+        for method, path in (("GET", "/api/handheld/status"), ("POST", "/api/handheld/download")):
+            with self.subTest(method=method, path=path):
+                status, payload = self.call(method, path, {} if method == "POST" else None)
+                self.assertEqual(status, 403)
+                self.assertTrue(payload["admin_password_required"])
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_body_limit(self):
+        status, payload = self.call("POST", "/api/handheld/settings", b"{" + b" " * 3000 + b"}")
+        self.assertEqual((status, payload["path"]), (200, "/settings"))
+        FakeHandheld.seen = []
+        # The portal answers from Content-Length alone, so send only the headers: streaming the whole body races the
+        # portal closing the connection (a broken pipe on a busy machine).
+        connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
+        self.addCleanup(connection.close)
+        connection.putrequest("POST", "/api/handheld/settings")
+        for name, value in (("Content-Type", "application/json"), ("Cookie", "preppercache_admin=abc"),
+                            ("Content-Length", str(portal.HANDHELD_MAX_BODY + 1))):
+            connection.putheader(name, value)
+        connection.endheaders()
+        response = connection.getresponse()
+        self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "That request is too large."}))
+        self.assertEqual(portal.HANDHELD_MAX_BODY, 4096)
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_cross_origin_post_is_rejected(self):
+        status, _ = self.call("POST", "/api/handheld/download", {}, {"Origin": "http://evil.example"})
+        self.assertEqual(status, 403)
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_service_down_is_bad_gateway(self):
+        self.upstream.shutdown()
+        self.upstream.server_close()
+        status, payload = self.call("GET", "/api/handheld/status")
+        self.assertEqual((status, payload), (502, {
+            "error": "The handheld radio service is not running. Check the pipboy-handheld service.",
+        }))
+
+
+if __name__ == "__main__":
+    unittest.main()

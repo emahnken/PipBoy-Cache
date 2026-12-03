@@ -69,6 +69,9 @@ bash "$REPO_ROOT/scripts/install_mesh_service.sh"
 echo "Installing PortaPack (Sigint) service..."
 bash "$REPO_ROOT/scripts/install_sigint_service.sh"
 
+echo "Installing handheld radio service..."
+bash "$REPO_ROOT/scripts/install_handheld_service.sh"
+
 echo "Installing repeater service..."
 bash "$REPO_ROOT/scripts/install_repeaters_service.sh"
 
