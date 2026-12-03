@@ -351,7 +351,8 @@ class BrowserSmokeTests(unittest.TestCase):
                     Map: class {
                         constructor(options) {
                             const canvas = document.querySelector("#map");
-                            const sources = Object.values(options.style.sources);
+                            // Count only map archives (vector sources); the viewer also adds overlays such as the MGRS grid.
+                            const sources = Object.values(options.style.sources).filter((source) => source.type === "vector");
                             canvas.dataset.testSources = sources.length;
                             canvas.dataset.testCameraZoom = options.maxZoom;
                             canvas.dataset.testTileZoom = sources[0].maxzoom;
