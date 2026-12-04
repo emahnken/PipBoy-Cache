@@ -1,14 +1,20 @@
 // PrepperCache
 // Copyright (c) 2026 Aaron Morris / A2ThreeD.
-// Settings > Comms > Handheld: read the channels from a Baofeng UV-82, keep the raw memory as a backup,
-// build channel templates and write a template to the radio. The service does the writing: it backs up
-// the radio first, writes only channels and names, and reads the radio back to check them.
+// Settings > Comms > Handheld: read a Baofeng UV-82 or DM-32UV, keep the raw memory as backups, build templates
+// and write them to the radio (UV-82 channels; DM-32UV analog channels and zones), or restore a DM-32UV backup.
+// The service does the writing: it backs up the radio first and reads it back to check the result.
+//
+// The file is in parts: constants, state, helpers, building the page, layout, requests, status and cable,
+// jobs, backups, templates, the UV-82 editor, the DM-32UV editor, then show() and hide().
 (() => {
+  // ---- Constants
+
   const POLL_MS = 1000;
   const STATUS_MS = 5000;
   const DEFAULT_RADIO = "Baofeng UV-82";
   const SERVICE_DOWN = "The handheld radio service is not running. Check the pipboy-handheld service.";
   const LOCATION_ERROR = "Choose a channel location from 0 to 127.";
+  const INTRO = "Read, back up and program your handheld radios. Reading never changes the radio. Every write backs up the radio first and checks the result by reading it back.";
   const LICENSES = [["none", "No license"], ["amateur", "Amateur radio license (Technician or higher)"]];
   const RULES_NOTE = "This check covers common U.S. FCC rules for this radio. It is a guide, not legal advice; you are responsible for how you transmit. Receiving is always allowed. North of Line A (near the Canadian border), 420-430 MHz is not available.";
   const STEPS = [
@@ -24,17 +30,19 @@
     "Select Read from radio."
   ];
   const RADIO_LABELS = { uv82: "Baofeng UV-82", dm32: "Baofeng DM-32UV" };
-  const DM32_READ_ONLY = "Reading only. Writing to the DM-32UV comes later.";
+  const SECTIONS = ["read", "backups", "templates"];
+  // The steps of a write or restore job; the job's stage says which one runs.
+  const JOB_STEPS = [["before", "Back up the radio"], ["write", "Write the changes"], ["check", "Read back and check"]];
   const WRITE_UV82_ONLY = "Choose the Baofeng UV-82 under Radio to write a template.";
+  const WRITE_DM32_ONLY = "Choose the Baofeng DM-32UV under Radio to write this template.";
+  const UV82_TEMPLATES_LINE = "A template is a list of up to 128 channels. Make one from a backup or start empty, edit it here, then write it to the radio.";
+  const DM32_TEMPLATES_LINE = "A DM-32UV template is a copy of the radio's channels and zones. Make one from a DM-32UV backup in Backups, edit it here, then write it to the radio.";
   const DM32_CHANNEL_COLUMNS = ["Number", "Name", "Mode", "Receive", "Transmit", "Receive tone", "Transmit tone", "Power", "Width",
     "Color code", "Time slot", "Talk group", "Forbid TX"];
-  // The write job's steps; the one matching the job's stage is marked while it runs.
-  const WRITE_STEPS = [
-    { stage: "", text: "Keep the radio on and the programming cable plugged in until the check finishes." },
-    { stage: "before", text: "Read the radio and save a backup before writing." },
-    { stage: "write", text: "Write the template's channels and names." },
-    { stage: "check", text: "Read the radio back, save a backup and check every channel location." }
-  ];
+  const DM32_TEMPLATE_COLUMNS = ["Number", "Name", "Mode", "Receive", "Transmit", "Receive tone", "Transmit tone", "Power", "Width",
+    "Scan", "Forbid TX", ""];
+  // PipBoy-Cache changes only these DM-32UV channel modes; digital channels are changed with the CPS.
+  const ANALOG_MODES = ["Analog", "Fixed Analog"];
   const TONES = [
     "67.0", "69.3", "71.9", "74.4", "77.0", "79.7", "82.5", "85.4", "88.5", "91.5", "94.8", "97.4", "100.0",
     "103.5", "107.2", "110.9", "114.8", "118.8", "123.0", "127.3", "131.8", "136.5", "141.3", "146.2", "151.4",
@@ -49,6 +57,13 @@
     432, 445, 446, 452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627,
     631, 632, 645, 654, 662, 664, 703, 712, 723, 731, 732, 734, 743, 754
   ];
+  // DM-32UV tones: none, the 50 CTCSS tones, then every DCS code normal (D023N) and then inverted (D023I).
+  const DM32_TONES = [
+    ["", "None"],
+    ...TONES.map(tone => [tone, tone]),
+    ...DTCS_CODES.map(code => "D" + String(code).padStart(3, "0") + "N").map(text => [text, text]),
+    ...DTCS_CODES.map(code => "D" + String(code).padStart(3, "0") + "I").map(text => [text, text])
+  ];
   const DUPLEX_OPTIONS = [["", "Simplex"], ["+", "Plus offset (+)"], ["-", "Minus offset (-)"], ["split", "Split"], ["off", "Receive only"]];
   const TONE_MODES = [["", "None"], ["Tone", "Tone"], ["TSQL", "TSQL"], ["DTCS", "DTCS"], ["Cross", "Cross"]];
   const POLARITIES = ["NN", "NR", "RN", "RR"];
@@ -56,6 +71,9 @@
   const CHANNEL_DEFAULTS = {
     name: "", rx_mhz: "", duplex: "", offset_mhz: "0.600", tx_mhz: "", tone_mode: "", rtone: 88.5, ctone: 88.5,
     dtcs: 23, rx_dtcs: 23, dtcs_polarity: "NN", cross_mode: "Tone->Tone", power: "High", mode: "FM", scan: true, bcl: false
+  };
+  const DM32_DEFAULTS = {
+    name: "", rx_mhz: "", tx_mhz: "", receive_only: false, scan: false, power: "High", bandwidth: "25 kHz", rx_tone: "", tx_tone: ""
   };
   const STYLE = `
     #comms-handheld-root [hidden] { display: none !important; }
@@ -70,11 +88,20 @@
     #comms-handheld-root .hh-device-text { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
     #comms-handheld-root .hh-device-text .muted, #comms-handheld-root .hh-device-text .hh-error { display: block; margin-top: 2px; }
     #comms-handheld-root .hh-selected { font-weight: bold; }
+    #comms-handheld-root .hh-cable-details { margin-top: 8px; }
+    #comms-handheld-root .hh-sections { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+    #comms-handheld-root .hh-sections .button { margin: 0; }
+    #comms-handheld-root .hh-sections .button[aria-pressed="true"] { background: var(--accent-subtle, #e1f2ee); border-color: var(--accent, #006e68); box-shadow: inset 0 -3px var(--accent, #006e68); font-weight: bold; }
     #comms-handheld-root .hh-steps { margin: 8px 0; padding-left: 24px; }
+    #comms-handheld-root .hh-job-steps li[aria-current] { font-weight: bold; }
+    #comms-handheld-root .hh-step-state { margin-left: 8px; font-weight: bold; }
+    #comms-handheld-root .hh-job-backups p, #comms-handheld-root .hh-read-result p { margin: 6px 0; }
+    #comms-handheld-root .hh-job-backups .button, #comms-handheld-root .hh-read-result .button { margin-left: 8px; }
+    #comms-handheld-root .hh-back { margin: 0 0 12px; }
     #comms-handheld-root progress { display: block; width: 100%; max-width: 420px; margin: 12px 0 4px; }
     #comms-handheld-root .hh-table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
     #comms-handheld-root table { width: 100%; border-collapse: collapse; }
-    #comms-handheld-root .hh-backups { min-width: 680px; }
+    #comms-handheld-root .hh-backups { min-width: 600px; }
     #comms-handheld-root .hh-channels { min-width: 760px; }
     #comms-handheld-root th, #comms-handheld-root td { padding: 8px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
     #comms-handheld-root td { overflow-wrap: break-word; }
@@ -94,6 +121,7 @@
     #comms-handheld-root .hh-rules { min-width: 680px; }
     #comms-handheld-root .hh-table-wrap td.hh-reason { white-space: normal; min-width: 260px; }
     #comms-handheld-root .hh-template-channels { min-width: 980px; }
+    #comms-handheld-root .hh-dm-template-channels { min-width: 1120px; }
     #comms-handheld-root .hh-table-wrap td.hh-row-actions { white-space: nowrap; }
     #comms-handheld-root td.hh-row-actions .button { min-width: 0; width: auto; padding: 4px 10px; margin: 0 4px 0 0; }
     #comms-handheld-root .hh-table-wrap td.hh-tx-warning { white-space: normal; color: var(--status-warning, #916000); }
@@ -103,10 +131,8 @@
     #comms-handheld-root .hh-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 0 16px; }
     #comms-handheld-root .hh-field label { display: block; margin: 10px 0 4px; }
     #comms-handheld-root .hh-field input[type="text"], #comms-handheld-root .hh-field select { display: block; width: 100%; box-sizing: border-box; }
+    #comms-handheld-root .hh-field .muted { margin: 4px 0 0; }
     #comms-handheld-root .hh-check { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; }
-    #comms-handheld-root .hh-write-steps .hh-current { font-weight: bold; }
-    #comms-handheld-root .hh-write-result p { margin: 6px 0; }
-    #comms-handheld-root .hh-write-result .button { margin-left: 8px; }
     #comms-handheld-root .hh-dm32-section { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); }
     #comms-handheld-root .hh-dm32-section h3 { margin-top: 0; }
     #comms-handheld-root .hh-dm32-section label[for="hh-dm32-start"] { display: block; margin: 8px 0 4px; }
@@ -121,43 +147,53 @@
     #comms-handheld-root .hh-dmv-zones p { margin: 6px 0; }
   `;
 
+  // ---- State
+
   let built = false;
   let active = false;
   let ui = {};
   let status = null;
+  let noticeShown = false;
+  let section = "read";
+  let cableOpen = null;          // null until the first status decides whether the cable details start shown
   let backups = [];
+  let templates = [];
   let pollTimer = null;
   let statusTimer = null;
   let statusSeq = 0;
   let saving = false;
   let portEdited = false;
   let devicesKey = "";
+  let radioSaving = false;
+  let radiosKey = "";
+  let stepsKey = "";
   let polling = false;
   let starting = false;
   let watchJobId = "";
+  let dismissedJobId = null;     // the ended job whose panel was dismissed
+  let readResultId = "";
   let backupsSeq = 0;
   let channelsSeq = 0;
   let shownBackupId = "";
   let shownChannels = null;
   let settingsSeq = 0;
   let settingsBackupId = "";
-  let templates = [];
+  let dmViewSeq = 0;
+  let dmViewBackupId = "";
+  let dmViewBackup = null;
   let templatesSeq = 0;
   let openView = null;
   let templateSeq = 0;
   let templateBusy = false;
-  let editLocation = null;
-  let writeShown = false;
+  let editLocation = null;       // UV-82 channel form: the location being edited, or null when adding
+  let editNumber = null;         // DM-32UV channel form: the channel number being edited, or null when adding
   let writeTemplateName = "";
   let dm32Seq = 0;
   let dm32Busy = false;
   let dm32Url = "";
   let dm32Timer = null;
-  let radioSaving = false;
-  let radiosKey = "";
-  let stepsKey = "";
-  let dmViewSeq = 0;
-  let dmViewBackupId = "";
+
+  // ---- Helpers
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -191,6 +227,16 @@
   function selectOf(options) {
     return make("select", {}, options.map(([value, text]) => make("option", { value, text })));
   }
+  function headRow(headers) {
+    return make("thead", {}, [make("tr", {}, headers.map(text => make("th", { scope: "col", text })))]);
+  }
+  // A table that scrolls sideways in its own box at phone width.
+  function tableWrap(className, headers, body) {
+    return make("div", { className: "hh-table-wrap" }, [make("table", { className }, [headRow(headers), body])]);
+  }
+  function listOf(value) {
+    return Array.isArray(value) ? value.filter(item => item && typeof item === "object") : [];
+  }
   // A whole location number 0-127 typed by hand, or null.
   function parseLocation(text) {
     const value = String(text === null || text === undefined ? "" : text).trim();
@@ -198,7 +244,6 @@
     const number = Number(value);
     return number <= 127 ? number : null;
   }
-
   function mhz(value) {
     const number = Number(value);
     if (value === null || value === undefined || value === "" || !Number.isFinite(number)) return "";
@@ -241,10 +286,6 @@
     const date = new Date(String(value || ""));
     return Number.isNaN(date.getTime()) ? String(value || "") : date.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
   }
-  function radioLabel() {
-    const radios = Array.isArray(status?.radios) ? status.radios : [];
-    return (radios.find(radio => radio && radio.id === status?.radio) || {}).label || DEFAULT_RADIO;
-  }
   function currentRadio() {
     return String(status?.radio || "uv82");
   }
@@ -255,52 +296,81 @@
   function backupRadio(backup) {
     return backup && backup.radio === "dm32" ? "dm32" : "uv82";
   }
-  function backupLabel(backup) {
-    return String(backup.label || RADIO_LABELS[backupRadio(backup)]);
+  function templateRadio(template) {
+    return template && template.radio === "dm32" ? "dm32" : "uv82";
   }
+  function viewRadio(view) {
+    return view && (view.radio === "dm32" || view.template?.radio === "dm32") ? "dm32" : "uv82";
+  }
+  function findBackup(id) {
+    return backups.find(item => String(item.id) === String(id)) || null;
+  }
+  function backupDate(id) {
+    const backup = findBackup(id);
+    return backup ? dateText(backup.created) : String(id);
+  }
+  function warningCountText(count) {
+    return count === 1 ? "1 channel transmits outside the amateur bands." : count + " channels transmit outside the amateur bands.";
+  }
+  function exportItemText(item, text) {
+    const name = item.name ? " " + item.name : "";
+    return String(item.location) + name + ": " + String(text || "");
+  }
+  function exportList(items, key) {
+    return make("ul", {}, items.map(item => make("li", { text: exportItemText(item, item[key]) })));
+  }
+
+  // ---- Building the page
 
   function build(root) {
     if (!document.getElementById("comms-handheld-style")) {
       document.head.append(make("style", { id: "comms-handheld-style", text: STYLE }));
     }
-    ui = {
-      notice: make("p", { className: "hh-notice", role: "alert", hidden: true }),
-      pageError: make("p", { className: "hh-error", role: "alert", hidden: true }),
-      radio: make("p", { text: "Radio: " + DEFAULT_RADIO }),
-      device: make("p", { "aria-live": "polite", text: "Looking for the programming cable…" }),
-      devices: make("ul", { className: "hh-devices", "aria-label": "USB serial devices" }),
-      autoList: make("ul", { className: "hh-devices" }),
-      devicesStatus: make("p", { className: "status", role: "status" }),
-      simulated: make("p", { className: "hh-notice", hidden: true, text: "Simulated radio: this server is running in simulate mode, so downloads come from a built-in test radio, not a real cable." }),
-      port: make("input", { id: "comms-handheld-port", type: "text", maxlength: "200", autocomplete: "off", spellcheck: "false", placeholder: "auto" }),
-      portSave: make("button", { className: "button", type: "submit", text: "Save" }),
-      portStatus: make("p", { className: "status", role: "status" }),
-      steps: make("ol", { className: "hh-steps" }),
-      readButton: make("button", { className: "button", type: "button", text: "Read from radio" }),
-      progress: document.createElement("progress"),
-      jobMessage: make("p", { "aria-live": "polite" }),
-      jobError: make("p", { className: "hh-error", role: "alert", hidden: true }),
-      backupsBody: make("tbody"),
-      backupsStatus: make("p", { className: "status", role: "status" }),
-      channelsCard: make("section", { className: "card", hidden: true }),
-      channelsTitle: make("h2", { text: "Channels" }),
-      channelsSummary: make("p", { "aria-live": "polite" }),
-      channelsRules: make("p", { hidden: true }),
-      channelsRulesActions: make("div", { className: "actions", hidden: true }),
-      warning: make("p", { className: "hh-notice", role: "alert", hidden: true }),
-      unreadable: make("p", { className: "hh-error", hidden: true }),
-      channelsBody: make("tbody"),
-      channelsStatus: make("p", { className: "status", role: "status" }),
-      settingsCard: make("section", { className: "card", hidden: true }),
-      settingsSummary: make("p", { "aria-live": "polite" }),
-      settingsNote: make("p", { className: "hh-notice", hidden: true }),
-      settingsGroups: make("div"),
-      settingsStatus: make("p", { className: "status", role: "status" })
-    };
-    ui.progress.max = 98;
-    ui.progress.value = 0;
-    ui.progress.hidden = true;
-    ui.progress.setAttribute("aria-label", "Download progress");
+    ui = { root };
+    ui.notice = make("p", { className: "hh-notice", role: "alert", hidden: true });
+    ui.pageError = make("p", { className: "hh-error", role: "alert", hidden: true });
+    ui.radioCard = buildRadioCard();
+    ui.sectionBar = buildSectionBar();
+    ui.jobPanel = buildJobPanel();
+    ui.readSection = buildReadSection();
+    ui.backupsSection = buildBackupsSection();
+    ui.templatesSection = buildTemplatesSection();
+    ui.sections = [ui.radioCard, ui.sectionBar, ui.jobPanel, ui.readSection, ui.backupsSection, ui.templatesSection];
+    root.replaceChildren(
+      make("section", { className: "card" }, [make("h2", { text: "Handheld radio" }), ui.notice, ui.pageError, make("p", { text: INTRO })]),
+      ...ui.sections
+    );
+    renderRadioArea();
+    renderBackups();
+    renderTemplates();
+    renderLayout();
+  }
+
+  // Radio card: which radio is plugged in, the cable line and the cable details behind "Cable settings".
+  function buildRadioCard() {
+    ui.radioList = make("ul", { className: "hh-devices", "aria-label": "Radios" });
+    ui.radioStatus = make("p", { className: "status", role: "status" });
+    ui.device = make("p", { "aria-live": "polite", text: "Looking for the programming cable…" });
+    ui.simulated = make("p", { className: "hh-notice", hidden: true, text: "Simulated radio: this server is running in simulate mode, so downloads come from a built-in test radio, not a real cable." });
+    ui.cableToggle = button("Cable settings", () => setCableOpen(!cableOpen), { "aria-expanded": "false", "aria-controls": "hh-cable-details" });
+    return make("section", { className: "card" }, [
+      make("h2", { text: "Radio" }),
+      make("p", { text: "Which radio is plugged in:" }),
+      ui.radioList,
+      ui.radioStatus,
+      ui.device,
+      ui.simulated,
+      make("div", { className: "actions" }, [ui.cableToggle]),
+      buildCableDetails()
+    ]);
+  }
+  function buildCableDetails() {
+    ui.devices = make("ul", { className: "hh-devices", "aria-label": "USB serial devices" });
+    ui.autoList = make("ul", { className: "hh-devices" });
+    ui.devicesStatus = make("p", { className: "status", role: "status" });
+    ui.port = make("input", { id: "comms-handheld-port", type: "text", maxlength: "200", autocomplete: "off", spellcheck: "false", placeholder: "auto" });
+    ui.portSave = make("button", { className: "button", type: "submit", text: "Save" });
+    ui.portStatus = make("p", { className: "status", role: "status" });
     ui.portForm = make("form", { className: "hh-form" }, [
       make("label", { for: "comms-handheld-port", text: "Port" }),
       ui.port,
@@ -308,132 +378,166 @@
       make("div", { className: "actions" }, [ui.portSave]),
       ui.portStatus
     ]);
-    ui.channelsCard.append(
+    ui.portForm.addEventListener("submit", savePort);
+    ui.port.addEventListener("input", () => { portEdited = true; });
+    ui.cableDetails = make("div", { id: "hh-cable-details", className: "hh-cable-details", hidden: true }, [
+      make("h3", { text: "USB serial devices" }),
+      ui.devices,
+      ui.autoList,
+      ui.devicesStatus,
+      make("h3", { text: "Enter a port by hand" }),
+      ui.portForm
+    ]);
+    return ui.cableDetails;
+  }
+  // Read / Backups / Templates: they work as tabs, one section at a time.
+  function buildSectionBar() {
+    ui.sectionButtons = {};
+    for (const id of SECTIONS) ui.sectionButtons[id] = button(sectionLabel(id), () => chooseSection(id), { "aria-pressed": "false" });
+    return make("div", { className: "hh-sections", role: "group", "aria-label": "Handheld sections" }, SECTIONS.map(id => ui.sectionButtons[id]));
+  }
+  // The running or last job: title, write steps, progress, message or error, backups and Dismiss.
+  function buildJobPanel() {
+    ui.jobTitle = make("h2");
+    ui.jobStepItems = JOB_STEPS.map(([, text]) => {
+      const state = make("span", { className: "hh-step-state" });
+      return { item: make("li", {}, [text, state]), state };
+    });
+    ui.jobSteps = make("ol", { className: "hh-steps hh-job-steps", hidden: true }, ui.jobStepItems.map(step => step.item));
+    ui.jobProgress = document.createElement("progress");
+    ui.jobProgress.hidden = true;
+    ui.jobProgress.value = 0;
+    ui.jobMessage = make("p", { "aria-live": "polite" });
+    ui.jobError = make("p", { className: "hh-error", role: "alert", hidden: true });
+    ui.jobBackups = make("div", { className: "hh-job-backups", hidden: true });
+    ui.jobDismiss = button("Dismiss", dismissJob);
+    return make("section", { className: "card", hidden: true }, [
+      ui.jobTitle,
+      ui.jobSteps,
+      ui.jobProgress,
+      ui.jobMessage,
+      ui.jobError,
+      ui.jobBackups,
+      make("div", { className: "actions" }, [ui.jobDismiss])
+    ]);
+  }
+  function buildReadSection() {
+    ui.steps = make("ol", { className: "hh-steps" });
+    ui.readButton = button("Read from radio", startDownload);
+    ui.readStatus = make("p", { className: "status", role: "status" });
+    ui.readResultText = make("span");
+    ui.readResult = make("div", { className: "hh-read-result", hidden: true }, [
+      make("p", {}, [ui.readResultText, button("Show backup", () => openBackup(readResultId))])
+    ]);
+    return make("section", { className: "card" }, [
+      make("h2", { text: "Read from radio" }),
+      ui.steps,
+      make("div", { className: "actions" }, [ui.readButton]),
+      ui.readStatus,
+      ui.readResult
+    ]);
+  }
+  // Backups: the list, or one backup's view with "Back to backups" above it.
+  function buildBackupsSection() {
+    ui.backupsBody = make("tbody");
+    ui.backupsHidden = make("p", { className: "muted", hidden: true });
+    ui.backupsStatus = make("p", { className: "status", role: "status" });
+    ui.backupsList = make("section", { className: "card" }, [
+      make("h2", { text: "Backups" }),
+      tableWrap("hh-backups", ["Date", "Firmware", "Channels", ""], ui.backupsBody),
+      ui.backupsHidden,
+      ui.backupsStatus
+    ]);
+    ui.backupView = make("div", { hidden: true }, [
+      make("div", { className: "actions hh-back" }, [button("Back to backups", closeBackupView)]),
+      buildChannelsView(),
+      buildSettingsView(),
+      buildDmView()
+    ]);
+    return make("div", {}, [ui.backupsList, ui.backupView]);
+  }
+  function buildChannelsView() {
+    ui.channelsTitle = make("h2", { text: "Channels" });
+    ui.channelsSummary = make("p", { "aria-live": "polite" });
+    ui.channelsRules = make("p", { hidden: true });
+    ui.channelsRulesActions = make("div", { className: "actions", hidden: true }, [
+      button("Make a template that follows the rules", rulesTemplateFromBackup)
+    ]);
+    ui.warning = make("p", { className: "hh-notice", role: "alert", hidden: true });
+    ui.unreadable = make("p", { className: "hh-error", hidden: true });
+    ui.channelsBody = make("tbody");
+    ui.channelsStatus = make("p", { className: "status", role: "status" });
+    ui.channelsCard = make("section", { className: "card", hidden: true }, [
       ui.channelsTitle,
       ui.channelsSummary,
       ui.channelsRules,
       ui.channelsRulesActions,
       ui.warning,
       ui.unreadable,
-      make("div", { className: "hh-table-wrap" }, [
-        make("table", { className: "hh-channels" }, [
-          make("thead", {}, [make("tr", {}, ["Location", "Name", "Receive", "Transmit", "Tone", "Power", "Mode", "Scan"].map(text => make("th", { scope: "col", text })))]),
-          ui.channelsBody
-        ])
-      ]),
+      tableWrap("hh-channels", ["Location", "Name", "Receive", "Transmit", "Tone", "Power", "Mode", "Scan"], ui.channelsBody),
       ui.channelsStatus
-    );
-    ui.settingsCard.append(
+    ]);
+    return ui.channelsCard;
+  }
+  function buildSettingsView() {
+    ui.settingsSummary = make("p", { "aria-live": "polite" });
+    ui.settingsNote = make("p", { className: "hh-notice", hidden: true });
+    ui.settingsGroups = make("div");
+    ui.settingsStatus = make("p", { className: "status", role: "status" });
+    ui.settingsCard = make("section", { className: "card", hidden: true }, [
       make("h2", { text: "Radio settings" }),
       make("p", { text: "Read only. Compare these with the radio's menu; changing settings comes later." }),
       ui.settingsSummary,
       ui.settingsNote,
       ui.settingsGroups,
       ui.settingsStatus
-    );
-    ui.sections = [
-      buildRadioCard(),
-      make("section", { className: "card" }, [
-        make("h2", { text: "Programming cable" }),
-        ui.radio,
-        ui.device,
-        ui.simulated,
-        make("h3", { text: "USB serial devices" }),
-        ui.devices,
-        ui.autoList,
-        ui.devicesStatus,
-        make("h3", { text: "Enter a port by hand" }),
-        ui.portForm
-      ]),
-      make("section", { className: "card" }, [
-        make("h2", { text: "Read from radio" }),
-        ui.steps,
-        make("div", { className: "actions" }, [ui.readButton]),
-        ui.progress,
-        ui.jobMessage,
-        ui.jobError
-      ]),
-      make("section", { className: "card" }, [
-        make("h2", { text: "Backups" }),
-        make("div", { className: "hh-table-wrap" }, [
-          make("table", { className: "hh-backups" }, [
-            make("thead", {}, [make("tr", {}, ["Date", "Radio", "Firmware", "Channels", ""].map(text => make("th", { scope: "col", text })))]),
-            ui.backupsBody
-          ])
-        ]),
-        ui.backupsStatus
-      ]),
-      buildTemplatesCard(),
-      buildTemplateCard(),
-      buildWriteCard(),
-      ui.channelsCard,
-      ui.settingsCard,
-      buildDmViewCard()
-    ];
-    root.replaceChildren(
-      make("section", { className: "card" }, [
-        make("h2", { text: "Handheld radio" }),
-        ui.notice,
-        ui.pageError,
-        make("p", { text: "Read the channels stored in your handheld radio, keep backups on PipBoy-Cache, and build templates to write back to it. Reading never changes the radio. Writing changes only its channels and names, after a backup." })
-      ]),
-      ...ui.sections
-    );
-
-    ui.portForm.addEventListener("submit", savePort);
-    ui.port.addEventListener("input", () => { portEdited = true; });
-    ui.readButton.addEventListener("click", startDownload);
-    renderRadioArea();
-    renderBackups();
-    renderTemplates();
-  }
-  // Which radio is plugged in: one button per radio the service knows.
-  function buildRadioCard() {
-    ui.radioList = make("ul", { className: "hh-devices", "aria-label": "Radios" });
-    ui.radioNote = make("p", { text: DM32_READ_ONLY, hidden: true });
-    ui.radioStatus = make("p", { className: "status", role: "status" });
-    return make("section", { className: "card" }, [
-      make("h2", { text: "Radio" }),
-      make("p", { text: "Which radio is plugged in:" }),
-      ui.radioList,
-      ui.radioNote,
-      ui.radioStatus
     ]);
+    return ui.settingsCard;
   }
-  // The read-only view of a DM-32UV backup; its parts are drawn into ui.dmBody.
-  function buildDmViewCard() {
+  // The view of a DM-32UV backup; its parts are drawn into ui.dmBody.
+  function buildDmView() {
+    ui.dmActions = make("div", { className: "actions", hidden: true }, [
+      button("Make template", () => { if (dmViewBackup) templateFromBackup(dmViewBackup, ui.dmStatus); }),
+      button("Restore to radio", () => { if (dmViewBackup) restoreBackup(dmViewBackup, ui.dmStatus); }, { "data-hh-restore": "1" })
+    ]);
     ui.dmSummary = make("p", { "aria-live": "polite" });
     ui.dmWarning = make("p", { className: "hh-notice", role: "alert", hidden: true });
     ui.dmBody = make("div");
     ui.dmStatus = make("p", { className: "status", role: "status" });
     ui.dmCard = make("section", { className: "card", hidden: true }, [
       make("h2", { text: "DM-32UV backup" }),
-      make("p", { text: "Read only. Writing to the DM-32UV comes later." }),
+      make("p", { text: "To change these channels, make a template from this backup." }),
+      ui.dmActions,
+      ui.dmStatus,
       ui.dmSummary,
       ui.dmWarning,
-      ui.dmBody,
-      ui.dmStatus
+      ui.dmBody
     ]);
     return ui.dmCard;
   }
-  function buildTemplatesCard() {
+  // Templates: the list, or the open template's editor with "Back to templates" above it.
+  function buildTemplatesSection() {
+    ui.templatesLine = make("p", { text: UV82_TEMPLATES_LINE });
+    ui.newTemplateActions = make("div", { className: "actions" }, [button("New empty template", newEmptyTemplate)]);
     ui.templatesBody = make("tbody");
     ui.templatesStatus = make("p", { className: "status", role: "status" });
-    ui.newTemplate = button("New empty template", newEmptyTemplate);
-    ui.channelsRulesActions.append(button("Make a template that follows the rules", rulesTemplateFromBackup));
-    return make("section", { className: "card" }, [
+    ui.templatesList = make("section", { className: "card" }, [
       make("h2", { text: "Templates" }),
-      make("p", { text: "A template is a list of up to 128 channels. Make one from a backup or start empty, edit it here, then write it to the radio." }),
-      make("div", { className: "actions" }, [ui.newTemplate]),
-      make("div", { className: "hh-table-wrap" }, [
-        make("table", { className: "hh-templates" }, [
-          make("thead", {}, [make("tr", {}, ["Name", "Channels", "Rules", "Updated", ""].map(text => make("th", { scope: "col", text })))]),
-          ui.templatesBody
-        ])
-      ]),
+      ui.templatesLine,
+      ui.newTemplateActions,
+      tableWrap("hh-templates", ["Name", "Channels", "Rules", "Updated", ""], ui.templatesBody),
       ui.templatesStatus
     ]);
+    // The rules check is shared: it moves into whichever editor is open.
+    ui.rulesSection = buildRulesSection();
+    ui.templateEditor = make("div", { hidden: true }, [
+      make("div", { className: "actions hh-back" }, [button("Back to templates", closeTemplate)]),
+      buildTemplateCard(),
+      buildDmEditor()
+    ]);
+    return make("div", {}, [ui.templatesList, ui.templateEditor]);
   }
+  // The UV-82 template editor.
   function buildTemplateCard() {
     ui.templateTitle = make("h2", { text: "Template" });
     ui.templateSummary = make("p", { "aria-live": "polite" });
@@ -443,22 +547,18 @@
     ui.templateStatus = make("p", { className: "status", role: "status" });
     ui.templateUnreadable = make("p", { className: "hh-error", hidden: true });
     ui.templateBody = make("tbody");
+    ui.uvRulesSlot = make("div");
     ui.templateCard = make("section", { className: "card", hidden: true }, [
       ui.templateTitle,
       ui.templateSummary,
       make("p", { className: "muted", text: "Before writing, connect the radio as for Read from radio: cable plugged in, radio on, volume up." }),
       make("div", { className: "actions" }, [ui.addChannel, ui.writeButton, ui.writeRadioLine, button("Close", closeTemplate)]),
       ui.templateStatus,
-      buildRulesSection(),
+      ui.uvRulesSlot,
       buildExportSection(),
       buildChannelForm(),
       ui.templateUnreadable,
-      make("div", { className: "hh-table-wrap" }, [
-        make("table", { className: "hh-channels hh-template-channels" }, [
-          make("thead", {}, [make("tr", {}, ["Location", "Name", "Receive", "Transmit", "Tone", "Power", "Mode", "Scan", ""].map(text => make("th", { scope: "col", text })))]),
-          ui.templateBody
-        ])
-      ])
+      tableWrap("hh-channels hh-template-channels", ["Location", "Name", "Receive", "Transmit", "Tone", "Power", "Mode", "Scan", ""], ui.templateBody)
     ]);
     return ui.templateCard;
   }
@@ -468,10 +568,11 @@
     ui.license.addEventListener("change", saveLicense);
     ui.rulesSummary = make("p", { "aria-live": "polite" });
     ui.rulesBody = make("tbody");
+    ui.rulesFirstHead = make("th", { scope: "col", text: "Location" });
     ui.rulesTable = make("div", { hidden: true }, [
       make("div", { className: "hh-table-wrap" }, [
         make("table", { className: "hh-rules" }, [
-          make("thead", {}, [make("tr", {}, ["Location", "Name", "Transmit", "Problem", ""].map(text => make("th", { scope: "col", text })))]),
+          make("thead", {}, [make("tr", {}, [ui.rulesFirstHead, ...["Name", "Transmit", "Problem", ""].map(text => make("th", { scope: "col", text }))])]),
           ui.rulesBody
         ])
       ]),
@@ -488,7 +589,7 @@
       make("p", { className: "muted", text: RULES_NOTE })
     ]);
   }
-  // Export of the open template as a channel file for the Baofeng DM-32's programming software.
+  // Export of the open UV-82 template as a channel file for the Baofeng DM-32's programming software.
   function buildExportSection() {
     ui.dm32Start = make("input", { id: "hh-dm32-start", type: "number", min: "1", max: "4000", step: "1", inputmode: "numeric", value: "1" });
     ui.dm32Forbid = make("input", { id: "hh-dm32-forbid", type: "checkbox" });
@@ -510,37 +611,21 @@
       make("p", { className: "muted", text: "In the DM-32 CPS, read the radio first so you have a backup, then import this file as the channel list. Importing does not add channels to a zone: add them on the Zone tab (up to 64 channels per zone). Check the channels in the CPS before writing to the radio." })
     ]);
   }
-  function buildWriteCard() {
-    ui.writeSteps = make("ol", { className: "hh-steps hh-write-steps" }, WRITE_STEPS.map(step => make("li", { text: step.text })));
-    ui.writeTemplate = make("p");
-    ui.writeProgress = document.createElement("progress");
-    ui.writeProgress.hidden = true;
-    ui.writeProgress.setAttribute("aria-label", "Write progress");
-    ui.writeMessage = make("p", { "aria-live": "polite" });
-    ui.writeError = make("p", { className: "hh-error", role: "alert", hidden: true });
-    ui.writeResult = make("div", { className: "hh-write-result", hidden: true });
-    ui.writeCard = make("section", { className: "card", hidden: true }, [
-      make("h2", { text: "Write to radio" }),
-      ui.writeTemplate,
-      ui.writeSteps,
-      ui.writeProgress,
-      ui.writeMessage,
-      ui.writeError,
-      ui.writeResult
-    ]);
-    return ui.writeCard;
-  }
 
-  // The channel form: every field of encode_channel, with the ones the chosen modes use shown.
-
-  function formField(label, control, id) {
+  function formField(label, control, id, hint) {
     control.id = id;
-    return make("div", { className: "hh-field" }, [make("label", { for: id, text: label }), control]);
+    const field = make("div", { className: "hh-field" }, [make("label", { for: id, text: label }), control]);
+    if (hint) {
+      control.setAttribute("aria-describedby", id + "-hint");
+      field.append(make("p", { className: "muted", id: id + "-hint", text: hint }));
+    }
+    return field;
   }
   function checkField(label, control, id) {
     control.id = id;
     return make("div", { className: "hh-field" }, [make("label", { className: "hh-check", for: id }, [control, label])]);
   }
+  // The UV-82 channel form: every field of encode_channel, with the ones the chosen modes use shown.
   function buildChannelForm() {
     const toneOptions = TONES.map(tone => [tone, tone + " Hz"]);
     const codeOptions = DTCS_CODES.map(code => [String(code), String(code).padStart(3, "0")]);
@@ -605,6 +690,159 @@
     ui.channelForm.addEventListener("submit", saveChannel);
     return ui.channelForm;
   }
+  // The DM-32UV template editor.
+  function buildDmEditor() {
+    ui.dmTitle = make("h2", { text: "Template" });
+    ui.dmSource = make("p");
+    ui.dmRoom = make("p", { "aria-live": "polite" });
+    ui.dmAddChannel = button("Add channel", () => openDmForm(null));
+    ui.dmWriteButton = button("Write to radio", startWrite);
+    ui.dmWriteLine = make("span", { className: "muted hh-write-line", text: WRITE_DM32_ONLY, hidden: true });
+    ui.dmEditStatus = make("p", { className: "status", role: "status" });
+    ui.dmRulesSlot = make("div");
+    ui.dmChannelsBody = make("tbody");
+    ui.dmZones = make("div");
+    ui.dmEditor = make("section", { className: "card", hidden: true }, [
+      ui.dmTitle,
+      ui.dmSource,
+      ui.dmRoom,
+      make("p", { className: "muted", text: "Before writing, connect the radio as for Read from radio: cable plugged in, radio on." }),
+      make("div", { className: "actions" }, [ui.dmAddChannel, ui.dmWriteButton, ui.dmWriteLine, button("Close", closeTemplate)]),
+      ui.dmEditStatus,
+      buildImportSection(),
+      ui.dmRulesSlot,
+      buildDmForm(),
+      make("h3", { text: "Channels" }),
+      tableWrap("hh-channels hh-dm-template-channels", DM32_TEMPLATE_COLUMNS, ui.dmChannelsBody),
+      ui.dmZones
+    ]);
+    return ui.dmEditor;
+  }
+  function buildImportSection() {
+    ui.importSelect = make("select", { id: "hh-import-from" });
+    ui.importControls = make("div", {}, [
+      make("label", { for: "hh-import-from", text: "UV-82 template" }),
+      ui.importSelect,
+      make("div", { className: "actions" }, [button("Add channels", importChannels)])
+    ]);
+    ui.importEmpty = make("p", { text: "Make a UV-82 template first to add its channels here.", hidden: true });
+    ui.importStatus = make("p", { className: "status", role: "status" });
+    ui.importResult = make("div", { className: "hh-dm32-result", "aria-live": "polite", hidden: true });
+    return make("div", { className: "hh-rules-section" }, [
+      make("h3", { text: "Add channels from a UV-82 template" }),
+      ui.importControls,
+      ui.importEmpty,
+      ui.importStatus,
+      ui.importResult
+    ]);
+  }
+  // The DM-32UV channel form: the fields of check_fields, plus the zone when adding.
+  function buildDmForm() {
+    const d = ui.dmForm = {
+      number: make("input", { type: "text", readonly: "readonly" }),
+      name: make("input", { type: "text", maxlength: "15", autocomplete: "off", spellcheck: "false" }),
+      rx: make("input", { type: "text", inputmode: "decimal", maxlength: "11", autocomplete: "off", placeholder: "146.520" }),
+      tx: make("input", { type: "text", inputmode: "decimal", maxlength: "11", autocomplete: "off", placeholder: "146.520" }),
+      receiveOnly: make("input", { type: "checkbox" }),
+      scan: make("input", { type: "checkbox" }),
+      power: selectOf([["Low", "Low"], ["Medium", "Medium"], ["High", "High"]]),
+      bandwidth: selectOf([["12.5 kHz", "12.5 kHz"], ["25 kHz", "25 kHz"]]),
+      rxTone: selectOf(DM32_TONES),
+      txTone: selectOf(DM32_TONES),
+      zone: make("select")
+    };
+    ui.dmZoneField = formField("Zone", d.zone, "hh-dm-zone");
+    ui.dmFormTitle = make("h3", { text: "Add channel" });
+    ui.dmFormError = make("p", { className: "hh-error", role: "alert", hidden: true });
+    ui.dmFormSave = make("button", { className: "button", type: "submit", text: "Save channel" });
+    ui.dmChannelForm = make("form", { className: "hh-channel-form", hidden: true }, [
+      ui.dmFormTitle,
+      make("div", { className: "hh-fields" }, [
+        formField("Number", d.number, "hh-dm-number"),
+        formField("Name", d.name, "hh-dm-name"),
+        formField("Receive (MHz)", d.rx, "hh-dm-rx"),
+        formField("Transmit (MHz)", d.tx, "hh-dm-tx", "Leave empty to transmit on the receive frequency."),
+        checkField("Receive only", d.receiveOnly, "hh-dm-receive-only"),
+        checkField("Scan", d.scan, "hh-dm-scan"),
+        formField("Power", d.power, "hh-dm-power"),
+        formField("Width", d.bandwidth, "hh-dm-width"),
+        formField("Receive tone", d.rxTone, "hh-dm-rx-tone"),
+        formField("Transmit tone", d.txTone, "hh-dm-tx-tone"),
+        ui.dmZoneField
+      ]),
+      ui.dmFormError,
+      make("div", { className: "actions" }, [ui.dmFormSave, button("Cancel", closeDmForm)])
+    ]);
+    ui.dmChannelForm.addEventListener("submit", saveDmChannel);
+    return ui.dmChannelForm;
+  }
+
+  // ---- Layout: which section, view and panel are shown
+
+  function renderLayout() {
+    if (!ui.sections) return;
+    if (noticeShown) {
+      ui.sections.forEach(node => { node.hidden = true; });
+      return;
+    }
+    ui.radioCard.hidden = ui.sectionBar.hidden = false;
+    ui.jobPanel.hidden = !jobPanelVisible();
+    ui.readSection.hidden = section !== "read";
+    ui.backupsSection.hidden = section !== "backups";
+    ui.templatesSection.hidden = section !== "templates";
+    const viewing = backupViewOpen();
+    ui.backupsList.hidden = viewing;
+    ui.backupView.hidden = !viewing;
+    ui.channelsCard.hidden = !shownBackupId;
+    ui.settingsCard.hidden = !settingsBackupId;
+    ui.dmCard.hidden = !dmViewBackupId;
+    const dm = !!openView && viewRadio(openView) === "dm32";
+    ui.templatesList.hidden = !!openView;
+    ui.templateEditor.hidden = !openView;
+    ui.templateCard.hidden = !openView || dm;
+    ui.dmEditor.hidden = !dm;
+    renderSectionButtons();
+  }
+  function sectionLabel(id) {
+    const radio = currentRadio();
+    if (id === "backups") return "Backups (" + countText(backups.filter(item => backupRadio(item) === radio).length) + ")";
+    if (id === "templates") return "Templates (" + countText(templates.filter(item => templateRadio(item) === radio).length) + ")";
+    return "Read";
+  }
+  function renderSectionButtons() {
+    if (!ui.sectionButtons) return;
+    for (const id of SECTIONS) {
+      ui.sectionButtons[id].textContent = sectionLabel(id);
+      ui.sectionButtons[id].setAttribute("aria-pressed", String(section === id));
+    }
+  }
+  function chooseSection(id) {
+    section = id;
+    renderLayout();
+  }
+  function setCableOpen(open) {
+    cableOpen = !!open;
+    ui.cableDetails.hidden = !cableOpen;
+    ui.cableToggle.setAttribute("aria-expanded", String(cableOpen));
+  }
+  function showNotice(text) {
+    ui.notice.textContent = text;
+    ui.notice.hidden = false;
+    ui.pageError.hidden = true;
+    noticeShown = true;
+    renderLayout();
+  }
+  function hideNotice() {
+    ui.notice.hidden = true;
+    noticeShown = false;
+    renderLayout();
+  }
+  function setPageError(text) {
+    ui.pageError.textContent = text;
+    ui.pageError.hidden = !text;
+  }
+
+  // ---- Requests
 
   async function request(path, body, options) {
     let response;
@@ -630,25 +868,6 @@
     }
     return data;
   }
-  function showNotice(text) {
-    ui.notice.textContent = text;
-    ui.notice.hidden = false;
-    ui.pageError.hidden = true;
-    ui.sections.forEach(section => { section.hidden = true; });
-  }
-  function hideNotice() {
-    ui.notice.hidden = true;
-    ui.sections.forEach(section => {
-      section.hidden = (section === ui.channelsCard && !shownBackupId) || (section === ui.settingsCard && !settingsBackupId) ||
-        (section === ui.templateCard && !openView) || (section === ui.writeCard && !writeShown) ||
-        (section === ui.dmCard && !dmViewBackupId);
-    });
-  }
-  function setPageError(text) {
-    ui.pageError.textContent = text;
-    ui.pageError.hidden = !text;
-  }
-
   async function loadAll() {
     const sequence = ++statusSeq;
     try {
@@ -665,7 +884,8 @@
     }
   }
 
-  // Cable: refresh the status every few seconds while the tab is shown and no job runs,
+  // ---- Status and cable
+  // The status refreshes every few seconds while the tab is shown and no job runs,
   // so plugging and unplugging show up by themselves.
 
   function scheduleRefresh() {
@@ -719,22 +939,28 @@
   }
   function renderStatus(data, force) {
     const previousJob = JSON.stringify(status?.job || null);
+    const previousRadio = status ? currentRadio() : "";
     status = data || {};
-    const devices = deviceList();
-    ui.radio.textContent = "Radio: " + radioLabel();
-    if (status.device === "simulated") ui.device.textContent = "Using: simulated radio";
-    else if (status.device) {
-      const using = devices.find(device => deviceMatches(device, status.device));
-      ui.device.textContent = "Using: " + (using?.label || status.device) + (using?.in_use ? ". " + inUseText(using.in_use) + "." : "");
-    } else if (settingValue() === "auto" && status.auto_problem) ui.device.textContent = status.auto_problem;
-    else ui.device.textContent = "No programming cable found.";
+    ui.device.textContent = cableText(deviceList());
     ui.simulated.hidden = !status.simulate;
+    // The cable details start shown only when no cable is usable.
+    if (cableOpen === null) setCableOpen(!status.device && !status.simulate);
     if (document.activeElement !== ui.port && !portEdited) ui.port.value = settingValue();
+    if (previousRadio && previousRadio !== currentRadio()) radioChanged();
     renderRadioArea();
-    renderDevices(devices);
-    // A refresh leaves the job area alone unless the job changed, so a download error stays readable.
+    renderDevices(deviceList());
+    // A refresh leaves the job panel alone unless the job changed, so an error stays readable.
     if (force || JSON.stringify(status.job || null) !== previousJob) renderJob(status.job || null);
     else scheduleRefresh();
+  }
+  function cableText(devices) {
+    if (status.device === "simulated") return "Cable: Simulated radio";
+    if (status.device) {
+      const using = devices.find(device => deviceMatches(device, status.device));
+      return "Cable: " + (using?.label || status.device) + (using?.in_use ? ". " + inUseText(using.in_use) + "." : "");
+    }
+    if (settingValue() === "auto" && status.auto_problem) return String(status.auto_problem);
+    return "No programming cable found.";
   }
   function renderDevices(devices) {
     const setting = settingValue();
@@ -742,30 +968,26 @@
     const key = JSON.stringify([setting, saving, devices, status?.auto_device || null, status?.auto_problem || null]);
     if (key === devicesKey) return;
     devicesKey = key;
-    ui.devices.replaceChildren();
-    for (const device of devices) {
-      const selected = deviceMatches(device, setting);
-      const label = String(device.label || device.path);
-      const text = make("div", { className: "hh-device-text" }, [
-        make("strong", { text: label }),
-        make("span", { className: "muted", text: kindText(device.kind) })
-      ]);
-      if (device.by_id) text.append(make("span", { className: "muted", text: String(device.by_id) }));
-      if (device.in_use) text.append(make("span", { className: "hh-error", text: inUseText(device.in_use) }));
-      const row = make("li", {}, [text]);
-      if (selected) row.append(make("span", { className: "hh-selected", text: "Selected" }));
-      const use = make("button", {
-        className: "button", type: "button", text: "Use this", "aria-label": "Use " + label,
-        hidden: !!device.in_use, disabled: saving || selected
-      });
-      use.addEventListener("click", () => saveSetting(String(device.by_id || device.path), ui.devicesStatus));
-      row.append(use);
-      ui.devices.append(row);
-    }
+    ui.devices.replaceChildren(...devices.map(device => deviceRow(device, deviceMatches(device, setting))));
     if (!devices.length) ui.devices.append(make("li", {}, [make("span", { className: "hh-device-text", text: "No USB serial devices found." })]));
-    const isAuto = setting === "auto";
-    const automatic = make("button", { className: "button", type: "button", text: "Automatic", disabled: saving || isAuto });
-    automatic.addEventListener("click", () => saveSetting("auto", ui.devicesStatus));
+    ui.autoList.replaceChildren(automaticRow(devices, setting === "auto"));
+  }
+  function deviceRow(device, selected) {
+    const label = String(device.label || device.path);
+    const text = make("div", { className: "hh-device-text" }, [
+      make("strong", { text: label }),
+      make("span", { className: "muted", text: kindText(device.kind) })
+    ]);
+    if (device.by_id) text.append(make("span", { className: "muted", text: String(device.by_id) }));
+    if (device.in_use) text.append(make("span", { className: "hh-error", text: inUseText(device.in_use) }));
+    const row = make("li", {}, [text]);
+    if (selected) row.append(make("span", { className: "hh-selected", text: "Selected" }));
+    row.append(button("Use this", () => saveSetting(String(device.by_id || device.path), ui.devicesStatus), {
+      "aria-label": "Use " + label, hidden: !!device.in_use, disabled: saving || selected
+    }));
+    return row;
+  }
+  function automaticRow(devices, isAuto) {
     const pick = status?.auto_device ? devices.find(device => deviceMatches(device, status.auto_device)) : null;
     const row = make("li", {}, [
       make("div", { className: "hh-device-text" }, [
@@ -775,61 +997,9 @@
       ])
     ]);
     if (isAuto) row.append(make("span", { className: "hh-selected", text: "Selected" }));
-    row.append(automatic);
-    ui.autoList.replaceChildren(row);
-  }
-
-  // Radio: the buttons, the DM-32 note, the steps for the chosen radio and the Write to radio button.
-
-  function renderRadioArea() {
-    renderRadios();
-    renderSteps();
-    ui.radioNote.hidden = currentRadio() !== "dm32";
-    setJobButtons();
-  }
-  function renderRadios() {
-    const radios = radioList();
-    const current = currentRadio();
-    // Rebuild only when something changed, so a refresh does not take the keyboard focus away.
-    const key = JSON.stringify([radios, current, radioSaving]);
-    if (key === radiosKey) return;
-    radiosKey = key;
-    ui.radioList.replaceChildren(...radios.map(radio => radioRow(radio, String(radio.id) === current)));
-  }
-  function radioRow(radio, selected) {
-    const label = String(radio.label || radio.id);
-    const row = make("li", {}, [button(label, () => saveRadio(String(radio.id)), { "aria-label": "Use the " + label, disabled: radioSaving || selected })]);
-    if (selected) row.append(make("span", { className: "hh-selected", text: "Selected" }));
+    row.append(button("Automatic", () => saveSetting("auto", ui.devicesStatus), { disabled: saving || isAuto }));
     return row;
   }
-  function renderSteps() {
-    const steps = currentRadio() === "dm32" ? DM32_STEPS : STEPS;
-    const key = steps.join("\n");
-    if (key === stepsKey) return;
-    stepsKey = key;
-    ui.steps.replaceChildren(...steps.map(text => make("li", { text })));
-  }
-  async function saveRadio(id) {
-    if (radioSaving) return;
-    radioSaving = true;
-    ui.radioStatus.textContent = "Saving…";
-    renderRadios();
-    // A status refresh already on its way would show the old setting; drop it.
-    const sequence = ++statusSeq;
-    try {
-      const data = await request("/api/handheld/settings", { radio: id });
-      if (sequence === statusSeq) renderStatus(data, false);
-      else if (status) status.radio = data.radio || id;
-      ui.radioStatus.textContent = "Saved.";
-    } catch (error) {
-      ui.radioStatus.textContent = error.access ? "" : error.message;
-    } finally {
-      radioSaving = false;
-      renderRadioArea();
-      if (sequence === statusSeq) scheduleRefresh();
-    }
-  }
-
   function savePort(event) {
     event.preventDefault();
     saveSetting(ui.port.value.trim() || "auto", ui.portStatus);
@@ -860,34 +1030,97 @@
     }
   }
 
-  // Download job
+  // ---- Radio: the buttons, the steps for the chosen radio and which buttons may write
+
+  function renderRadioArea() {
+    renderRadios();
+    renderSteps();
+    setJobButtons();
+  }
+  function renderRadios() {
+    const radios = radioList();
+    const current = currentRadio();
+    // Rebuild only when something changed, so a refresh does not take the keyboard focus away.
+    const key = JSON.stringify([radios, current, radioSaving]);
+    if (key === radiosKey) return;
+    radiosKey = key;
+    ui.radioList.replaceChildren(...radios.map(radio => radioRow(radio, String(radio.id) === current)));
+  }
+  function radioRow(radio, selected) {
+    const label = String(radio.label || radio.id);
+    const row = make("li", {}, [button(label, () => saveRadio(String(radio.id)), { "aria-label": "Use the " + label, disabled: radioSaving || selected })]);
+    if (selected) row.append(make("span", { className: "hh-selected", text: "Selected" }));
+    return row;
+  }
+  function renderSteps() {
+    const steps = currentRadio() === "dm32" ? DM32_STEPS : STEPS;
+    const key = steps.join("\n");
+    if (key === stepsKey) return;
+    stepsKey = key;
+    ui.steps.replaceChildren(...steps.map(text => make("li", { text })));
+  }
+  // Another radio keeps the section but closes any open backup or template.
+  function radioChanged() {
+    closeBackupView();
+    closeTemplate();
+    renderBackups();
+    renderTemplates();
+  }
+  async function saveRadio(id) {
+    if (radioSaving) return;
+    radioSaving = true;
+    ui.radioStatus.textContent = "Saving…";
+    renderRadios();
+    // A status refresh already on its way would show the old setting; drop it.
+    const sequence = ++statusSeq;
+    try {
+      const data = await request("/api/handheld/settings", { radio: id });
+      if (sequence === statusSeq) renderStatus(data, false);
+      else if (status && status.radio !== (data.radio || id)) {
+        status.radio = data.radio || id;
+        radioChanged();
+      }
+      ui.radioStatus.textContent = "Saved.";
+    } catch (error) {
+      ui.radioStatus.textContent = error.access ? "" : error.message;
+    } finally {
+      radioSaving = false;
+      renderRadioArea();
+      if (sequence === statusSeq) scheduleRefresh();
+    }
+  }
+
+  // ---- Jobs: one runs at a time (a read, a write or a restore), followed with the same 1-second poll
 
   function jobRunning(job) {
     return !!job && job.state === "running";
   }
   function isWriteJob(job) {
-    return !!job && job.kind === "write";
+    return !!job && (job.kind === "write" || job.kind === "restore");
+  }
+  function jobPanelVisible() {
+    const job = status?.job;
+    return !!job && (jobRunning(job) || String(job.id || "") !== dismissedJobId);
   }
   function setJobButtons() {
+    if (!ui.readButton) return;
     const busy = jobRunning(status?.job) || starting;
-    // Only the UV-82 can be written to.
-    const canWrite = currentRadio() === "uv82";
+    const radio = currentRadio();
     ui.readButton.disabled = busy;
-    ui.writeButton.disabled = busy || !openView || !canWrite;
-    ui.writeRadioLine.hidden = canWrite;
+    ui.writeButton.disabled = busy || !openView || radio !== "uv82";
+    ui.writeRadioLine.hidden = radio === "uv82";
+    ui.dmWriteButton.disabled = busy || !openView || radio !== "dm32";
+    ui.dmWriteLine.hidden = radio === "dm32";
+    // Restoring works only with the DM-32UV chosen.
+    ui.root.querySelectorAll("[data-hh-restore]").forEach(node => { node.disabled = busy || radio !== "dm32"; });
   }
-  // One job runs at a time, a read or a write; both are followed with the same 1-second poll.
   function renderJob(job) {
     const running = jobRunning(job);
     if (status) status.job = job;
     setJobButtons();
-    if (isWriteJob(job)) {
-      renderReadArea(null);
-      if (running) ui.jobMessage.textContent = "A write to the radio is running. Reading waits until it finishes.";
-      renderWriteJob(job);
-    } else {
-      renderReadArea(job);
-    }
+    if (job) renderJobPanel(job);
+    renderReadResult();
+    renderLayout();
     if (running) {
       stopRefresh();
       watchJobId = String(job.id || "");
@@ -896,50 +1129,93 @@
     }
     stopPoll();
     scheduleRefresh();
-    // Follow up only on a job this page watched, once.
+    // Follow up only on a job this page watched, once: its backups are new.
     if (job && watchJobId && String(job.id || "") === watchJobId) {
       watchJobId = "";
-      if (isWriteJob(job)) loadBackups();
-      else if (job.state === "done") finishDownload(job);
+      loadBackups();
     }
   }
-  function renderReadArea(job) {
+  function jobTemplateName(job) {
+    const id = String(job.template_id || "");
+    const template = templates.find(item => String(item.id) === id) || (isOpen(id) ? openView.template : null);
+    return template ? String(template.name || "") : writeTemplateName;
+  }
+  function jobTitle(job) {
+    if (job.title) return String(job.title);
+    if (job.kind === "restore") return "Restoring backup " + String(job.restore_backup_id || "");
+    if (job.kind === "write") return "Writing " + jobTemplateName(job);
+    return "Reading the radio";
+  }
+  function stageLabel(job) {
+    if (job.stage === "before") return "Reading the radio before writing";
+    if (job.stage === "write") return "Writing to the radio";
+    if (job.stage === "check") return "Checking the radio";
+    return isWriteJob(job) ? "Write progress" : "Download progress";
+  }
+  // Earlier steps are Done, the running one is Now; when the job is done every step is Done.
+  function stepState(job, index) {
+    if (job.state === "done") return "Done";
+    const current = JOB_STEPS.findIndex(([stage]) => stage === job.stage);
+    if (current < 0) return "";
+    if (index < current) return "Done";
+    return index === current && jobRunning(job) ? "Now" : "";
+  }
+  function renderJobPanel(job) {
     const running = jobRunning(job);
-    ui.progress.hidden = !running;
-    ui.jobError.hidden = true;
+    const writes = isWriteJob(job);
+    ui.jobTitle.textContent = jobTitle(job);
+    ui.jobSteps.hidden = !writes;
+    ui.jobStepItems.forEach((step, index) => {
+      const state = writes ? stepState(job, index) : "";
+      step.state.textContent = state;
+      if (state === "Now") step.item.setAttribute("aria-current", "step");
+      else step.item.removeAttribute("aria-current");
+    });
+    ui.jobProgress.hidden = !running;
     if (running) {
-      const total = Number(job.total) || 98;
-      ui.progress.max = total;
-      ui.progress.value = Math.min(Number(job.done) || 0, total);
-      ui.jobMessage.textContent = job.message || "Reading from the radio…";
-      return;
-    }
-    if (!job) {
-      ui.jobMessage.textContent = "";
-      return;
+      const total = Number(job.total) || 1;
+      ui.jobProgress.max = total;
+      ui.jobProgress.value = Math.min(Number(job.done) || 0, total);
+      ui.jobProgress.setAttribute("aria-label", stageLabel(job));
     }
     const failed = job.state === "failed";
-    ui.jobMessage.textContent = failed ? "The last download failed." : job.message || "Download finished.";
-    ui.jobError.textContent = failed ? job.error || "The download failed." : "";
+    ui.jobMessage.textContent = failed ? "" : String(job.message || (running ? "Working…" : ""));
+    ui.jobError.textContent = failed ? String(job.error || (writes ? "The write failed." : "The download failed.")) : "";
     ui.jobError.hidden = !failed;
-  }
-  async function finishDownload(job) {
-    await loadBackups();
-    if (!job.backup_id || !active) return;
-    const id = String(job.backup_id);
-    // The backup list knows which radio the backup came from; a failed list load falls back to the setting.
-    const backup = backups.find(item => String(item.id) === id);
-    if ((backup ? backupRadio(backup) : currentRadio()) === "dm32") {
-      showDmView(id);
-      return;
+    ui.jobBackups.hidden = !writes || running;
+    if (writes && !running) {
+      ui.jobBackups.replaceChildren(
+        jobBackupLine("Backup before writing:", job.before_backup_id),
+        jobBackupLine("Backup after writing:", job.after_backup_id)
+      );
     }
-    // The new backup's channels, then its settings below them.
-    showChannels(id);
-    showSettings(id, false);
+    ui.jobDismiss.hidden = running;
+  }
+  function jobBackupLine(label, id) {
+    if (!id) return make("p", { text: label + " none" });
+    const when = backupDate(id);
+    return make("p", {}, [
+      label + " " + when,
+      button("Show backup", () => openBackup(String(id)), { "aria-label": "Show the backup from " + when })
+    ]);
+  }
+  function dismissJob() {
+    const job = status?.job;
+    if (!job || jobRunning(job)) return;
+    dismissedJobId = String(job.id || "");
+    renderLayout();
+  }
+  // After a read: "Saved a backup with <n> channels." and a Show backup button.
+  function renderReadResult() {
+    const job = status?.job;
+    const id = job && !isWriteJob(job) && job.state === "done" && job.backup_id ? String(job.backup_id) : "";
+    const backup = id ? findBackup(id) : null;
+    readResultId = backup ? id : "";
+    ui.readResult.hidden = !backup;
+    if (backup) ui.readResultText.textContent = "Saved a backup with " + plural(Number(backup.channel_count) || 0, "channel", "channels") + ".";
   }
   function schedulePoll() {
-    clearTimeout(pollTimer);
-    pollTimer = null;
+    stopPoll();
     if (active && !polling) pollTimer = setTimeout(pollJob, POLL_MS);
   }
   function stopPoll() {
@@ -963,134 +1239,179 @@
       }
     }
   }
-  async function startDownload() {
+  // Starts a read, write or restore; a refused start shows its sentence in statusNode.
+  async function startJob(path, body, statusNode, startText) {
     if (starting || jobRunning(status?.job)) return;
     starting = true;
     // A status refresh on its way could show the old job and stop the job poll; drop it.
     ++statusSeq;
     stopRefresh();
     setJobButtons();
-    ui.jobError.hidden = true;
-    ui.jobMessage.textContent = "Starting the download…";
+    statusNode.textContent = startText;
     try {
-      const data = await request("/api/handheld/download", {});
+      const data = await request(path, body);
       starting = false;
-      if (status) status.job = data.job || null;
-      if (data.job) watchJobId = String(data.job.id || "");
-      renderJob(data.job || null);
+      statusNode.textContent = "";
+      const job = data.job || null;
+      if (job) watchJobId = String(job.id || "");
+      renderJob(job);
+      if (active && job) ui.jobPanel.scrollIntoView({ block: "nearest" });
     } catch (error) {
       starting = false;
       setJobButtons();
-      ui.jobMessage.textContent = "";
       scheduleRefresh();
-      if (!error.access) {
-        ui.jobError.textContent = error.message;
-        ui.jobError.hidden = false;
-      }
-      // Another download may already be running; follow it.
+      statusNode.textContent = error.access ? "" : error.message;
+      // Another job may already be running; follow it.
       if (error.status === 409 && active) pollJob();
     }
   }
+  function startDownload() {
+    startJob("/api/handheld/download", {}, ui.readStatus, "Starting the download…");
+  }
 
-  // Backups
+  // ---- Backups
 
   async function loadBackups() {
     const sequence = ++backupsSeq;
     try {
       const data = await request("/api/handheld/backups");
       if (sequence !== backupsSeq) return;
-      backups = Array.isArray(data.backups) ? data.backups.filter(item => item && item.id) : [];
+      backups = listOf(data.backups).filter(item => item.id);
       ui.backupsStatus.textContent = "";
       renderBackups();
-      // The write result names its backups by date, which comes from this list.
-      if (isWriteJob(status?.job) && writeShown) renderWriteJob(status.job);
+      renderReadResult();
+      // The job panel names its backups by date, which comes from this list.
+      if (status?.job) renderJobPanel(status.job);
     } catch (error) {
       if (sequence === backupsSeq && !error.access) ui.backupsStatus.textContent = error.message;
     }
   }
+  // Only the selected radio's backups; a line says how many other radios' backups are hidden.
   function renderBackups() {
-    ui.backupsBody.replaceChildren();
-    for (const backup of backups) {
+    const radio = currentRadio();
+    const mine = backups.filter(backup => backupRadio(backup) === radio);
+    const others = backups.length - mine.length;
+    ui.backupsBody.replaceChildren(...mine.map(backupRow));
+    if (!mine.length) {
       const row = make("tr");
-      const date = cell(row, dateText(backup.created), "hh-nowrap");
-      if (backup.complete === false) date.append(make("span", { className: "muted", text: "Partial backup" }));
-      if (backup.note) date.append(make("span", { className: "muted", text: String(backup.note) }));
-      const dm32 = backupRadio(backup) === "dm32";
-      cell(row, backupLabel(backup), "hh-nowrap");
-      const firmware = cell(row, backup.firmware || "(none)");
-      if (backup.known_model === false) {
-        firmware.append(make("span", { className: "muted", text: dm32 ? "Not a tested DM-32UV firmware" : "Not a known UV-82 version" }));
-      }
-      cell(row, Number(backup.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
-      row.append(make("td", {}, dm32 ? dm32BackupButtons(backup) : uv82BackupButtons(backup)));
+      cell(row, "No backups for this radio yet.").colSpan = 4;
       ui.backupsBody.append(row);
     }
-    if (!backups.length) {
-      const row = make("tr");
-      cell(row, "No backups yet. Read from the radio to make one.").colSpan = 5;
-      ui.backupsBody.append(row);
+    ui.backupsHidden.textContent = others === 1 ? "1 backup from another radio is hidden. Choose that radio above to see it."
+      : countText(others) + " backups from other radios are hidden. Choose that radio above to see them.";
+    ui.backupsHidden.hidden = !others;
+    renderSectionButtons();
+    setJobButtons();
+  }
+  function backupRow(backup) {
+    const dm32 = backupRadio(backup) === "dm32";
+    const row = make("tr");
+    const date = cell(row, dateText(backup.created), "hh-nowrap");
+    if (backup.note) date.append(make("span", { className: "muted", text: String(backup.note) }));
+    if (backup.complete === false) date.append(make("span", { className: "muted", text: "Partial backup" }));
+    const firmware = cell(row, backup.firmware || "(none)");
+    if (backup.known_model === false) {
+      firmware.append(make("span", { className: "muted", text: dm32 ? "Not a tested DM-32UV firmware" : "Not a known UV-82 version" }));
     }
+    cell(row, Number(backup.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
+    row.append(make("td", {}, dm32 ? dm32BackupButtons(backup) : uv82BackupButtons(backup)));
+    return row;
   }
   function uv82BackupButtons(backup) {
     const when = dateText(backup.created);
+    const id = String(backup.id);
     const remove = button("Delete", () => deleteBackup(backup, remove), { "aria-label": "Delete backup from " + when });
     return [
-      button("Show channels", () => showChannels(String(backup.id)), { "aria-label": "Show channels from " + when }),
-      button("Show settings", () => showSettings(String(backup.id), true), { "aria-label": "Show settings from " + when }),
-      button("Make template", () => templateFromBackup(backup), { "aria-label": "Make a template from the backup from " + when }),
+      button("Show channels", () => { closeBackupView(); showChannels(id); }, { "aria-label": "Show channels from " + when }),
+      button("Show settings", () => { closeBackupView(); showSettings(id); }, { "aria-label": "Show settings from " + when }),
+      button("Make template", () => templateFromBackup(backup, ui.backupsStatus), { "aria-label": "Make a template from the backup from " + when }),
       remove
     ];
   }
-  // A DM-32UV backup can only be looked at and deleted.
   function dm32BackupButtons(backup) {
     const when = dateText(backup.created);
     const remove = button("Delete", () => deleteBackup(backup, remove), { "aria-label": "Delete backup from " + when });
     return [
-      button("Show DM-32 backup", () => showDmView(String(backup.id)), { "aria-label": "Show the DM-32 backup from " + when }),
+      button("Show DM-32 backup", () => { closeBackupView(); showDmView(String(backup.id)); }, { "aria-label": "Show the DM-32 backup from " + when }),
+      button("Make template", () => templateFromBackup(backup, ui.backupsStatus), { "aria-label": "Make a template from the backup from " + when }),
+      button("Restore to radio", () => restoreBackup(backup, ui.backupsStatus), {
+        "aria-label": "Restore the backup from " + when + " to the radio", "data-hh-restore": "1",
+        disabled: currentRadio() !== "dm32" || jobRunning(status?.job) || starting
+      }),
       remove
     ];
   }
-  async function deleteBackup(backup, button) {
+  async function deleteBackup(backup, node) {
     const when = dateText(backup.created);
     if (!window.confirm("Delete the backup from " + when + "? The radio is not changed.")) return;
-    button.disabled = true;
+    node.disabled = true;
     ui.backupsStatus.textContent = "Deleting…";
     try {
       await request("/api/handheld/backups/delete", { id: backup.id });
       ui.backupsStatus.textContent = "Deleted the backup from " + when + ".";
-      if (shownBackupId === String(backup.id)) hideChannels();
-      if (settingsBackupId === String(backup.id)) hideSettings();
-      if (dmViewBackupId === String(backup.id)) hideDmView();
+      const id = String(backup.id);
+      if (shownBackupId === id || settingsBackupId === id || dmViewBackupId === id) closeBackupView();
       backups = backups.filter(item => item.id !== backup.id);
       renderBackups();
       await loadBackups();
     } catch (error) {
-      button.disabled = false;
+      node.disabled = false;
       if (!error.access) ui.backupsStatus.textContent = error.message;
       if (error.status === 404) loadBackups();
     }
   }
+  function restoreBackup(backup, statusNode) {
+    if (currentRadio() !== "dm32" || starting || jobRunning(status?.job)) return;
+    const when = dateText(backup.created);
+    if (!window.confirm("Restore the backup from " + when + " to the DM-32UV? This puts the radio's channels and zones back the way they were in this backup. PipBoy-Cache backs up the radio first and checks the result by reading it back.")) return;
+    startJob("/api/handheld/backups/restore", { id: backup.id }, statusNode, "Starting the restore…");
+  }
 
-  // Channels
+  // ---- One backup's view (replaces the list until "Back to backups")
+
+  function backupViewOpen() {
+    return !!(shownBackupId || settingsBackupId || dmViewBackupId);
+  }
+  function closeBackupView() {
+    hideChannels();
+    hideSettings();
+    hideDmView();
+    renderLayout();
+  }
+  // Opens a backup in the Backups section: a DM-32UV backup's view, or a UV-82 backup's channels and settings.
+  function openBackup(id) {
+    if (!id) return;
+    const backup = findBackup(id);
+    const radio = backup ? backupRadio(backup) : status?.job?.radio === "dm32" ? "dm32" : currentRadio();
+    section = "backups";
+    closeBackupView();
+    if (radio === "dm32") showDmView(id);
+    else {
+      showChannels(id);
+      showSettings(id);
+    }
+  }
+  function scrollToBackupView() {
+    if (active) ui.backupView.scrollIntoView({ block: "nearest" });
+  }
 
   function hideChannels() {
     ++channelsSeq;
     shownBackupId = "";
     shownChannels = null;
-    ui.channelsCard.hidden = true;
     ui.channelsBody.replaceChildren();
   }
   async function showChannels(id, stay) {
     const sequence = ++channelsSeq;
     shownBackupId = id;
-    ui.channelsCard.hidden = false;
+    renderLayout();
     ui.channelsStatus.textContent = "Loading channels…";
     try {
       const data = await request("/api/handheld/backups/channels?id=" + encodeURIComponent(id));
       if (sequence !== channelsSeq) return;
       ui.channelsStatus.textContent = "";
       renderChannels(data);
-      if (active && !stay) ui.channelsCard.scrollIntoView({ block: "nearest" });
+      if (!stay) scrollToBackupView();
     } catch (error) {
       if (sequence !== channelsSeq) return;
       ui.channelsBody.replaceChildren();
@@ -1111,9 +1432,15 @@
     cell(row, channel.mode);
     cell(row, channel.scan ? "Yes" : "No");
   }
+  function rulesLine(issues) {
+    if (!issues) return "";
+    if (!issues.length) return "Rules check: every channel follows the rules for your license.";
+    return issues.length === 1 ? "Rules check: 1 channel may break the rules for your license."
+      : "Rules check: " + countText(issues.length) + " channels may break the rules for your license.";
+  }
   function renderChannels(data) {
     const backup = data.backup || {};
-    const channels = Array.isArray(data.channels) ? data.channels : [];
+    const channels = listOf(data.channels);
     const unreadable = Array.isArray(data.unreadable) ? data.unreadable : [];
     ui.channelsTitle.textContent = "Channels in the backup from " + dateText(backup.created);
     ui.channelsSummary.textContent = plural(channels.length, "channel", "channels") +
@@ -1122,9 +1449,7 @@
     ui.warning.hidden = !data.warning;
     shownChannels = data;
     const issues = ruleIssues(data.rules);
-    ui.channelsRules.textContent = !issues ? "" : !issues.length ? "Rules check: every channel follows the rules for your license."
-      : issues.length === 1 ? "Rules check: 1 channel may break the rules for your license."
-        : "Rules check: " + countText(issues.length) + " channels may break the rules for your license.";
+    ui.channelsRules.textContent = rulesLine(issues);
     ui.channelsRules.hidden = !issues;
     ui.channelsRulesActions.hidden = !issues || !issues.length;
     ui.unreadable.textContent = unreadable.length
@@ -1143,25 +1468,22 @@
     }
   }
 
-  // Settings (read only)
-
   function hideSettings() {
     ++settingsSeq;
     settingsBackupId = "";
-    ui.settingsCard.hidden = true;
     ui.settingsGroups.replaceChildren();
   }
-  async function showSettings(id, scroll) {
+  async function showSettings(id) {
     const sequence = ++settingsSeq;
     settingsBackupId = id;
-    ui.settingsCard.hidden = false;
+    renderLayout();
     ui.settingsStatus.textContent = "Loading settings…";
     try {
       const data = await request("/api/handheld/backups/settings?id=" + encodeURIComponent(id));
       if (sequence !== settingsSeq) return;
       ui.settingsStatus.textContent = "";
       renderSettings(data);
-      if (active && scroll) ui.settingsCard.scrollIntoView({ block: "nearest" });
+      if (!shownBackupId) scrollToBackupView();
     } catch (error) {
       if (sequence !== settingsSeq) return;
       ui.settingsGroups.replaceChildren();
@@ -1172,7 +1494,7 @@
   }
   function renderSettings(data) {
     const backup = data.backup || {};
-    const settings = Array.isArray(data.settings) ? data.settings.filter(item => item && typeof item === "object") : [];
+    const settings = listOf(data.settings);
     const complete = typeof data.complete === "boolean" ? data.complete : backup.complete;
     ui.settingsSummary.textContent = "From the backup of " + dateText(backup.created) +
       (complete === false ? " (partial backup)." : ".");
@@ -1196,34 +1518,38 @@
       }
       ui.settingsGroups.append(
         make("h3", { className: "hh-settings-group", text: group }),
-        make("table", { className: "hh-settings" }, [
-          make("thead", {}, [make("tr", {}, ["Setting", "Value"].map(text => make("th", { scope: "col", text })))]),
-          body
-        ])
+        make("table", { className: "hh-settings" }, [headRow(["Setting", "Value"]), body])
       );
     }
     if (!groups.size) ui.settingsGroups.append(make("p", { text: "This backup has no settings." }));
   }
 
-  // DM-32UV backup (read only)
+  // ---- DM-32UV backup view
 
   function hideDmView() {
     ++dmViewSeq;
     dmViewBackupId = "";
-    ui.dmCard.hidden = true;
+    dmViewBackup = null;
+    ui.dmActions.hidden = true;
+    ui.dmStatus.textContent = "";
     ui.dmBody.replaceChildren();
   }
   async function showDmView(id) {
     const sequence = ++dmViewSeq;
     dmViewBackupId = id;
-    ui.dmCard.hidden = false;
+    dmViewBackup = null;
+    ui.dmActions.hidden = true;
+    renderLayout();
     ui.dmStatus.textContent = "Loading the backup…";
     try {
       const data = await request("/api/handheld/backups/dm32?id=" + encodeURIComponent(id));
       if (sequence !== dmViewSeq) return;
       ui.dmStatus.textContent = "";
       renderDmView(data);
-      if (active) ui.dmCard.scrollIntoView({ block: "nearest" });
+      dmViewBackup = data.backup && data.backup.id ? data.backup : findBackup(id);
+      ui.dmActions.hidden = !dmViewBackup;
+      setJobButtons();
+      scrollToBackupView();
     } catch (error) {
       if (sequence !== dmViewSeq) return;
       ui.dmBody.replaceChildren();
@@ -1232,9 +1558,6 @@
       if (!error.access) ui.dmStatus.textContent = error.message;
       if (error.status === 404) loadBackups();
     }
-  }
-  function listOf(value) {
-    return Array.isArray(value) ? value.filter(item => item && typeof item === "object") : [];
   }
   function renderDmView(data) {
     const backup = data.backup || {};
@@ -1250,16 +1573,12 @@
       ...dmRadioIdsPart(listOf(data.radio_ids))
     );
   }
+  function textCell(value) {
+    return make("td", { text: value === null || value === undefined ? "" : String(value) });
+  }
   // A table that scrolls sideways in its own box; null values are empty cells.
   function dmTable(className, headers, rows) {
-    const body = make("tbody", {}, rows.map(values => make("tr", {}, values.map(value =>
-      make("td", { text: value === null || value === undefined ? "" : String(value) })))));
-    return make("div", { className: "hh-table-wrap" }, [
-      make("table", { className }, [
-        make("thead", {}, [make("tr", {}, headers.map(text => make("th", { scope: "col", text })))]),
-        body
-      ])
-    ]);
+    return tableWrap(className, headers, make("tbody", {}, rows.map(values => make("tr", {}, values.map(textCell)))));
   }
   // A heading, then the table, or the "No ..." line when there are no rows.
   function dmPart(title, emptyText, className, headers, rows) {
@@ -1308,51 +1627,51 @@
     return dmPart("Radio IDs", "No radio IDs.", "hh-dmv-small", ["Name", "ID"], ids.map(item => [item.name, item.id]));
   }
 
-  // Templates list
+  // ---- Templates list
 
-  function backupDate(id) {
-    const backup = backups.find(item => String(item.id) === String(id));
-    return backup ? dateText(backup.created) : String(id);
-  }
   async function loadTemplates() {
     const sequence = ++templatesSeq;
     try {
       const data = await request("/api/handheld/templates");
       if (sequence !== templatesSeq) return;
-      templates = Array.isArray(data.templates) ? data.templates.filter(item => item && item.id) : [];
+      templates = listOf(data.templates).filter(item => item.id);
       renderTemplates();
     } catch (error) {
       if (sequence === templatesSeq && !error.access) ui.templatesStatus.textContent = error.message;
     }
   }
+  // Only the selected radio's templates; a new empty template is always a UV-82 template.
   function renderTemplates() {
-    ui.templatesBody.replaceChildren();
-    for (const template of templates) {
-      const row = make("tr");
-      const name = cell(row, template.name);
-      if (template.source_backup) name.append(make("span", { className: "muted", text: "From the backup from " + backupDate(template.source_backup) }));
-      const warnings = Number(template.tx_warnings) || 0;
-      if (warnings) name.append(make("span", { className: "muted", text: warningCountText(warnings) }));
-      cell(row, Number(template.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
-      const issues = template.issues;
-      cell(row, typeof issues !== "number" ? "" : issues ? plural(issues, "issue", "issues") : "OK", "hh-nowrap");
-      cell(row, dateText(template.updated), "hh-nowrap");
-      const label = String(template.name || "");
-      row.append(make("td", {}, [
-        button("Open", () => openTemplate(template), { "aria-label": "Open the template " + label }),
-        button("Rename", () => renameTemplate(template), { "aria-label": "Rename the template " + label }),
-        button("Delete", () => deleteTemplate(template), { "aria-label": "Delete the template " + label })
-      ]));
-      ui.templatesBody.append(row);
-    }
-    if (!templates.length) {
+    const radio = currentRadio();
+    const mine = templates.filter(template => templateRadio(template) === radio);
+    ui.templatesLine.textContent = radio === "dm32" ? DM32_TEMPLATES_LINE : UV82_TEMPLATES_LINE;
+    ui.newTemplateActions.hidden = radio !== "uv82";
+    ui.templatesBody.replaceChildren(...mine.map(templateRow));
+    if (!mine.length) {
       const row = make("tr");
       cell(row, "No templates yet.").colSpan = 5;
       ui.templatesBody.append(row);
     }
+    renderSectionButtons();
+    if (openView && viewRadio(openView) === "dm32") renderImportChoices();
   }
-  function warningCountText(count) {
-    return count === 1 ? "1 channel transmits outside the amateur bands." : count + " channels transmit outside the amateur bands.";
+  function templateRow(template) {
+    const row = make("tr");
+    const name = cell(row, template.name);
+    if (template.source_backup) name.append(make("span", { className: "muted", text: "From the backup from " + backupDate(template.source_backup) }));
+    const warnings = Number(template.tx_warnings) || 0;
+    if (warnings) name.append(make("span", { className: "muted", text: warningCountText(warnings) }));
+    cell(row, Number(template.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
+    const issues = template.issues;
+    cell(row, typeof issues !== "number" ? "" : issues ? plural(issues, "issue", "issues") : "OK", "hh-nowrap");
+    cell(row, dateText(template.updated), "hh-nowrap");
+    const label = String(template.name || "");
+    row.append(make("td", {}, [
+      button("Open", () => openTemplate(template), { "aria-label": "Open the template " + label }),
+      button("Rename", () => renameTemplate(template), { "aria-label": "Rename the template " + label }),
+      button("Delete", () => deleteTemplate(template), { "aria-label": "Delete the template " + label })
+    ]));
+    return row;
   }
   // Runs one template request at a time; errors go to statusNode.
   async function templateAction(statusNode, work, doneText) {
@@ -1369,36 +1688,41 @@
       templateBusy = false;
     }
   }
+  // A change to the open template: shows the answer if that template is still open.
   async function postTemplate(path, body) {
     const view = await request(path, body);
-    showTemplate(view);
+    if (isOpen(body.id)) showTemplate(view);
     loadTemplates();
+    return view;
   }
   function askTemplateName(defaultName) {
     const name = window.prompt("Name for the template (up to 40 characters):", defaultName);
     return name === null ? null : name.trim();
   }
+  // Makes a template and opens it in the Templates section.
   function createTemplate(statusNode, body, doneText) {
     templateAction(statusNode, async () => {
-      await postTemplate("/api/handheld/templates/create", body);
-      ui.templateCard.scrollIntoView({ block: "nearest" });
-    }, doneText);
+      showTemplate(await request("/api/handheld/templates/create", body));
+      loadTemplates();
+      editorStatus().textContent = doneText;
+      scrollToEditor();
+    }, "");
   }
   function newEmptyTemplate() {
     const name = askTemplateName("New template");
     if (name === null) return;
     createTemplate(ui.templatesStatus, { name }, "Made the template \"" + name + "\".");
   }
-  function templateFromBackup(backup) {
+  function templateFromBackup(backup, statusNode) {
     const when = dateText(backup.created);
     const name = askTemplateName("From backup " + when);
     if (name === null) return;
-    createTemplate(ui.backupsStatus, { name, backup_id: backup.id }, "Made the template \"" + name + "\" from the backup from " + when + ".");
+    createTemplate(statusNode, { name, backup_id: backup.id }, "Made the template \"" + name + "\" from the backup from " + when + ".");
   }
   function openTemplate(template) {
     templateAction(ui.templatesStatus, async () => {
       showTemplate(await request("/api/handheld/templates/get?id=" + encodeURIComponent(template.id)));
-      ui.templateCard.scrollIntoView({ block: "nearest" });
+      scrollToEditor();
     }, "");
   }
   function renameTemplate(template) {
@@ -1421,93 +1745,78 @@
     }, "Deleted the template \"" + template.name + "\".");
   }
 
-  // The open template
+  // ---- The open template (either radio)
 
   function isOpen(id) {
     return !!openView && String(openView.template?.id) === String(id);
   }
+  function editorStatus() {
+    return openView && viewRadio(openView) === "dm32" ? ui.dmEditStatus : ui.templateStatus;
+  }
+  function scrollToEditor() {
+    if (active && openView) ui.templateEditor.scrollIntoView({ block: "nearest" });
+  }
   function showTemplate(view) {
-    if (!view || typeof view !== "object") return;
+    if (!view || typeof view !== "object" || !view.template) return;
     // A form left open for another template must not save into this one.
-    if (!isOpen(view.template?.id)) {
-      closeChannelForm();
-      resetExport();
-    }
+    if (!isOpen(view.template.id)) resetEditors();
     openView = view;
     ++templateSeq;
-    renderTemplate();
-    ui.templateCard.hidden = false;
+    section = "templates";
+    placeRules();
+    if (viewRadio(view) === "dm32") renderDmTemplate();
+    else renderTemplate();
     setJobButtons();
+    renderLayout();
   }
   function closeTemplate() {
     ++templateSeq;
     openView = null;
-    closeChannelForm();
-    resetExport();
-    ui.templateCard.hidden = true;
+    resetEditors();
     ui.templateBody.replaceChildren();
-    ui.templateStatus.textContent = "";
+    ui.dmChannelsBody.replaceChildren();
     setJobButtons();
+    renderLayout();
   }
-  // The empty locations of the open template (the API's "free" is only a count).
-  function freeLocations() {
-    const used = new Set();
-    for (const channel of (openView && Array.isArray(openView.channels)) ? openView.channels : []) used.add(Number(channel.location));
-    for (const location of (openView && Array.isArray(openView.unreadable)) ? openView.unreadable : []) used.add(Number(location));
-    const free = [];
-    for (let location = 0; location < 128; location += 1) if (!used.has(location)) free.push(location);
-    return free;
+  function resetEditors() {
+    closeChannelForm();
+    closeDmForm();
+    resetExport();
+    clearImport();
+    ui.templateStatus.textContent = ui.dmEditStatus.textContent = ui.rulesStatus.textContent = "";
+  }
+  // The rules check moves into the open editor; a DM-32UV template's issues name channel numbers.
+  function placeRules() {
+    const dm = viewRadio(openView) === "dm32";
+    (dm ? ui.dmRulesSlot : ui.uvRulesSlot).append(ui.rulesSection);
+    ui.rulesFirstHead.textContent = dm ? "Number" : "Location";
+  }
+  function issueCount(view) {
+    const ruleList = ruleIssues(view.rules);
+    return ruleList ? ruleList.length : Number(view.template?.issues) || 0;
+  }
+  function issuesConfirmLine(view) {
+    const issues = issueCount(view);
+    if (issues === 1) return "1 channel may break the rules (see Rules check).";
+    return issues > 1 ? countText(issues) + " channels may break the rules (see Rules check)." : "";
+  }
+  // Write to radio, for either radio: the service backs up, writes and reads back.
+  function startWrite() {
+    const view = openView;
+    if (!view || starting || jobRunning(status?.job)) return;
+    const dm = viewRadio(view) === "dm32";
+    if (currentRadio() !== (dm ? "dm32" : "uv82")) return;
+    if (!window.confirm(dm ? dmWriteConfirmText(view) : writeConfirmText(view))) return;
+    writeTemplateName = String(view.template?.name || "");
+    startJob("/api/handheld/templates/write", { id: view.template.id }, dm ? ui.dmEditStatus : ui.templateStatus, "Starting the write…");
   }
 
-  function templateSummary(meta, free) {
-    const warnings = Number(meta.tx_warnings) || 0;
-    return plural(Number(meta.channel_count) || 0, "channel", "channels") + ", " +
-      plural(free.length, "free location", "free locations") + ". " +
-      (meta.source_backup ? "Made from the backup from " + backupDate(meta.source_backup) + ". " : "") +
-      "Updated " + dateText(meta.updated) + "." + (warnings ? " " + warningCountText(warnings) : "");
-  }
-  function renderTemplate() {
-    const meta = openView.template || {};
-    const channels = Array.isArray(openView.channels) ? openView.channels.filter(item => item && typeof item === "object") : [];
-    const unreadable = Array.isArray(openView.unreadable) ? openView.unreadable : [];
-    const free = freeLocations();
-    ui.templateTitle.textContent = String(meta.name || "Template");
-    ui.templateSummary.textContent = templateSummary(meta, free);
-    ui.addChannel.disabled = !free.length;
-    ui.templateUnreadable.textContent = unreadable.length
-      ? "Unreadable channel locations: " + unreadable.join(", ") + ". Their stored bytes are kept and written back unchanged." : "";
-    ui.templateUnreadable.hidden = !unreadable.length;
-    renderRules();
-    ui.templateBody.replaceChildren();
-    for (const channel of channels) ui.templateBody.append(...templateRows(channel));
-    if (!channels.length) {
-      const row = make("tr");
-      cell(row, "This template has no channels. Select Add channel to add one.").colSpan = 9;
-      ui.templateBody.append(row);
-    }
-  }
-  function templateRows(channel) {
-    const location = Number(channel.location);
-    const row = make("tr");
-    channelCells(row, channel);
-    row.append(make("td", { className: "hh-row-actions" }, [
-      button("Edit", () => openChannelForm(channel), { "aria-label": "Edit channel " + location }),
-      button("Move up", () => moveChannel(location, location - 1), { "aria-label": "Move channel " + location + " up", disabled: location <= 0 }),
-      button("Move down", () => moveChannel(location, location + 1), { "aria-label": "Move channel " + location + " down", disabled: location >= 127 }),
-      button("Move to", () => moveChannelTo(location), { "aria-label": "Move channel " + location + " to another location" }),
-      button("Remove", () => removeChannel(channel), { "aria-label": "Remove channel " + location })
-    ]));
-    if (!channel.tx_warning) return [row];
-    row.className = "hh-has-warning";
-    const warning = make("tr", {}, [make("td", { className: "hh-tx-warning", colspan: "9" }, [make("span", { text: String(channel.tx_warning) })])]);
-    return [row, warning];
-  }
-  // Rules check
+  // ---- Rules check
 
   // The issues of a rules JSON, or null when there is none.
   function ruleIssues(rules) {
     if (!rules || typeof rules !== "object" || !Array.isArray(rules.issues)) return null;
-    return rules.issues.filter(item => item && typeof item === "object");
+    return listOf(rules.issues);
   }
   function issueLocations(issues) {
     return [...new Set(issues.map(issue => Number(issue.location)))];
@@ -1545,6 +1854,7 @@
     const id = openView.template.id;
     // A form left open would save the old transmit frequency back.
     closeChannelForm();
+    closeDmForm();
     templateAction(ui.rulesStatus,
       () => postTemplate("/api/handheld/templates/receive_only", { id, locations }),
       locations.length === 1 ? "Channel " + locations[0] + " is now receive only."
@@ -1595,8 +1905,107 @@
       // The new template is checked with the same license as the backup; its issues are the backup's.
       const locations = issueLocations(ruleIssues(made.rules) || ruleIssues(data.rules) || []);
       if (locations.length) await postTemplate("/api/handheld/templates/receive_only", { id: made.template.id, locations });
-      ui.templateCard.scrollIntoView({ block: "nearest" });
-    }, "Made the template \"" + name + "\" from the backup from " + when + ". Every channel that may break the rules is now receive only.");
+      ui.templateStatus.textContent = "Made the template \"" + name + "\" from the backup from " + when + ". Every channel that may break the rules is now receive only.";
+      scrollToEditor();
+    }, "");
+  }
+
+  // ---- UV-82 template editor
+
+  // The empty locations of the open template (the API's "free" is only a count).
+  function freeLocations() {
+    const used = new Set();
+    for (const channel of listOf(openView?.channels)) used.add(Number(channel.location));
+    for (const location of Array.isArray(openView?.unreadable) ? openView.unreadable : []) used.add(Number(location));
+    const free = [];
+    for (let location = 0; location < 128; location += 1) if (!used.has(location)) free.push(location);
+    return free;
+  }
+  function templateSummary(meta, free) {
+    const warnings = Number(meta.tx_warnings) || 0;
+    return plural(Number(meta.channel_count) || 0, "channel", "channels") + ", " +
+      plural(free.length, "free location", "free locations") + ". " +
+      (meta.source_backup ? "Made from the backup from " + backupDate(meta.source_backup) + ". " : "") +
+      "Updated " + dateText(meta.updated) + "." + (warnings ? " " + warningCountText(warnings) : "");
+  }
+  function renderTemplate() {
+    const meta = openView.template || {};
+    const channels = listOf(openView.channels);
+    const unreadable = Array.isArray(openView.unreadable) ? openView.unreadable : [];
+    const free = freeLocations();
+    ui.templateTitle.textContent = String(meta.name || "Template");
+    ui.templateSummary.textContent = templateSummary(meta, free);
+    ui.addChannel.disabled = !free.length;
+    ui.templateUnreadable.textContent = unreadable.length
+      ? "Unreadable channel locations: " + unreadable.join(", ") + ". Their stored bytes are kept and written back unchanged." : "";
+    ui.templateUnreadable.hidden = !unreadable.length;
+    renderRules();
+    ui.templateBody.replaceChildren();
+    for (const channel of channels) ui.templateBody.append(...templateRows(channel));
+    if (!channels.length) {
+      const row = make("tr");
+      cell(row, "This template has no channels. Select Add channel to add one.").colSpan = 9;
+      ui.templateBody.append(row);
+    }
+  }
+  function warningRow(text, columns) {
+    return make("tr", {}, [make("td", { className: "hh-tx-warning", colspan: String(columns) }, [make("span", { text: String(text) })])]);
+  }
+  function templateRows(channel) {
+    const location = Number(channel.location);
+    const row = make("tr");
+    channelCells(row, channel);
+    row.append(make("td", { className: "hh-row-actions" }, [
+      button("Edit", () => openChannelForm(channel), { "aria-label": "Edit channel " + location }),
+      button("Move up", () => moveChannel(location, location - 1), { "aria-label": "Move channel " + location + " up", disabled: location <= 0 }),
+      button("Move down", () => moveChannel(location, location + 1), { "aria-label": "Move channel " + location + " down", disabled: location >= 127 }),
+      button("Move to", () => moveChannelTo(location), { "aria-label": "Move channel " + location + " to another location" }),
+      button("Remove", () => removeChannel(channel), { "aria-label": "Remove channel " + location })
+    ]));
+    if (!channel.tx_warning) return [row];
+    row.className = "hh-has-warning";
+    return [row, warningRow(channel.tx_warning, 9)];
+  }
+  function writeConfirmText(view) {
+    const meta = view.template || {};
+    const lines = ["Write the template \"" + meta.name + "\" to the radio? This replaces all 128 channels and names on the radio. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
+    const channels = Array.isArray(view.channels) ? view.channels.length : 0;
+    if (!(Number(meta.channel_count) || channels)) lines.push("This template is empty: writing it removes every channel from the radio.");
+    const warnings = Number(meta.tx_warnings) || 0;
+    if (warnings > 0) lines.push(warningCountText(warnings));
+    const issues = issuesConfirmLine(view);
+    if (issues) lines.push(issues);
+    return lines.join("\n\n");
+  }
+  function moveChannel(from, to) {
+    if (!openView) return;
+    const id = openView.template.id;
+    const swap = !freeLocations().includes(to);
+    closeChannelForm();
+    templateAction(ui.templateStatus,
+      () => postTemplate("/api/handheld/templates/move", { id, from, to }),
+      swap ? "Swapped channel locations " + from + " and " + to + "." : "Moved channel " + from + " to " + to + ".");
+  }
+  function moveChannelTo(from) {
+    const answer = window.prompt("Move channel " + from + " to which location (0-127)? If that location has a channel, the two swap.", String(from));
+    if (answer === null) return;
+    const to = parseLocation(answer);
+    if (to === null) {
+      ui.templateStatus.textContent = LOCATION_ERROR;
+      return;
+    }
+    if (to !== from) moveChannel(from, to);
+  }
+  function removeChannel(channel) {
+    if (!openView) return;
+    const id = openView.template.id;
+    const location = Number(channel.location);
+    const name = channel.name ? " (" + channel.name + ")" : "";
+    if (!window.confirm("Remove channel " + location + name + " from this template? The radio is not changed until you write the template.")) return;
+    closeChannelForm();
+    templateAction(ui.templateStatus,
+      () => postTemplate("/api/handheld/templates/remove", { id, location }),
+      "Removed channel " + location + ".");
   }
 
   // Export for the DM-32
@@ -1609,18 +2018,11 @@
     ui.dm32Result.hidden = true;
     ui.dm32Result.replaceChildren();
   }
-  function exportItemText(item, text) {
-    const name = item.name ? " " + item.name : "";
-    return String(item.location) + name + ": " + String(text || "");
-  }
-  function exportList(items, key) {
-    return make("ul", {}, items.map(item => make("li", { text: exportItemText(item, item[key]) })));
-  }
   function renderExport(data, filename) {
     const count = Number(data.count) || 0;
     const forbidTx = Number(data.forbid_tx) || 0;
-    const skipped = Array.isArray(data.skipped) ? data.skipped.filter(item => item && typeof item === "object") : [];
-    const changes = Array.isArray(data.changes) ? data.changes.filter(item => item && typeof item === "object") : [];
+    const skipped = listOf(data.skipped);
+    const changes = listOf(data.changes);
     const nodes = [make("p", { text: "Exported " + plural(count, "channel", "channels") + " to " + filename + "." })];
     if (forbidTx > 0) nodes.push(make("p", { text: countText(forbidTx) + " are receive only (Forbid TX)." }));
     if (skipped.length) nodes.push(make("p", { text: "Left out: " }), exportList(skipped, "reason"));
@@ -1683,39 +2085,7 @@
     }
   }
 
-  function moveChannel(from, to) {
-    if (!openView) return;
-    const id = openView.template.id;
-    const swap = !freeLocations().includes(to);
-    closeChannelForm();
-    templateAction(ui.templateStatus,
-      () => postTemplate("/api/handheld/templates/move", { id, from, to }),
-      swap ? "Swapped channel locations " + from + " and " + to + "." : "Moved channel " + from + " to " + to + ".");
-  }
-  function moveChannelTo(from) {
-    const answer = window.prompt("Move channel " + from + " to which location (0-127)? If that location has a channel, the two swap.", String(from));
-    if (answer === null) return;
-    const to = parseLocation(answer);
-    if (to === null) {
-      ui.templateStatus.textContent = LOCATION_ERROR;
-      return;
-    }
-    if (to !== from) moveChannel(from, to);
-  }
-  function removeChannel(channel) {
-    if (!openView) return;
-    const id = openView.template.id;
-    const location = Number(channel.location);
-    const name = channel.name ? " (" + channel.name + ")" : "";
-    if (!window.confirm("Remove channel " + location + name + " from this template? The radio is not changed until you write the template.")) return;
-    closeChannelForm();
-    templateAction(ui.templateStatus,
-      () => postTemplate("/api/handheld/templates/remove", { id, location }),
-      "Removed channel " + location + ".");
-  }
-
-  // Channel form
-
+  // UV-82 channel form
   function toneValue(value) {
     const number = Number(value);
     return TONES.find(tone => Math.abs(Number(tone) - number) < 0.051) || "88.5";
@@ -1827,29 +2197,30 @@
       bcl: f.bcl.checked
     };
   }
-  function showFormError(text) {
-    ui.formError.textContent = text;
-    ui.formError.hidden = !text;
+  function showFormError(node, text) {
+    node.textContent = text;
+    node.hidden = !text;
   }
   async function saveChannel(event) {
     event.preventDefault();
     if (!openView || templateBusy) return;
     const location = editLocation !== null ? editLocation : parseLocation(ui.form.location.value);
-    if (location === null) return showFormError(LOCATION_ERROR);
+    if (location === null) return showFormError(ui.formError, LOCATION_ERROR);
     const free = freeLocations();
     if (editLocation === null && !free.includes(location) &&
         !window.confirm("Channel location " + location + " is already in use. Replace it?")) return;
+    const id = openView.template.id;
     templateBusy = true;
     ui.formSave.disabled = true;
-    showFormError("");
+    showFormError(ui.formError, "");
     try {
-      const view = await request("/api/handheld/templates/channel", { id: openView.template.id, location, channel: collectFields() });
-      showTemplate(view);
+      const view = await request("/api/handheld/templates/channel", { id, location, channel: collectFields() });
+      if (isOpen(id)) showTemplate(view);
       closeChannelForm();
       ui.templateStatus.textContent = "Saved channel " + location + ".";
       loadTemplates();
     } catch (error) {
-      if (!error.access) showFormError(error.message);
+      if (!error.access) showFormError(ui.formError, error.message);
       if (error.status === 404) loadTemplates();
     } finally {
       templateBusy = false;
@@ -1857,117 +2228,209 @@
     }
   }
 
-  // Writing a template to the radio
+  // ---- DM-32UV template editor
 
-  function writeConfirmText(view) {
-    const meta = view.template || {};
-    const lines = ["Write the template \"" + meta.name + "\" to the radio? This replaces all 128 channels and names on the radio. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
-    const channels = Array.isArray(view.channels) ? view.channels.length : 0;
-    if (!(Number(meta.channel_count) || channels)) lines.push("This template is empty: writing it removes every channel from the radio.");
-    const warnings = Number(meta.tx_warnings) || 0;
-    if (warnings > 0) lines.push(warningCountText(warnings));
-    const ruleList = ruleIssues(view.rules);
-    const issues = ruleList ? ruleList.length : Number(meta.issues) || 0;
-    if (issues === 1) lines.push("1 channel may break the rules (see Rules check).");
-    else if (issues > 1) lines.push(countText(issues) + " channels may break the rules (see Rules check).");
+  function renderDmTemplate() {
+    const meta = openView.template || {};
+    const channels = listOf(openView.channels);
+    const freeChannels = Number(openView.free_channels) || 0;
+    const freeZones = Number(openView.free_zones) || 0;
+    ui.dmTitle.textContent = String(meta.name || "Template");
+    ui.dmSource.textContent = meta.source_backup ? "Made from the backup " + meta.source_backup + "." : "";
+    ui.dmSource.hidden = !meta.source_backup;
+    ui.dmRoom.textContent = "Room for " + countText(freeChannels) + " more channels and " + countText(freeZones) + " more zones.";
+    ui.dmAddChannel.disabled = !freeChannels;
+    renderRules();
+    renderImportChoices();
+    ui.dmChannelsBody.replaceChildren();
+    for (const channel of channels) ui.dmChannelsBody.append(...dmTemplateRows(channel));
+    if (!channels.length) {
+      const row = make("tr");
+      cell(row, "No channels.").colSpan = DM32_TEMPLATE_COLUMNS.length;
+      ui.dmChannelsBody.append(row);
+    }
+    ui.dmZones.replaceChildren(...dmZonesPart(listOf(openView.zones), channels));
+  }
+  function dmTemplateValues(channel) {
+    return [
+      channel.number, channel.name, channel.mode, channel.rx_mhz, channel.tx_mhz, channel.rx_tone, channel.tx_tone,
+      channel.power, channel.bandwidth, channel.scan ? "Yes" : "No", channel.receive_only ? "Yes" : "No"
+    ];
+  }
+  // Analog channels can be edited and removed here; digital channels only with the CPS.
+  function dmChannelActions(channel) {
+    const number = Number(channel.number);
+    if (!ANALOG_MODES.includes(channel.mode)) return [make("span", { className: "muted", text: "Change with the CPS" })];
+    return [
+      button("Edit", () => openDmForm(channel), { "aria-label": "Edit channel " + number }),
+      button("Remove", () => removeDmChannel(channel), { "aria-label": "Remove channel " + number })
+    ];
+  }
+  function dmTemplateRows(channel) {
+    const row = make("tr", {}, dmTemplateValues(channel).map(textCell));
+    row.append(make("td", { className: "hh-row-actions" }, dmChannelActions(channel)));
+    if (!channel.tx_warning) return [row];
+    row.className = "hh-has-warning";
+    return [row, warningRow(channel.tx_warning, DM32_TEMPLATE_COLUMNS.length)];
+  }
+  function removeDmChannel(channel) {
+    if (!openView) return;
+    const id = openView.template.id;
+    const number = Number(channel.number);
+    const name = channel.name ? " " + channel.name : "";
+    if (!window.confirm("Remove channel " + number + name + "? It is also taken out of every zone.")) return;
+    closeDmForm();
+    templateAction(ui.dmEditStatus,
+      () => postTemplate("/api/handheld/templates/remove", { id, number }),
+      "Removed channel " + number + ".");
+  }
+  function dmWriteConfirmText(view) {
+    const lines = ["Write the template \"" + String(view.template?.name || "") + "\" to the DM-32UV? This replaces the radio's channels and zones with the ones in this template. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
+    const issues = issuesConfirmLine(view);
+    if (issues) lines.push(issues);
     return lines.join("\n\n");
   }
-  async function startWrite() {
-    const view = openView;
-    if (!view || starting || jobRunning(status?.job) || currentRadio() !== "uv82") return;
-    if (!window.confirm(writeConfirmText(view))) return;
-    starting = true;
-    // A status refresh on its way could show the old job and stop the job poll; drop it.
-    ++statusSeq;
-    stopRefresh();
-    setJobButtons();
-    writeTemplateName = String(view.template?.name || "");
-    showWriteStarting();
-    try {
-      const data = await request("/api/handheld/templates/write", { id: view.template.id });
-      starting = false;
-      if (status) status.job = data.job || null;
-      if (data.job) watchJobId = String(data.job.id || "");
-      renderJob(data.job || null);
-    } catch (error) {
-      starting = false;
-      setJobButtons();
-      ui.writeMessage.textContent = "";
-      scheduleRefresh();
-      if (!error.access) {
-        ui.writeError.textContent = error.message;
-        ui.writeError.hidden = false;
-      }
-      // Another job may already be running; follow it.
-      if (error.status === 409 && active) pollJob();
-    }
+
+  // Add channels from a UV-82 template
+  function renderImportChoices() {
+    const choices = templates.filter(template => templateRadio(template) === "uv82");
+    const previous = ui.importSelect.value;
+    ui.importSelect.replaceChildren(...choices.map(template => make("option", { value: String(template.id), text: String(template.name || template.id) })));
+    if (choices.some(template => String(template.id) === previous)) ui.importSelect.value = previous;
+    ui.importControls.hidden = !choices.length;
+    ui.importEmpty.hidden = !!choices.length;
   }
-  function showWriteStarting() {
-    writeShown = true;
-    ui.writeCard.hidden = false;
-    ui.writeTemplate.textContent = "Template: " + writeTemplateName;
-    renderWriteSteps(null);
-    ui.writeProgress.hidden = true;
-    ui.writeMessage.textContent = "Starting the write…";
-    ui.writeError.hidden = true;
-    ui.writeResult.hidden = true;
-    ui.writeCard.scrollIntoView({ block: "nearest" });
+  function clearImport() {
+    ui.importStatus.textContent = "";
+    ui.importResult.hidden = true;
+    ui.importResult.replaceChildren();
   }
-  function writeJobTemplateName(job) {
-    const id = String(job.template_id || "");
-    const template = templates.find(item => String(item.id) === id) || (isOpen(id) ? openView.template : null);
-    return template ? String(template.name || "") : writeTemplateName;
+  function importChannels() {
+    if (!openView || !ui.importSelect.value) return;
+    const id = openView.template.id;
+    const from = ui.importSelect.value;
+    closeDmForm();
+    clearImport();
+    templateAction(ui.importStatus, async () => {
+      const view = await postTemplate("/api/handheld/templates/import", { id, from });
+      if (isOpen(id)) renderImportResult(view.import || {});
+    }, "");
   }
-  function renderWriteSteps(stage) {
-    ui.writeSteps.querySelectorAll("li").forEach((item, index) => {
-      const current = !!stage && WRITE_STEPS[index].stage === stage;
-      item.className = current ? "hh-current" : "";
-      if (current) item.setAttribute("aria-current", "step");
-      else item.removeAttribute("aria-current");
-    });
+  function importAddedText(result) {
+    const added = Number(result.added) || 0;
+    const first = Number(result.first_number) || 0;
+    const zones = Array.isArray(result.zones) ? result.zones.map(String).join(", ") : "";
+    const channels = added === 1 ? "1 channel (number " + first + ")"
+      : countText(added) + " channels (numbers " + first + "-" + (first + added - 1) + ")";
+    return "Added " + channels + " in the zone " + zones + ".";
   }
-  function stageLabel(stage) {
-    if (stage === "before") return "Reading the radio before writing";
-    if (stage === "write") return "Writing to the radio";
-    if (stage === "check") return "Checking the radio";
-    return "Write progress";
+  function renderImportResult(result) {
+    const changes = listOf(result.changes);
+    const skipped = listOf(result.skipped);
+    const nodes = [make("p", { text: importAddedText(result) })];
+    if (changes.length) nodes.push(exportList(changes, "change"));
+    if (skipped.length) nodes.push(make("p", { text: "Left out: " }), exportList(skipped, "reason"));
+    ui.importResult.replaceChildren(...nodes);
+    ui.importResult.hidden = false;
   }
-  function renderWriteJob(job) {
-    writeShown = true;
-    ui.writeCard.hidden = false;
-    const name = writeJobTemplateName(job);
-    ui.writeTemplate.textContent = name ? "Template: " + name : "";
-    const running = jobRunning(job);
-    renderWriteSteps(running ? job.stage : null);
-    ui.writeProgress.hidden = !running;
-    if (running) {
-      const total = Number(job.total) || 1;
-      ui.writeProgress.max = total;
-      ui.writeProgress.value = Math.min(Number(job.done) || 0, total);
-      ui.writeProgress.setAttribute("aria-label", stageLabel(job.stage));
-      ui.writeMessage.textContent = job.message || "Writing to the radio…";
-      ui.writeError.hidden = true;
-      ui.writeResult.hidden = true;
-      return;
-    }
-    const failed = job.state === "failed";
-    ui.writeMessage.textContent = failed ? "" : job.message || "The write finished.";
-    ui.writeError.textContent = failed ? job.error || "The write failed." : "";
-    ui.writeError.hidden = !failed;
-    ui.writeResult.replaceChildren(
-      writeBackupLine("Backup before writing:", job.before_backup_id),
-      writeBackupLine("Backup after writing:", job.after_backup_id)
+
+  // DM-32UV channel form
+  function dmChannelFields(channel) {
+    const rx = channel.rx_mhz ?? "";
+    let tx = channel.tx_mhz ?? "";
+    // Transmitting on the receive frequency shows as an empty Transmit box.
+    if (tx !== "" && Number(tx) === Number(rx)) tx = "";
+    return {
+      name: String(channel.name || ""),
+      rx_mhz: String(rx),
+      tx_mhz: String(tx),
+      receive_only: !!channel.receive_only,
+      scan: !!channel.scan,
+      power: ["Low", "Medium", "High"].includes(channel.power) ? channel.power : "High",
+      bandwidth: channel.bandwidth === "12.5 kHz" ? "12.5 kHz" : "25 kHz",
+      rx_tone: String(channel.rx_tone || ""),
+      tx_tone: String(channel.tx_tone || "")
+    };
+  }
+  function fillDmForm(fields) {
+    const d = ui.dmForm;
+    d.name.value = fields.name;
+    d.rx.value = fields.rx_mhz;
+    d.tx.value = fields.tx_mhz;
+    d.receiveOnly.checked = !!fields.receive_only;
+    d.scan.checked = !!fields.scan;
+    setSelect(d.power, fields.power, "High");
+    setSelect(d.bandwidth, fields.bandwidth, "25 kHz");
+    setSelect(d.rxTone, fields.rx_tone, "");
+    setSelect(d.txTone, fields.tx_tone, "");
+  }
+  // "No zone" and every zone of the open template, for a new channel.
+  function fillZoneChoices() {
+    const zones = listOf(openView?.zones);
+    ui.dmForm.zone.replaceChildren(
+      make("option", { value: "", text: "No zone" }),
+      ...zones.map(zone => make("option", { value: String(zone.number), text: String(zone.name || "Zone " + zone.number) }))
     );
-    ui.writeResult.hidden = false;
   }
-  function writeBackupLine(label, id) {
-    if (!id) return make("p", { text: label + " none" });
-    const when = backupDate(id);
-    return make("p", {}, [
-      label + " " + when,
-      button("Show channels", () => showChannels(String(id)), { "aria-label": "Show channels from the backup from " + when })
-    ]);
+  function openDmForm(channel) {
+    if (!openView) return;
+    editNumber = channel ? Number(channel.number) : null;
+    fillDmForm(channel ? dmChannelFields(channel) : DM32_DEFAULTS);
+    ui.dmForm.number.value = channel ? String(editNumber) : "New channel";
+    ui.dmZoneField.hidden = !!channel;
+    if (!channel) fillZoneChoices();
+    ui.dmFormTitle.textContent = channel ? "Edit channel " + editNumber : "Add channel";
+    showFormError(ui.dmFormError, "");
+    ui.dmChannelForm.hidden = false;
+    ui.dmChannelForm.scrollIntoView({ block: "nearest" });
+    ui.dmForm.name.focus();
   }
+  function closeDmForm() {
+    editNumber = null;
+    ui.dmChannelForm.hidden = true;
+    ui.dmFormError.hidden = true;
+  }
+  function collectDmFields() {
+    const d = ui.dmForm;
+    return {
+      name: d.name.value,
+      rx_mhz: d.rx.value.trim(),
+      tx_mhz: d.tx.value.trim() || null,
+      receive_only: d.receiveOnly.checked,
+      scan: d.scan.checked,
+      power: d.power.value,
+      bandwidth: d.bandwidth.value,
+      rx_tone: d.rxTone.value,
+      tx_tone: d.txTone.value
+    };
+  }
+  async function saveDmChannel(event) {
+    event.preventDefault();
+    if (!openView || templateBusy) return;
+    const id = openView.template.id;
+    const number = editNumber;
+    const body = { id, channel: collectDmFields() };
+    if (number !== null) body.number = number;
+    else body.zone = ui.dmForm.zone.value ? Number(ui.dmForm.zone.value) : null;
+    templateBusy = true;
+    ui.dmFormSave.disabled = true;
+    showFormError(ui.dmFormError, "");
+    try {
+      const view = await request("/api/handheld/templates/channel", body);
+      if (isOpen(id)) showTemplate(view);
+      closeDmForm();
+      ui.dmEditStatus.textContent = number !== null ? "Saved channel " + number + "." : "Added the channel.";
+      loadTemplates();
+    } catch (error) {
+      if (!error.access) showFormError(ui.dmFormError, error.message);
+      if (error.status === 404) loadTemplates();
+    } finally {
+      templateBusy = false;
+      ui.dmFormSave.disabled = false;
+    }
+  }
+
+  // ---- Showing and hiding the tab
 
   function show(view, root) {
     if (view !== "handheld") return;

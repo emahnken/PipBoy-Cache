@@ -1133,3 +1133,301 @@ section is how the handheld service, portal, installer and page use them.
 - Templates: when `radio` is not `uv82`, "Write to radio" is disabled and the
   line "Choose the Baofeng UV-82 under Radio to write a template." is shown next
   to it.
+
+## Phase 6b: writing to the Baofeng DM-32UV
+
+Phase 6b lets the owner change the DM-32UV's **analog channels and zones** from
+PipBoy-Cache: make a DM-32UV template from a DM-32UV backup, edit its analog
+channels, add the channels of a UV-82 template (in a new zone), write it to the
+radio, and restore a DM-32UV backup. The protocol, the allowlist and the editing
+rules are in `docs/dm32.md` ("Phase 6b: writing"); this section is how the
+service, portal and page use them. Digital channels, talk groups, TX contacts,
+radio IDs, scan lists and settings are never changed. The page layout is also
+cleaned up (Page (phase 6b)).
+
+### DM-32UV templates
+
+- Templates gain `radio`: `"uv82"` (every template before phase 6b; a file
+  without `radio` reads as `uv82`) or `"dm32"`. Template meta gains `radio` and
+  `label` (the radio's label from `RADIOS`).
+- A DM-32UV template file: `{"id", "name", "created", "updated", "radio":
+  "dm32", "source_backup", "firmware", "pages": {"<id>": "<8192 lowercase hex
+  digits>", ...}, "context": {...}}`. Page keys are logical ids as 2 uppercase
+  hex digits. `pages` holds the backup's live pages whose ids are in
+  `WRITABLE_IDS` (these are what a write sends); `context` holds its live pages
+  `42`, `43`, `44` and `67` when present (read only; they let the view show talk
+  groups and radio IDs, and are never written). A file whose pages are not 4096
+  bytes with byte `0xFFF` equal to their id is damaged (500 "That template file
+  is damaged."; left out of the list).
+- `POST /templates/create` `{"name", "backup_id"}` with a DM-32UV backup makes a
+  DM-32UV template (phase 6a refused this). The backup must have live pages `12`
+  and `5C`, else 400 "This backup does not have the radio's channel and zone
+  memory. Read the radio again." A damaged backup: 500 "That backup file is
+  damaged." Without `backup_id` the new empty template is a UV-82 template, as
+  before.
+- To decode a DM-32UV template, the service calls
+  `decode_codeplug(codeplug_from_pages(pages + context, {"01": firmware}))`.
+- Template meta for a DM-32UV template: `channel_count` is the number of
+  decoded channels; `tx_warnings` and `issues` as for UV-82 templates.
+- **DM-32UV template view** (answer of `templates/get` and of every DM-32UV
+  template change): `{"template": meta, "radio": "dm32", "firmware",
+  "channels": [decoded channel JSON plus "tx_warning"], "zones",
+  "talk_groups", "radio_ids", "free_channels", "free_zones", "rules"}`.
+  `tx_warning` uses the UV-82 sentence for channels that are not
+  `receive_only` and transmit outside 144-148 and 420-450 MHz; else null.
+- **Rules for DM-32UV channels.** `check_rules(channels, license, radio="uv82")`
+  gains `radio`. For a DM-32UV template it is called with one entry per channel
+  that is not `receive_only`: `{"location": number, "name", "tx_mhz", "mode":
+  "FM" for 25 kHz, "NFM" for 12.5 kHz}`, and with `radio` `"dm32"` the two
+  reasons that name the radio say "The DM-32UV is not certified for them." and
+  "The DM-32UV is not certified for it." (the UV-82 sentences are unchanged).
+  Issue `location` is then the channel number.
+
+### Template API (phase 6b)
+
+Unknown body keys are refused as before. `number`, when the key is present, is
+a JSON integer from 1 to 4000 (not null, a boolean, a string or a fraction),
+else 400 "Choose a channel number from 1 to 4000." A `ChannelError` answers 400 with its sentence. Every change
+updates `updated` and answers the template view.
+
+- `POST /templates/channel` with a DM-32UV template: `{"id", "number"?,
+  "channel", "zone"?}`. Without `number`: `add_channel(pages, channel, zone)`
+  (`zone` is null or a JSON integer, else 400 "Choose a zone from the list.").
+  With `number`: `change_channel(pages, number, channel)` (`zone` is then
+  refused: 400 "A zone can be chosen only for a new channel."). UV-82 templates
+  keep `location` and refuse `number` and `zone` as unknown keys.
+- `POST /templates/remove` with a DM-32UV template: `{"id", "number"}` →
+  `remove_channel`.
+- `POST /templates/move` with a DM-32UV template: 400 "Moving channels works
+  only in UV-82 templates."
+- `POST /templates/receive_only` with a DM-32UV template: `{"id", "locations"}`
+  where `locations` are 1 to 128 distinct channel numbers (else 400 "Choose the
+  channels to make receive only."; a bad entry gives the `number` sentence) →
+  `forbid_tx`.
+- `GET /templates/dm32` with a DM-32UV template: 400 "Exporting works only for
+  UV-82 templates."
+- **New:** `POST /templates/import` `{"id", "from"}` adds the channels of the
+  UV-82 template `from` to the DM-32UV template `id`. Unknown `id` or `from`:
+  404 "That template was not found." `id` a UV-82 template: 400 "Add channels
+  to a DM-32UV template." `from` a DM-32UV template: 400 "Choose a UV-82
+  template to add from." Each readable channel of `from`, in location order,
+  becomes these fields:
+  - receive frequency outside `DM32_BANDS`: left out, `{"location", "name",
+    "reason": "Outside the DM-32's bands (136-174 and 400-480 MHz)."}` in
+    `skipped`;
+  - `name`: the UV-82 name, or `CH<location>` when it is empty;
+  - `rx_mhz`: the receive frequency with 5 decimals (`146.52000`);
+  - `tx_mhz`: the transmit frequency the same way, or null when the channel is
+    receive only or its transmit frequency is outside `DM32_BANDS`;
+  - `receive_only`: true when the channel is receive only, its transmit
+    frequency is outside `DM32_BANDS`, or `check_rules` (UV-82 rules, current
+    `license`) has an issue for it;
+  - `power`: `High` for High, `Low` otherwise; `bandwidth`: `25 kHz` for FM,
+    `12.5 kHz` for NFM; `scan`: the channel's scan;
+  - `rx_tone` / `tx_tone`: the phase 5d `CTC/DCS Decode` / `CTC/DCS Encode`
+    value, with `None` as `""`.
+
+  `changes` lists `{"location", "name", "change"}` with the phase 5d sentences
+  for channels made receive only although the UV-82 template lets them
+  transmit. No channel left: 400 "That template has no channels the DM-32 can
+  use." More channels than `free_channels`: 400 "Only <free> more channels fit
+  in this DM-32UV template; <n> would be added." The channels are added in
+  order with `add_channel`, then put in new zones of up to 64 channels with
+  `add_zone`. Zone names: the UV-82 template's name with every character
+  outside `0x20`-`0x7E` removed, spaces trimmed, cut to 10 characters and
+  trimmed again (`PipBoy` when nothing is left); a second or third zone uses
+  that name cut to 8 characters, trimmed, plus " 2" or " 3". Not enough
+  `free_zones`: 400 "There is no room for another zone in this DM-32UV
+  template." Nothing changes when anything fails. The answer is the template
+  view plus `"import": {"added", "first_number", "zones": [names],
+  "skipped", "changes"}`.
+- `POST /templates/write` checks, right after the running-job check and the
+  template lookup (unknown: 404 "That template was not found."), that the
+  `radio` setting matches the template, before anything is read or sent: a
+  DM-32UV template with another radio
+  chosen: 400 "This template is for the Baofeng DM-32UV. Choose it under Radio
+  first."; a UV-82 template with another radio chosen: 400 "This template is for
+  the Baofeng UV-82. Choose it under Radio first." (this replaces the phase 6a
+  sentence). The UV-82 write job is unchanged.
+- **New:** `POST /backups/restore` `{"id"}` writes a DM-32UV backup's channel and
+  zone pages back to the radio. Checks in this order: a running job (409, as
+  for writes); unknown id: the 404; a UV-82 backup: 400 "Restoring works with
+  DM-32UV backups. For a UV-82 backup, make a template from it and write
+  that."; the `radio` setting must be `dm32`, else 400 "This backup is from the
+  Baofeng DM-32UV. Choose it under Radio first."; a damaged backup: 500; no live
+  page `12` or `5C`: the 400 "does not have the radio's channel and zone memory"
+  sentence; then the port and backup-room checks of a write. The target is the
+  backup's live pages whose ids are in `WRITABLE_IDS`.
+
+### DM-32UV write job
+
+`POST /templates/write` with a DM-32UV template and `POST /backups/restore`
+start this job. The checks before it starts are the same as for a UV-82 write
+(busy 409, the radio setting, port 400s, room for two backups). The target pages
+are copied when the job starts.
+
+1. **Before.** Read the radio exactly like a DM-32UV read job (115200 8N1,
+   timeouts 5 s / 2 s, one retry after 0.4 s on `NO_ANSWER`, port always
+   closed). Messages "Reading the radio before writing: block <done> of
+   <total>." Save it as a backup with the note "Before writing <template name>"
+   or "Before restoring <backup id>".
+2. The firmware must be in `TESTED_FIRMWARE`, else failed "PipBoy-Cache writes
+   only to DM-32UV radios with tested firmware (DM32.NRFB.01.050 or
+   DM32.01.01.046). This radio reported firmware <firmware>. Nothing was
+   written." Every target id must be live in the before read, else failed "The
+   radio does not have the memory pages 0x<id>, 0x<id> that this <template or
+   backup> uses. Nothing was written." (ids as 2 uppercase hex digits, ascending,
+   joined by ", "; `<template or backup>` is "template" or "backup").
+3. `changed` = the target ids whose 4096 bytes differ from the before read's page
+   with that id. None: done, "The radio already matches this template. Nothing
+   was written." (or "... this backup. ..."), `written` 0, no second backup.
+4. **Write.** Sleep 0.4 s, open the port again (same settings) and call
+   `write_pages(port, {id: target[id] for id in changed}, <the before read's
+   live ids>, progress)`; messages "Writing page <done> of <total>." When it
+   fails with `NO_ANSWER`, close, sleep 0.4 s, open and try once more. Always
+   close the port.
+5. **Check.** Wait `WRITE_PAUSE` (3 s; 0.1 in simulate mode), then read the
+   radio like a DM-32UV read, up to 3 tries on `NO_ANSWER` (2 s apart; 0.1 in
+   simulate mode). Messages "Checking the radio: block <done> of <total>." When
+   reading back fails: failed, "The changes were written, but reading the radio
+   back did not work. Turn the radio off and on, then select Read from radio to
+   check them." Save it as a backup with the note "After writing <template
+   name>" or "After restoring <backup id>".
+6. Compare **by logical id** every target id (not only the changed ones) with
+   the after read. Differences or a missing page: failed, "Reading the radio
+   back found differences in memory pages 0x<id>, ... The backup made before
+   writing is <before id>." Otherwise done, "Wrote <n> memory pages. Reading the
+   radio back matched the template." (or "... matched the backup."), `n` =
+   `len(changed)`.
+
+Errors: a `DM32Error` from step 4 fails the job with its sentence plus " The
+backup made before writing is <before id>."; a `DM32Error` in step 1 fails it
+with its sentence; `ForbiddenBytes` anywhere: "The write stopped because of an
+internal error. Nothing more was sent." (logged); anything else: "The connection
+to the radio was lost. The backup made before writing is <before id>." (or,
+before that backup exists, the download's "connection was lost" sentence).
+Channel data is never logged.
+
+**Job JSON** gains `radio` (`"uv82"` or `"dm32"`, every job) and `title`
+(every job): "Reading the radio" for reads, "Writing <template name>" for
+template writes, "Restoring backup <backup id>" for restores. `kind` gains
+`"restore"`; a restore has `template_id` null and `restore_backup_id` set (null
+for other jobs). `stage`, `before_backup_id`, `after_backup_id` and `backup_id`
+work as for UV-82 writes; `written` is the number of memory pages for DM-32UV
+jobs. A second job while one runs: 409 with the running job's sentence ("A write
+to the radio is running." for writes and restores).
+
+**Simulate mode:** the service's one `SimulatedDM32` is made with
+`relocate=True`, so a write moves pages the way the real radio may.
+
+### Portal (phase 6b)
+
+`HANDHELD_PATH` also accepts `templates/import` and `backups/restore` (POST),
+proxied like the others. Nothing else changes in the portal or the installer.
+
+### Page (phase 6b)
+
+The Handheld tab is reorganized. Everything from earlier phases stays unless
+this section changes it.
+
+- **Intro**: "Read, back up and program your handheld radios. Reading never
+  changes the radio. Every write backs up the radio first and checks the result
+  by reading it back."
+- **Radio card** (heading "Radio", the line "Which radio is plugged in:", one
+  button per radio as in phase 6a). The line "Reading only. Writing to the
+  DM-32UV comes later." is removed. Under the buttons, the **cable line**:
+  "Cable: <label of the device in use, or the path>", or the `auto_problem`
+  sentence, or "No programming cable found."; plus "Simulated radio" in
+  simulate mode. A "Cable settings" button shows and hides the cable details
+  (the "USB serial devices" list, "Automatic" and "Enter a port by hand" from
+  phase 5a.3). They start hidden, except that they start shown when no cable is
+  usable (`device` null and not simulating). There is no separate "Programming
+  cable" card any more. The 5-second status refresh stays.
+- **Section buttons** under the Radio card: "Read", "Backups (<n>)" and
+  "Templates (<n>)", where `<n>` counts only the backups or templates whose
+  `radio` is the selected radio. They work as tabs: the chosen one has
+  `aria-pressed="true"` and only its section is shown. The page starts on Read.
+  Choosing another radio keeps the section but closes any open backup or
+  template.
+- **Job panel**, between the section buttons and the section, shown while a job
+  runs and after one ends until "Dismiss" is chosen: the job's `title` as a
+  heading; for `write` and `restore` jobs the three steps "Back up the radio",
+  "Write the changes" and "Read back and check", each followed by "Done", "Now"
+  or nothing (from `stage` and `state`: `before` is step 1, `write` step 2,
+  `check` step 3; earlier steps are Done; when the job is done all are Done);
+  the progress bar and the message, or the error; then "Backup before
+  writing:" and "Backup after writing:", each with a "Show backup" button when
+  the job has that backup (it opens the backup in the Backups section). Polling
+  is as before (every second while a job runs and the tab is shown).
+- **Read section**: the radio's steps and "Read from radio" as before. When a
+  read ends: "Saved a backup with <n> channels." and a "Show backup" button.
+- **Backups section**: only the selected radio's backups, in a table (Date with
+  the note and "Partial backup" under it, Firmware, Channels, and the buttons).
+  UV-82 rows: "Show channels", "Show settings", "Make template", "Delete".
+  DM-32UV rows: "Show DM-32 backup", "Make template", "Restore to radio",
+  "Delete". "No backups for this radio yet." when there are none. When other
+  radios have backups: "<n> backups from other radios are hidden. Choose that
+  radio above to see them." ("1 backup from another radio is hidden. Choose that
+  radio above to see it." for one). Showing a backup replaces the table with
+  the backup's view and a "Back to backups" button above it.
+- "Restore to radio" (enabled only when the selected radio is `dm32`) asks with
+  `confirm()`: "Restore the backup from <date> to the DM-32UV? This puts the
+  radio's channels and zones back the way they were in this backup.
+  PipBoy-Cache backs up the radio first and checks the result by reading it
+  back." Then `POST /backups/restore` and the job panel.
+- **DM-32 view** (a DM-32UV backup): the line "Read only. Writing to the DM-32UV
+  comes later." becomes "To change these channels, make a template from this
+  backup." with "Make template" and "Restore to radio" buttons; the rest stays.
+- **Templates section**: only the selected radio's templates (Name, Channels,
+  Rules, Updated, "Open", "Rename", "Delete"; "No templates yet."). With the
+  UV-82 selected: the phase 5b line and "New empty template". With the DM-32UV
+  selected: the line "A DM-32UV template is a copy of the radio's channels and
+  zones. Make one from a DM-32UV backup in Backups, edit it here, then write it
+  to the radio." and no "New empty template". Opening a template replaces the
+  list with the editor and a "Back to templates" button above it ("Close" does
+  the same).
+- **DM-32UV template editor**:
+  - Its name as a heading, the line "Made from the backup <source_backup>.",
+    and "Room for <free_channels> more channels and <free_zones> more zones."
+  - Buttons "Add channel" and "Write to radio". "Write to radio" is disabled
+    when the selected radio is not `dm32`, with the line "Choose the Baofeng
+    DM-32UV under Radio to write this template." next to it.
+  - "Add channels from a UV-82 template": a select of the UV-82 templates and an
+    "Add channels" button (`POST /templates/import`). Afterward: "Added <n>
+    channels (numbers <first>-<last>) in the zone <names joined by ', '>." ("1
+    channel (number <first>)" for one), the `changes` list and the `skipped`
+    list ("Left out: "), each as "<location> <name>: <reason or change>". When
+    there are no UV-82 templates: "Make a UV-82 template first to add its
+    channels here."
+  - The **Rules check** section as for UV-82 templates (license select,
+    issues table with "Make receive only" and "Make all of these receive only",
+    the note); its table's first column is "Number".
+  - **Channels** table: Number, Name, Mode, Receive, Transmit, Receive tone,
+    Transmit tone, Power, Width, Scan, Forbid TX, and a buttons column: analog
+    channels (modes Analog and Fixed Analog) have "Edit" and "Remove" (asks
+    first with `confirm()`: "Remove channel <n> <name>? It is also taken out of
+    every zone."); digital channels show "Change with the CPS". A row with
+    `tx_warning` shows it under the row. "No channels." when empty. The table
+    scrolls sideways in its own box at phone width.
+  - **Zones** lines as in the DM-32 view.
+  - **Channel form** ("Add channel", or "Edit" which fills it from the row):
+    "Number" (shown, not editable, when editing; "New channel" when adding),
+    "Name", "Receive (MHz)", "Transmit (MHz)" with the hint "Leave empty to
+    transmit on the receive frequency.", "Receive only" and "Scan" check boxes,
+    "Power" (Low, Medium, High), "Width" (12.5 kHz, 25 kHz), "Receive tone" and
+    "Transmit tone" selects ("None", the 50 CTCSS tones with one decimal, then
+    every DCS code as `D023N` and every DCS code as `D023I`), and when adding a
+    "Zone" select ("No zone" and every zone); "Save channel" and "Cancel". It
+    posts `{"id", "number"?, "channel": {"name", "rx_mhz", "tx_mhz" (null when
+    empty), "receive_only", "scan", "power", "bandwidth", "rx_tone", "tx_tone"},
+    "zone"?}` and shows the API's error sentence.
+  - "Write to radio" asks with `confirm()`: "Write the template "<name>" to the
+    DM-32UV? This replaces the radio's channels and zones with the ones in this
+    template. PipBoy-Cache backs up the radio first and checks the result by
+    reading it back.", adding "<n> channels may break the rules (see Rules
+    check)." when the template has issues. Then the job panel.
+- The UV-82 template editor is unchanged (its "Write to radio" stays disabled
+  with its phase 6a line when the selected radio is not `uv82`).
+- Text only through `textContent`/`createElement`, no `innerHTML`, no
+  `localStorage`/`sessionStorage`, works at phone width, `hide()` stops every
+  timer.

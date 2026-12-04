@@ -197,6 +197,34 @@ class HandheldProxyTests(unittest.TestCase):
         self.assertEqual(self.call("GET", "/api/handheld/backups/dm32?id=20261203-101500")[0], 401)
         self.assertEqual(FakeHandheld.seen, [])
 
+    def test_import_and_restore_are_forwarded(self):
+        for path, body in (("templates/import", {"id": "20261204-101500-cd34", "from": "20261203-101500-ab12"}),
+                           ("backups/restore", {"id": "20261204-101500"})):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/handheld/" + path + "?x=1", body, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path + "?x=1", "method": "POST"}))
+                request = FakeHandheld.seen[-1]
+                self.assertEqual(json.loads(request["body"]), body)
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_import_and_restore_near_misses_are_not_found(self):
+        for path in ("templates/importx", "templates/import/1", "backups/restorex", "backups/restore/1",
+                     "restore", "templates/restore", "backups/import", "templates/import/", "backups/restore/",
+                     "import"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, "/api/handheld/" + path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_import_and_restore_need_sign_in(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("POST", "/api/handheld/templates/import", {"id": "a", "from": "b"})[0], 401)
+        self.assertEqual(self.call("POST", "/api/handheld/backups/restore", {"id": "20261204-101500"})[0], 401)
+        self.assertEqual(FakeHandheld.seen, [])
+
     def test_template_paths_need_sign_in(self):
         self.state.admin_access.authenticated = False
         self.assertEqual(self.call("GET", "/api/handheld/templates")[0], 401)

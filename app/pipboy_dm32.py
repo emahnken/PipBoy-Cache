@@ -1,11 +1,13 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Baofeng DM-32UV codeplug reader (phase 6a, read only): allowlisted protocol, backup file, decoding and a simulated
-# radio. Standard library only; the handheld service opens the real port (docs/dm32.md). Protocol facts come from the
-# DM32-Protocol-Spec (MIT License, Copyright (c) 2025 DM-32UV Protocol Documentation Contributors), checked against a
-# real radio; no code is copied from any other program.
+# Baofeng DM-32UV codeplug reader and writer (phases 6a and 6b): allowlisted protocol, backup file, decoding, analog
+# channel and zone editing, and a simulated radio. Standard library only; the handheld service opens the real port
+# (docs/dm32.md). Protocol facts come from the DM32-Protocol-Spec (MIT License, Copyright (c) 2025 DM-32UV Protocol
+# Documentation Contributors), checked against a real radio; no code is copied from any other program.
 
+import copy
 import json
+import re
 import time
 
 ACK = 0x06
@@ -60,13 +62,74 @@ MODES = {0: "Analog", 1: "Digital", 2: "Fixed Analog", 3: "Fixed Digital"}
 POWERS = {0: "Low", 1: "Medium", 2: "High"}
 CALL_TYPES = {3: "Private Call", 4: "Group Call", 5: "All Call"}
 
+# Phase 6b: the only logical block ids ever written (channels, then zones). Page 0x41 is written when it changes, but
+# channels are never added there because it also holds the VFO records.
+WRITABLE_IDS = frozenset(range(0x12, 0x42)) | frozenset(range(0x5C, 0x65))
+LAST_CHANNEL_PAGE = 0x40
+WRITE_CMD = 0x57
+WRITE_FRAME = 6 + PAGE_SIZE
+DM32_BANDS = ((136000000, 174000000), (400000000, 480000000))
+# The same tones and DCS codes as the UV-82 (app/pipboy_handheld.py TONES and DTCS_CODES).
+TONES = (
+    67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8,
+    123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3, 173.8, 177.3, 179.9,
+    183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5, 206.5, 210.7, 218.1, 225.7, 229.1, 233.6, 241.8, 250.3, 254.1,
+)
+DCS_CODES = (
+    23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125, 131, 132, 134, 143, 145,
+    152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255, 261, 263, 265, 266,
+    271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371, 411, 412, 413, 423, 431, 432, 445, 446,
+    452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565, 606, 612, 624, 627, 631, 632, 645, 654,
+    662, 664, 703, 712, 723, 731, 732, 734, 743, 754,
+)
+TONE_TEXTS = frozenset("%.1f" % tone for tone in TONES)
+DEFAULT_ANALOG = b"\xff" * 0x18 + b"\x00" * 4 + b"\x30" + b"\x00" * 4 + b"\xff" * 4 + b"\x00" * 11
+FIELD_DEFAULTS = {"tx_mhz": None, "receive_only": False, "scan": False, "power": "High", "bandwidth": "25 kHz",
+                  "rx_tone": "", "tx_tone": ""}
+FIELD_KEYS = ("name", "rx_mhz") + tuple(FIELD_DEFAULTS)
+POWER_CODES = {"Low": 0, "Medium": 1, "High": 2}
+BANDWIDTHS = ("12.5 kHz", "25 kHz")
+FREQ_RE = re.compile(r"\d{1,3}(\.\d{1,6})?", re.ASCII)
+CTCSS_RE = re.compile(r"\d{2,3}\.\d", re.ASCII)
+DCS_RE = re.compile(r"D(\d{3})([NI])", re.ASCII)
+MAX_CHANNEL_NAME = 15
+MAX_ZONE_NAME = 10
+
+MAP_CHANGED = ("The radio's memory changed since it was read. Nothing was written. Read the radio again and try "
+               "again.")
+WRITE_REFUSED = "The radio refused the write at address 0x%06X."
+
+BAD_NAME = "A channel name can have 1 to 15 letters, digits, spaces or symbols."
+BAD_RX = "Enter the receive frequency in MHz, for example 146.520."
+BAD_TX = "Enter the transmit frequency in MHz, for example 146.520."
+BAD_STEP = "Frequencies must be a multiple of 2.5 kHz or 6.25 kHz."
+BAD_RX_BAND = "The receive frequency must be from 136 to 174 MHz or from 400 to 480 MHz."
+BAD_TX_BAND = "The transmit frequency must be from 136 to 174 MHz or from 400 to 480 MHz."
+BAD_BOOL = "Receive only and scan must be true or false."
+BAD_POWER = "Power must be Low, Medium or High."
+BAD_WIDTH = "Width must be 12.5 kHz or 25 kHz."
+BAD_TONE = "Choose a tone from the list."
+NO_CHANNEL_ROOM = "There is no room for another channel in the radio's memory that PipBoy-Cache can write."
+BAD_ZONE = "Choose a zone from the list."
+ZONE_FULL = "That zone already has 64 channels."
+EMPTY_CHANNEL = "Channel %s is empty."
+NOT_ANALOG = "PipBoy-Cache changes only analog channels. Change digital channels with the DM-32 CPS."
+BAD_ZONE_NAME = "A zone name can have 1 to 10 letters, digits, spaces or symbols."
+# docs/dm32.md gives no sentence for a bad channel list in add_zone; this one is ours.
+BAD_ZONE_CHANNELS = "A zone can have 1 to 64 channels."
+NO_ZONE_ROOM = "There is no room for another zone in the radio's memory that PipBoy-Cache can write."
+
 
 class DM32Error(Exception):
-    """A read failed; the message is the sentence shown to the user."""
+    """A read or write failed; the message is the sentence shown to the user."""
 
 
 class ForbiddenBytes(Exception):
     """Bytes that are not on the outgoing allowlist were about to be sent."""
+
+
+class ChannelError(ValueError):
+    """An edit was refused; the message is the sentence shown to the user."""
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -95,6 +158,21 @@ def check_outgoing(data):
     """Raise ForbiddenBytes unless data is exactly one allowed DM-32UV read command."""
     if not isinstance(data, (bytes, bytearray)) or not _allowed(bytes(data)):
         raise ForbiddenBytes("refused outgoing bytes")
+
+
+def _write_allowed(frame, allowed):
+    if not isinstance(allowed, dict) or not isinstance(frame, (bytes, bytearray)) or len(frame) != WRITE_FRAME:
+        return False
+    addr = int.from_bytes(frame[1:4], "little")
+    # _is_page also keeps out the CPS's "no page" address 0xFFF001, whatever a caller puts in allowed.
+    return (frame[0] == WRITE_CMD and _is_page(addr) and addr in allowed and frame[4:6] == b"\x00\x10"
+            and allowed[addr] in WRITABLE_IDS and frame[-1] == allowed[addr])
+
+
+def check_write(frame, allowed):
+    """Raise ForbiddenBytes unless frame is one 4096-byte page write of a writable id at a live address in allowed."""
+    if not _write_allowed(frame, allowed):
+        raise ForbiddenBytes("refused write frame")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -232,8 +310,8 @@ def _read_live_pages(port, pages, page_ids, progress, sleep):
     return data
 
 
-def read_codeplug(port, progress=None, sleep=time.sleep):
-    """Read the whole codeplug from a DM-32UV on an open port (read only; see docs/dm32.md "Read protocol")."""
+def _open_session(port, progress, sleep):
+    """Read protocol steps 1-8: identify, handshake, frames, programming mode and the page scan."""
     # The radio needs quiet time after the port opens.
     sleep(0.4)
     port.reset_input_buffer()
@@ -245,8 +323,51 @@ def read_codeplug(port, progress=None, sleep=time.sleep):
     pages = list(range(start, end - end % PAGE_SIZE + 1, PAGE_SIZE))
     _enter_programming(port, sleep)
     page_ids = _scan_pages(port, pages, progress, sleep)
-    data = _read_live_pages(port, pages, page_ids, progress, sleep)
-    return {"model": model, "vframes": vframes, "start": start, "end": end, "page_ids": page_ids, "pages": data}
+    return {"model": model, "vframes": vframes, "start": start, "end": end, "page_ids": page_ids}, pages
+
+
+def read_codeplug(port, progress=None, sleep=time.sleep):
+    """Read the whole codeplug from a DM-32UV on an open port (read only; see docs/dm32.md "Read protocol")."""
+    codeplug, pages = _open_session(port, progress, sleep)
+    codeplug["pages"] = _read_live_pages(port, pages, codeplug["page_ids"], progress, sleep)
+    return codeplug
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Write protocol
+
+def _check_pages(pages, expected):
+    for block_id, data in pages.items():
+        if block_id not in WRITABLE_IDS or block_id not in expected:
+            raise ForbiddenBytes("block 0x%02X may not be written" % block_id)
+        if not isinstance(data, (bytes, bytearray)) or len(data) != PAGE_SIZE or data[PAGE_SIZE - 1] != block_id:
+            raise ForbiddenBytes("page 0x%02X is not a 4096-byte page ending in its id" % block_id)
+
+
+def write_pages(port, pages, expected, progress=None, sleep=time.sleep):
+    """Rewrite live channel and zone pages in place (docs/dm32.md "Write protocol"); return the ids written."""
+    _check_pages(pages, expected)
+    if not pages:
+        return []
+    session, _ = _open_session(port, None, sleep)
+    live = {block: page for page, block in session["page_ids"].items() if block not in (SUPERSEDED, FREE)}
+    if set(live) != set(expected):
+        raise DM32Error(MAP_CHANGED)
+    allowed = {page: block for block, page in live.items() if block in WRITABLE_IDS}
+    written = []
+    for i, block_id in enumerate(sorted(pages)):
+        addr = live[block_id]
+        frame = bytes([WRITE_CMD]) + addr.to_bytes(3, "little") + PAGE_SIZE.to_bytes(2, "little")
+        frame += bytes(pages[block_id])
+        check_write(frame, allowed)
+        port.write(frame)
+        if _read(port, 1) != bytes([ACK]):
+            raise DM32Error(WRITE_REFUSED % addr)
+        written.append(block_id)
+        sleep(0.15)
+        if progress:
+            progress(i + 1, len(pages))
+    return written
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -531,17 +652,356 @@ def decode_codeplug(codeplug):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Page sets
+
+def page_set(codeplug):
+    """Return a codeplug's live pages as a dict of logical id to 4096 bytes."""
+    return {block: bytes(data) for block, data in _live_by_id(codeplug).items()}
+
+
+def codeplug_from_pages(pages, vframes):
+    """Build a codeplug from a page set: the pages in ascending id order from 0x001000, every other page free."""
+    page_ids = {page: FREE for page in range(READ_RANGE[0], READ_RANGE[1] + 1, PAGE_SIZE)}
+    data = {}
+    for k, block in enumerate(sorted(pages)):
+        page = READ_RANGE[0] + k * PAGE_SIZE
+        page_ids[page] = block
+        data[page] = bytes(pages[block])
+    return {"model": "DP570UV", "vframes": dict(vframes), "start": READ_RANGE[0], "end": READ_RANGE[1],
+            "page_ids": page_ids, "pages": data}
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Channel fields and record encoding
+
+def _hz(text):
+    """Parse a frequency string to Hz, or None when it is not one (the UV-82 rule)."""
+    if not isinstance(text, str) or not FREQ_RE.fullmatch(text):
+        return None
+    whole, _, fraction = text.partition(".")
+    return int(whole) * 1000000 + int(fraction.ljust(6, "0"))
+
+
+def _in_band(hz):
+    return any(low <= hz <= high for low, high in DM32_BANDS)
+
+
+def _good_text(value, longest):
+    return 1 <= len(value) <= longest and all(0x20 <= ord(c) <= 0x7E for c in value)
+
+
+def _good_tone(text):
+    if not isinstance(text, str):
+        return False
+    if text == "":
+        return True
+    dcs = DCS_RE.fullmatch(text)
+    if dcs:
+        return int(dcs.group(1)) in DCS_CODES
+    return bool(CTCSS_RE.fullmatch(text)) and text in TONE_TEXTS
+
+
+def _field_error(fields):
+    """Return the first error sentence for channel fields (docs/dm32.md check order), or None."""
+    for key in fields:
+        if key not in FIELD_KEYS:
+            return "Unknown channel field: %s." % key
+    name = fields.get("name")
+    if not isinstance(name, str) or not _good_text(name.strip(" "), MAX_CHANNEL_NAME):
+        return BAD_NAME
+    rx = _hz(fields.get("rx_mhz"))
+    if rx is None:
+        return BAD_RX
+    tx = rx if fields["tx_mhz"] is None else _hz(fields["tx_mhz"])
+    if tx is None:
+        return BAD_TX
+    if any(hz % 2500 and hz % 6250 for hz in (rx, tx)):
+        return BAD_STEP
+    if not _in_band(rx):
+        return BAD_RX_BAND
+    if not _in_band(tx):
+        return BAD_TX_BAND
+    if not isinstance(fields["receive_only"], bool) or not isinstance(fields["scan"], bool):
+        return BAD_BOOL
+    if not isinstance(fields["power"], str) or fields["power"] not in POWER_CODES:
+        return BAD_POWER
+    if not isinstance(fields["bandwidth"], str) or fields["bandwidth"] not in BANDWIDTHS:
+        return BAD_WIDTH
+    if not _good_tone(fields["rx_tone"]) or not _good_tone(fields["tx_tone"]):
+        return BAD_TONE
+    return None
+
+
+def check_fields(fields):
+    """Check a channel's JSON fields; return them with every key filled in and the name trimmed (ChannelError)."""
+    if not isinstance(fields, dict):
+        raise ChannelError(BAD_NAME)
+    filled = dict(FIELD_DEFAULTS)
+    filled.update(fields)
+    error = _field_error(filled)
+    if error:
+        raise ChannelError(error)
+    filled["name"] = filled["name"].strip(" ")
+    return {key: filled[key] for key in FIELD_KEYS}
+
+
+def encode_freq(hz):
+    """Encode a frequency in Hz as 4 BCD bytes (the reverse of decode_freq)."""
+    digits = "%08d" % (hz // 10)
+    return bytes(int(digits[i:i + 2], 16) for i in (6, 4, 2, 0))
+
+
+def encode_tone(text):
+    """Encode '' (no tone), a CTCSS tone like '67.0' or a DCS code like 'D023N' as [low, high] bytes."""
+    if text == "":
+        return b"\xff\xff"
+    if text.startswith("D"):
+        x, y, z = (int(c) for c in text[1:4])
+        return bytes([y << 4 | z, (0xC0 if text.endswith("I") else 0x80) | x])
+    a, b, c, d = (int(ch) for ch in "%04d" % round(float(text) * 10))
+    return bytes([c << 4 | d, a << 4 | b])
+
+
+def _build_record(fields, base, new):
+    """Build a 48-byte channel record from checked fields over a base record (docs/dm32.md "Encoding")."""
+    rec = bytearray(base)
+    rx = _hz(fields["rx_mhz"])
+    tx = rx if fields["tx_mhz"] is None else _hz(fields["tx_mhz"])
+    rec[0x00:0x10] = (fields["name"].encode("ascii") + b"\x00").ljust(16, b"\xff")
+    rec[0x10:0x14] = encode_freq(rx)
+    rec[0x14:0x18] = encode_freq(tx)
+    mode = 0 if new else base[0x18] >> 4
+    rec[0x18] = (mode << 4 | (0x08 if fields["receive_only"] else 0) | POWER_CODES[fields["power"]] << 1
+                 | base[0x18] & 0x01)
+    # A new channel joins no scan list (bits 5-2); a changed one keeps its own.
+    keep = base[0x19] & (0x03 if new else 0x3F)
+    rec[0x19] = (0x80 if fields["bandwidth"] == "25 kHz" else 0) | (0x40 if fields["scan"] else 0) | keep
+    rec[0x21:0x23] = encode_tone(fields["rx_tone"])
+    rec[0x23:0x25] = encode_tone(fields["tx_tone"])
+    return bytes(rec)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Editing page sets (each function returns a new page set and leaves its input alone)
+
+def _is_number(value):
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _put(pages, block_id, offset, data):
+    page = pages[block_id]
+    pages[block_id] = bytes(page[:offset]) + bytes(data) + bytes(page[offset + len(data):])
+
+
+def _channel_count(pages):
+    head = pages.get(ID_CHANNELS)
+    return int.from_bytes(head[0:2], "little") if head is not None else 0
+
+
+def _channel_record(pages, number):
+    """The channel's 48 bytes, or None when its page is not in the set."""
+    block_id, offset = _channel_location(number)
+    page = pages.get(block_id)
+    return None if page is None else bytes(page[offset:offset + CHANNEL_SIZE])
+
+
+def _channel_writable(pages, number):
+    if not 1 <= number <= MAX_CHANNELS:
+        return False
+    block_id, _ = _channel_location(number)
+    return block_id <= LAST_CHANNEL_PAGE and block_id in pages
+
+
+def _used_channel(pages, number):
+    """Return the record of a channel that exists, else raise 'Channel <n> is empty.'."""
+    if _is_number(number) and 1 <= number <= _channel_count(pages):
+        rec = _channel_record(pages, number)
+        if rec is not None and not _blank(rec):
+            return rec
+    raise ChannelError(EMPTY_CHANNEL % number)
+
+
+def _analog_channel(pages, number):
+    rec = _used_channel(pages, number)
+    if rec[0x18] >> 4 not in (0, 2):
+        raise ChannelError(NOT_ANALOG)
+    return rec
+
+
+def _put_channel(pages, number, rec):
+    block_id, offset = _channel_location(number)
+    _put(pages, block_id, offset, rec)
+
+
+def _set_channel_count(pages, count):
+    _put(pages, ID_CHANNELS, 0, count.to_bytes(2, "little"))
+
+
+def _new_channel_base(pages):
+    for number in range(1, _channel_count(pages) + 1):
+        rec = _channel_record(pages, number)
+        if rec is not None and not _blank(rec) and rec[0x18] >> 4 == 0:
+            return rec
+    return DEFAULT_ANALOG
+
+
+def _zone_count(pages):
+    head = pages.get(ID_ZONES)
+    return head[0] if head is not None else 0
+
+
+def _zone_location(zone):
+    i = zone - 1
+    return ID_ZONES + i // ZONES_PER_PAGE, (16 if i < ZONES_PER_PAGE else 0) + (i % ZONES_PER_PAGE) * ZONE_SIZE
+
+
+def _zone_record(pages, zone):
+    """The zone's 145 bytes, or None when its page is not in the set."""
+    block_id, offset = _zone_location(zone)
+    page = pages.get(block_id)
+    return None if page is None else bytes(page[offset:offset + ZONE_SIZE])
+
+
+def _zone_channels(rec):
+    members = []
+    for k in range(min(rec[0x10], MAX_ZONE_CHANNELS)):
+        number = int.from_bytes(rec[0x11 + 2 * k:0x13 + 2 * k], "little")
+        if number in (0, 0xFFFF):
+            break
+        members.append(number)
+    return members
+
+
+def _build_zone(name_bytes, members):
+    # No 00 00 after the list: the radio goes by the count, and a terminator made a real radio lose channels.
+    rec = bytes(name_bytes) + b"\xff" * 5 + bytes([len(members)])
+    rec += b"".join(number.to_bytes(2, "little") for number in members)
+    return rec.ljust(ZONE_SIZE, b"\xff")
+
+
+def _put_zone(pages, zone, rec):
+    block_id, offset = _zone_location(zone)
+    _put(pages, block_id, offset, rec)
+
+
+def add_channel(pages, fields, zone=None):
+    """Add an analog channel after the last one, optionally to a zone; return (new pages, channel number)."""
+    fields = check_fields(fields)
+    number = _channel_count(pages) + 1
+    if ID_CHANNELS not in pages or not _channel_writable(pages, number):
+        raise ChannelError(NO_CHANNEL_ROOM)
+    members = None
+    if zone is not None:
+        rec = _zone_record(pages, zone) if _is_number(zone) and 1 <= zone <= _zone_count(pages) else None
+        if rec is None or _blank(rec):
+            raise ChannelError(BAD_ZONE)
+        members = _zone_channels(rec)
+        if len(members) >= MAX_ZONE_CHANNELS:
+            raise ChannelError(ZONE_FULL)
+    out = dict(pages)
+    _put_channel(out, number, _build_record(fields, _new_channel_base(pages), new=True))
+    _set_channel_count(out, number)
+    if members is not None:
+        _put_zone(out, zone, _build_zone(rec[0x00:0x0B], members + [number]))
+    return out, number
+
+
+def change_channel(pages, number, fields):
+    """Rebuild an analog channel from its own record and new fields; return the new pages."""
+    rec = _analog_channel(pages, number)
+    fields = check_fields(fields)
+    out = dict(pages)
+    _put_channel(out, number, _build_record(fields, rec, new=False))
+    return out
+
+
+def remove_channel(pages, number):
+    """Blank an analog channel and take it out of every zone; channels are never renumbered."""
+    _analog_channel(pages, number)
+    out = dict(pages)
+    _put_channel(out, number, b"\xff" * CHANNEL_SIZE)
+    for zone in range(1, _zone_count(pages) + 1):
+        rec = _zone_record(pages, zone)
+        if rec is None or _blank(rec):
+            continue
+        members = _zone_channels(rec)
+        if number in members:
+            _put_zone(out, zone, _build_zone(rec[0x00:0x0B], [n for n in members if n != number]))
+    if number == _channel_count(pages):
+        # A record whose page is not in the set counts as used: it may hold a channel.
+        last = number - 1
+        while last > 0 and _channel_record(out, last) is not None and _blank(_channel_record(out, last)):
+            last -= 1
+        _set_channel_count(out, last)
+    return out
+
+
+def forbid_tx(pages, numbers):
+    """Set forbid TX (byte 0x18 bit 3) on each listed channel, analog or digital; return the new pages."""
+    records = [(number, _used_channel(pages, number)) for number in numbers]
+    out = dict(pages)
+    for number, rec in records:
+        _put_channel(out, number, rec[:0x18] + bytes([rec[0x18] | 0x08]) + rec[0x19:])
+    return out
+
+
+def add_zone(pages, name, numbers):
+    """Add a zone after the last one with the given channel numbers; return (new pages, zone number)."""
+    if not isinstance(name, str) or not _good_text(name.strip(" "), MAX_ZONE_NAME):
+        raise ChannelError(BAD_ZONE_NAME)
+    name = name.strip(" ")
+    if (not isinstance(numbers, (list, tuple, range)) or not 1 <= len(numbers) <= MAX_ZONE_CHANNELS
+            or not all(_is_number(n) and 1 <= n <= MAX_CHANNELS for n in numbers)):
+        raise ChannelError(BAD_ZONE_CHANNELS)
+    zone = _zone_count(pages) + 1
+    if ID_ZONES not in pages or zone > MAX_ZONES or _zone_location(zone)[0] not in pages:
+        raise ChannelError(NO_ZONE_ROOM)
+    out = dict(pages)
+    _put_zone(out, zone, _build_zone((name.encode("ascii") + b"\x00").ljust(11, b"\xff"), list(numbers)))
+    _put(out, ID_ZONES, 0, bytes([zone]))
+    return out, zone
+
+
+def free_channels(pages):
+    """How many channels can still be added to the page set."""
+    if ID_CHANNELS not in pages:
+        return 0
+    first = number = _channel_count(pages) + 1
+    while _channel_writable(pages, number):
+        number += 1
+    return number - first
+
+
+def free_zones(pages):
+    """How many zones can still be added to the page set."""
+    if ID_ZONES not in pages:
+        return 0
+    first = zone = _zone_count(pages) + 1
+    while zone <= MAX_ZONES and _zone_location(zone)[0] in pages:
+        zone += 1
+    return zone - first
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Simulated radio and seed codeplug
 
 class SimulatedDM32:
-    """A DM-32UV that speaks the read protocol over the port interface (write, read, reset_input_buffer)."""
+    """A DM-32UV that speaks the read and write protocol over the port interface (write, read, reset_input_buffer).
 
-    def __init__(self, codeplug=None, delay=0.0):
-        self.codeplug = codeplug if codeplug is not None else seed_codeplug()
+    With relocate true a written page moves to the lowest free page and the old page is superseded, like the real
+    radio's flash."""
+
+    def __init__(self, codeplug=None, delay=0.0, relocate=False):
+        self._codeplug = codeplug if codeplug is not None else seed_codeplug()
         self.delay = delay
+        self.relocate = relocate
         self.writes = []
         self.programming = False
         self._out = bytearray()
+
+    def codeplug(self):
+        """Return a copy of the radio's current codeplug."""
+        return copy.deepcopy(self._codeplug)
 
     def reset_input_buffer(self):
         self._out.clear()
@@ -557,6 +1017,9 @@ class SimulatedDM32:
     def write(self, data):
         data = bytes(data)
         self.writes.append(data)
+        if data[:1] == bytes([WRITE_CMD]):
+            self._out += self._answer_write(data)
+            return len(data)
         try:
             check_outgoing(data)
         except ForbiddenBytes:
@@ -565,16 +1028,16 @@ class SimulatedDM32:
         return len(data)
 
     def _page_bytes(self, page):
-        block = self.codeplug["pages"].get(page)
+        block = self._codeplug["pages"].get(page)
         if block is None:
             # Superseded and free pages hold their id byte throughout.
-            block = bytes([self.codeplug["page_ids"][page]]) * PAGE_SIZE
+            block = bytes([self._codeplug["page_ids"][page]]) * PAGE_SIZE
         return block
 
     def _answer(self, data):
         if data == PSEARCH:
             self.programming = False
-            return bytes([ACK]) + self.codeplug["model"].encode("ascii")[:7].ljust(7, b"\x00")
+            return bytes([ACK]) + self._codeplug["model"].encode("ascii")[:7].ljust(7, b"\x00")
         if data == PASSSTA:
             return bytes([PASSSTA_OK, 0x00, 0x00])
         if data in (SYSINFO, b"\x06"):
@@ -585,7 +1048,7 @@ class SimulatedDM32:
         if data == b"\x02":
             return b"\xff" * 8
         if data[:4] == VFRAME_PREFIX:
-            payload = self.codeplug["vframes"].get("%02X" % data[4], b"")
+            payload = self._codeplug["vframes"].get("%02X" % data[4], b"")
             return bytes([0x56, data[4], len(payload)]) + payload
         return self._answer_read(data)
 
@@ -593,12 +1056,32 @@ class SimulatedDM32:
         addr = int.from_bytes(data[1:4], "little")
         length = int.from_bytes(data[4:6], "little")
         page = addr - addr % PAGE_SIZE
-        if not self.programming or page not in self.codeplug["page_ids"]:
+        if not self.programming or page not in self._codeplug["page_ids"]:
             return b""
         if length == PAGE_SIZE and self.delay:
             time.sleep(self.delay)
         offset = addr - page
         return bytes([READ_REPLY]) + data[1:] + self._page_bytes(page)[offset:offset + length]
+
+    def _answer_write(self, data):
+        if not self.programming:
+            return b""
+        page_ids, pages = self._codeplug["page_ids"], self._codeplug["pages"]
+        allowed = {page: block for page, block in page_ids.items() if page in pages and block in WRITABLE_IDS}
+        try:
+            check_write(data, allowed)
+        except ForbiddenBytes:
+            return b""
+        addr = int.from_bytes(data[1:4], "little")
+        target = addr
+        free = sorted(page for page, block in page_ids.items() if block == FREE)
+        if self.relocate and free:
+            target = free[0]
+            page_ids[addr] = SUPERSEDED
+            del pages[addr]
+        page_ids[target] = allowed[addr]
+        pages[target] = data[6:]
+        return bytes([ACK])
 
 
 def _bcd(mhz):
