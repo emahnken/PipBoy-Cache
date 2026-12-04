@@ -819,6 +819,73 @@ class AircraftImportTests(ServiceCase):
         self.assertEqual((state['offset'], state['lines_imported']), (len(self.sim.files[sigint.ADSB_LOG]), 1))
         self.assertEqual(again.list_aircraft()['aircraft'][0]['alt_ft'], 2000)
 
+    def backlog(self, size):
+        """Append exactly size bytes of old reports, one per aircraft (a filler line pads the end)."""
+        line = '%s ICAO:%%06X Alt:1000\r\n' % RAW
+        lines = [line % (0x100000 + n) for n in range(size // len(line % 0) - 1)]
+        rest = size - sum(map(len, lines))
+        self.append(''.join(lines) + 'x' * (rest - 2) + '\r\n')
+        return lines
+
+    def frb_bytes(self, since):
+        return sum(int(c.split()[1]) for c in self.sim.received[since:] if c.startswith('frb '))
+
+    def test_long_backlog_is_skipped(self):
+        self.log('%s ICAO:A1B2C3 Alt:1000\r\n' % RAW)
+        offset = self.service.import_aircraft_now()['offset']
+        lines = self.backlog(sigint.ADSB_MAX_BACKLOG + 1000)
+        self.append('%s ICAO:ABCDEF Alt:2000\r\n' % RAW)
+        size = len(self.sim.files[sigint.ADSB_LOG])
+        sent = len(self.sim.received)
+        sigint.log.disabled = False
+        self.addCleanup(setattr, sigint.log, 'disabled', True)
+        with self.assertLogs('pipboy-sigint', 'INFO') as logs:
+            state = self.service.import_aircraft_now()
+        skipped = size - sigint.ADSB_CHUNK - offset
+        self.assertEqual((state['offset'], state['log_size'], state['skipped_bytes']), (size, size, skipped))
+        self.assertEqual(self.frb_bytes(sent), sigint.ADSB_CHUNK)
+        self.assertIn('fseek %d' % (size - sigint.ADSB_CHUNK), self.sim.received[sent:])
+        self.assertIn('Skipped %d KB of old ADS-B log.' % (skipped // 1024), [r.getMessage() for r in logs.records])
+        icaos = {plane['icao'] for plane in self.service.list_aircraft()['aircraft']}
+        self.assertIn('ABCDEF', icaos)
+        self.assertNotIn('%06X' % (0x100000 + len(lines) // 2), icaos)
+        self.assertNotIn('100000', icaos)
+        # The next check reads only new lines and skips nothing more.
+        self.append('%s ICAO:ABCDEF Alt:3000\r\n' % RAW)
+        state = self.service.import_aircraft_now()
+        self.assertEqual((state['offset'], state['skipped_bytes']), (len(self.sim.files[sigint.ADSB_LOG]), skipped))
+
+    def test_backlog_of_256_kb_is_read(self):
+        self.log('%s ICAO:A1B2C3 Alt:1000\r\n' % RAW)
+        offset = self.service.import_aircraft_now()['offset']
+        lines = self.backlog(sigint.ADSB_MAX_BACKLOG)
+        sent = len(self.sim.received)
+        state = self.service.import_aircraft_now()
+        self.assertEqual(state['skipped_bytes'], 0)
+        self.assertEqual(self.frb_bytes(sent), sigint.ADSB_CHUNK)
+        self.assertIn('fseek %d' % offset, self.sim.received[sent:])
+        self.assertLess(state['offset'], offset + sigint.ADSB_CHUNK + 1)
+        self.assertGreater(state['offset'], offset + sigint.ADSB_CHUNK - len(lines[0]))
+        self.assertIn('100000', {plane['icao'] for plane in self.service.list_aircraft()['aircraft']})
+        for _ in range(4):
+            state = self.service.import_aircraft_now()
+        self.assertEqual((state['offset'], state['skipped_bytes']), (len(self.sim.files[sigint.ADSB_LOG]), 0))
+        self.assertEqual(state['lines_imported'], len(lines) + 1)
+
+    def test_skipped_bytes_start_at_zero_after_a_restart(self):
+        self.log('%s ICAO:A1B2C3 Alt:1000\r\n' % RAW)
+        self.assertEqual(self.service.import_aircraft_now()['skipped_bytes'], 0)
+        self.backlog(sigint.ADSB_MAX_BACKLOG + 1)
+        state = self.service.import_aircraft_now()
+        self.assertGreater(state['skipped_bytes'], 0)
+        size = len(self.sim.files[sigint.ADSB_LOG])
+        self.assertEqual(json.loads(self.service.aircraft_state_path.read_text()), {'offset': size, 'log_size': size})
+        self.service.stop()
+        again = sigint.SigintService(self.tmp.name, simulate=True, sim_speed=FAST)
+        self.addCleanup(again.stop)
+        state = again.aircraft_import_status()
+        self.assertEqual((state['offset'], state['skipped_bytes']), (size, 0))
+
     def test_prune(self):
         old = time.time() - 3 * 3600
         with self.service.db_lock, self.service._db as db:

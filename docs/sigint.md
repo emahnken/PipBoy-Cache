@@ -330,7 +330,20 @@ When `aircraft_import` is on and the PortaPack is connected, the service checks
 `filesize /LOGS/ADSB.TXT` every 5 seconds (skipped while a copy or upload job
 runs), reads only the new bytes with `fopen`, `fseek <offset>`, `frb`, `fclose`
 (at most 64 KB per check), and parses complete lines. On the first check, and
-whenever the file got smaller, it starts from `max(0, size - 64 KB)`. The
+whenever the file got smaller, it starts from `max(0, size - 64 KB)`.
+
+After a gap (the PortaPack was disconnected or hung, or the service was
+stopped), the log can be far ahead of the import. Reading it 64 KB at a time
+would replay hours of old reports before any live aircraft show, and old
+reports never show on the map (it shows aircraft seen in the last few
+minutes). So when more than 256 KB is unread (`size - offset >
+ADSB_MAX_BACKLOG`, `ADSB_MAX_BACKLOG = 262144`), the check skips the old part
+the same way as the first check: it starts from `max(0, size - 64 KB)` and
+drops the first partial line. It adds the skipped bytes (the new start minus
+the old offset) to `skipped_bytes` and logs at info level `Skipped <n> KB of
+old ADS-B log.` (n = skipped bytes // 1024). Aircraft in the skipped part are
+not stored. A backlog of 256 KB or less is read in full, 64 KB per check, as
+before. The first check and a smaller file do not count as skipped. The
 `filesize` check never creates the file (`fopen` is only used when the file
 exists). Each aircraft keeps its latest callsign, squawk, altitude, position,
 heading, speed and vertical rate; positions are stored as track points and
@@ -349,7 +362,9 @@ speed_kt, speed_type, vrate, last_seen, position_time)` and
   [{"icao", "callsign", "squawk", "alt_ft", "lat", "lon", "heading",
   "speed_kt", "speed_type": "ground"|"ias"|"tas"|null, "vrate", "last_seen",
   "position_time"}], "import": {"enabled", "last_check", "last_import",
-  "offset", "log_size", "lines_imported", "error"}}`; aircraft seen within
+  "offset", "log_size", "lines_imported", "skipped_bytes", "error"}}`
+  (`skipped_bytes`: bytes skipped after gaps since the service started, 0 at
+  start, not saved); aircraft seen within
   `max_age`, newest first; unknown values are null; times are epoch seconds.
 - `GET /aircraft/tracks?icao=<hex6>&since=<epoch>` -> `{"tracks": {"<icao>":
   [[time, lat, lon, alt_ft], ...]}}`; `icao` optional; `since` defaults to one

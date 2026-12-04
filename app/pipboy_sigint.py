@@ -63,6 +63,7 @@ TEMP_SUFFIX = ".sigint-tmp"
 ADSB_LOG = "/LOGS/ADSB.TXT"
 ADSB_COMMANDS = ("filesize", "fopen", "fseek", "frb", "fclose")
 ADSB_CHUNK = 65536
+ADSB_MAX_BACKLOG = 262144
 ADSB_INTERVAL = 5
 ADSB_PRUNE_INTERVAL = 3600
 MAX_TRACK_POINTS = 2000
@@ -1056,7 +1057,7 @@ class SigintService:
         self._adsb_skip = False
         stored = self._load_import_state()
         self.adsb = {"last_check": None, "last_import": None, "offset": stored.get("offset"),
-                     "log_size": stored.get("log_size"), "lines_imported": 0, "error": None}
+                     "log_size": stored.get("log_size"), "lines_imported": 0, "skipped_bytes": 0, "error": None}
 
     # Settings
 
@@ -1605,8 +1606,12 @@ class SigintService:
                 return
             with self.lock:
                 offset, skip, clock_offset = self.adsb["offset"], self._adsb_skip, self.clock_offset or 0.0
-            if offset is None or size < offset:
-                # First check, or the log was replaced: start near the end and drop the first partial line.
+            skipped = 0
+            if offset is not None and size - offset > ADSB_MAX_BACKLOG:
+                # Skip a long backlog after a gap so live aircraft show right away.
+                skipped = max(0, size - ADSB_CHUNK) - offset
+            if offset is None or size < offset or skipped:
+                # First check, the log was replaced, or a skip: start near the end and drop the first partial line.
                 offset = max(0, size - ADSB_CHUNK)
                 skip = offset > 0
             data = b""
@@ -1653,8 +1658,11 @@ class SigintService:
             changed = (offset, size) != (self.adsb["offset"], self.adsb["log_size"])
             self.adsb.update(offset=offset, log_size=size, error=None)
             self.adsb["lines_imported"] += len(records)
+            self.adsb["skipped_bytes"] += skipped
             if records:
                 self.adsb["last_import"] = now
+        if skipped:
+            log.info("Skipped %d KB of old ADS-B log.", skipped // 1024)
         if changed:
             self._save_import_state(offset, size)
 
