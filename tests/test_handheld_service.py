@@ -478,7 +478,9 @@ class ServiceTests(unittest.TestCase):
         status, s = self.call('GET', '/status')
         self.assertEqual(status, 200)
         self.assertEqual(s, {'serial_port': 'auto', 'device': 'simulated', 'simulate': True, 'radio': 'uv82',
-                             'license': 'none', 'radios': [{'id': 'uv82', 'label': 'Baofeng UV-82'}], 'job': None, 'backups': 0,
+                             'license': 'none', 'radios': [{'id': 'uv82', 'label': 'Baofeng UV-82'},
+                                                           {'id': 'dm32', 'label': 'Baofeng DM-32UV'}],
+                             'job': None, 'backups': 0,
                              'devices': [], 'auto_device': None, 'auto_problem': NONE_MSG})
         # In simulate mode the device list is still the real one.
         (self.dev / 'ttyUSB0').write_text('')
@@ -1719,6 +1721,297 @@ class Dm32ServiceTests(unittest.TestCase):
         r = self.call('GET', '/templates/dm32?id=' + empty)[1]
         self.assertEqual((r['filename'], r['count'], len(r['skipped'])), ('template-dm32.csv', 1, 1))
         self.assertEqual(r['csv'].split('\r\n')[1].split(',')[1], 'CH4')
+
+
+# Phase 6a: reading the DM-32UV (docs/handheld.md, Phase 6a)
+
+dm32 = hh.pipboy_dm32
+DM32_READ = dm32.read_codeplug
+FROM_UV82 = 'That backup is from the Baofeng UV-82.'
+FROM_DM32 = 'That backup is from the Baofeng DM-32UV.'
+WRITE_UV82_ONLY = 'Writing works only with the Baofeng UV-82. Choose it under Radio first.'
+
+
+def quick_read(port, progress=None):
+    """read_codeplug without its pauses, so the tests run fast."""
+    return DM32_READ(port, progress, sleep=lambda s: None)
+
+
+class SilentPort:
+    """A port that never answers (a DM-32UV ignoring its first PSEARCH)."""
+
+    def __init__(self):
+        self.writes, self.closed = [], False
+
+    def write(self, data):
+        self.writes.append(bytes(data))
+        return len(data)
+
+    def read(self, n):
+        return b''
+
+    def reset_input_buffer(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class Dm32ReadServiceTests(unittest.TestCase):
+    """The radio setting, the simulated DM-32UV read job, its backups and /backups/dm32."""
+    call, wait_job = ServiceTests.call, ServiceTests.wait_job
+
+    def setUp(self):
+        ServiceTests.setUp(self)
+        patcher = mock.patch.object(dm32, 'read_codeplug', quick_read)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.folder = Path(self.tmp.name) / 'handheld' / 'backups'
+
+    def tearDown(self):
+        ServiceTests.tearDown(self)
+
+    def read_dm32(self):
+        self.assertEqual(self.call('POST', '/settings', {'radio': 'dm32'})[0], 200)
+        status, r = self.call('POST', '/download', {})
+        self.assertEqual((status, r['job']['kind']), (202, 'read'))
+        return self.wait_job()
+
+    def read_uv82(self):
+        self.call('POST', '/settings', {'radio': 'uv82'})
+        self.call('POST', '/download', {})
+        return self.wait_job()['backup_id']
+
+    def test_radio_setting(self):
+        s = self.call('GET', '/status')[1]
+        self.assertEqual((s['radio'], [r['id'] for r in s['radios']]), ('uv82', ['uv82', 'dm32']))
+        for bad in ('dm-32', 'DM32', '', 32, None, ['dm32']):
+            with self.subTest(radio=bad):
+                self.assertEqual(self.call('POST', '/settings', {'radio': bad}),
+                                 (400, {'error': 'The radio must be uv82 (Baofeng UV-82) or dm32 (Baofeng DM-32UV).'}))
+        status, s = self.call('POST', '/settings', {'radio': 'dm32'})
+        self.assertEqual((status, s['radio']), (200, 'dm32'))
+        saved = json.loads((Path(self.tmp.name) / 'handheld' / 'settings.json').read_text())
+        self.assertEqual(saved['radio'], 'dm32')
+        self.assertEqual(hh.HandheldService(self.tmp.name, simulate=True).settings['radio'], 'dm32')
+
+    def test_dm32_read_and_backup(self):
+        uv_id = self.read_uv82()
+        job = self.read_dm32()
+        self.assertEqual((job['state'], job['done'], job['total'], job['error'], job['message']),
+                         ('done', 207, 207, None, 'Saved a backup with 7 channels.'))
+        bid = job['backup_id']
+        self.assertNotEqual(bid, uv_id)
+        dump = dm32.dump_codeplug(dm32.seed_codeplug())
+        path = self.folder / (bid + '.dm32')
+        self.assertEqual(path.read_bytes(), dump)
+        self.assertFalse((self.folder / (bid + '.img')).exists())
+        if os.name == 'posix':
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        backups = self.call('GET', '/backups')[1]['backups']
+        self.assertEqual([(b['id'], b['radio']) for b in backups], [(bid, 'dm32'), (uv_id, 'uv82')])
+        meta = backups[0]
+        self.assertEqual(len(meta['created']), 19)
+        del meta['created']
+        self.assertEqual(meta, {'id': bid, 'radio': 'dm32', 'label': 'Baofeng DM-32UV',
+                                'firmware': 'DM32.NRFB.01.050', 'known_model': True, 'channel_count': 7,
+                                'size': len(dump), 'complete': True, 'note': None})
+        self.assertEqual(self.call('GET', '/status')[1]['backups'], 2)
+
+        status, r = self.call('GET', '/backups/dm32?id=' + bid)
+        self.assertEqual(status, 200)
+        self.assertEqual(r['backup'], backups[0] | {'created': r['backup']['created']})
+        del r['backup']
+        self.assertEqual(r, json.loads(json.dumps(dm32.decode_codeplug(dm32.seed_codeplug()))))
+        self.assertEqual((len(r['channels']), len(r['zones']), len(r['talk_groups']), len(r['radio_ids'])),
+                         (7, 2, 3, 1))
+
+        # The simulated radio lives as long as the service: a second read gives the same backup.
+        second = self.read_dm32()['backup_id']
+        self.assertEqual((self.folder / (second + '.dm32')).read_bytes(), dump)
+
+    def test_dm32_backup_answers(self):
+        uv_id = self.read_uv82()
+        bid = self.read_dm32()['backup_id']
+        not_found = (404, {'error': 'That backup was not found.'})
+        for bad in ('20990101-000000', '../x', 'x', '', bid + '.dm32'):
+            with self.subTest(id=bad):
+                self.assertEqual(self.call('GET', '/backups/dm32?id=' + request.quote(bad)), not_found)
+        self.assertEqual(self.call('GET', '/backups/dm32?id=' + uv_id), (400, {'error': FROM_UV82}))
+        for path in ('/backups/channels?id=', '/backups/settings?id='):
+            with self.subTest(path=path):
+                self.assertEqual(self.call('GET', path + bid), (400, {'error': FROM_DM32}))
+                self.assertEqual(self.call('GET', path + uv_id)[0], 200)
+        self.assertEqual(self.call('POST', '/backups/dm32', {'id': bid})[0], 405)
+
+        path = self.folder / (bid + '.dm32')
+        good = path.read_bytes()
+        for damaged in (b'{', b'[]', good.replace(b'pipboy-dm32-1', b'pipboy-dm32-9')):
+            path.write_bytes(damaged)
+            self.assertEqual(self.call('GET', '/backups/dm32?id=' + bid),
+                             (500, {'error': 'That backup file is damaged.'}))
+        path.write_bytes(good)
+        self.assertEqual(self.call('GET', '/backups/dm32?id=' + bid)[0], 200)
+
+    def test_templates_and_write_refused(self):
+        uv_id = self.read_uv82()
+        bid = self.read_dm32()['backup_id']
+        self.assertEqual(self.call('POST', '/templates/create', {'name': 'From DM', 'backup_id': bid}),
+                         (400, {'error': 'Templates can be made only from UV-82 backups.'}))
+        self.assertEqual(self.call('GET', '/templates')[1]['templates'], [])
+        status, view = self.call('POST', '/templates/create', {'name': 'Kit', 'backup_id': uv_id})
+        self.assertEqual(status, 200)
+        tid = view['template']['id']
+        # The radio setting is still dm32: writing is refused before anything is read or sent.
+        before = self.call('GET', '/job')[1]['job']
+        with mock.patch.object(self.service, '_open_port', side_effect=AssertionError('opened')):
+            for template_id in (tid, 't20990101-000000'):
+                self.assertEqual(self.call('POST', '/templates/write', {'id': template_id}),
+                                 (400, {'error': WRITE_UV82_ONLY}))
+        self.assertEqual(self.call('GET', '/job')[1]['job']['id'], before['id'])
+        # The UV-82 still writes once it is chosen again.
+        self.call('POST', '/settings', {'radio': 'uv82'})
+        self.assertEqual(self.call('POST', '/templates/write', {'id': tid})[0], 202)
+        self.assertEqual(self.wait_job()['state'], 'done')
+
+    def test_write_job_checks_radio(self):
+        # The write job checks the setting again before it opens the port.
+        job = self.service._new_job('write', 'Reading the radio before writing: block 0 of 102.', 't20990101-000000')
+        self.service.settings['radio'] = 'dm32'
+        with mock.patch.object(self.service, '_open_port', side_effect=AssertionError('opened')):
+            self.service._run_write(job, 'simulated', 'Kit', {})
+        self.assertEqual((job['state'], job['error']), ('failed', WRITE_UV82_ONLY))
+
+    def test_delete(self):
+        bid = self.read_dm32()['backup_id']
+        self.assertEqual(self.call('POST', '/backups/delete', {'id': bid}), (200, {'deleted': bid}))
+        self.assertFalse(list(self.folder.glob(bid + '*')))
+        self.assertEqual(self.call('POST', '/backups/delete', {'id': bid}), (404, {'error': 'That backup was not found.'}))
+        self.assertEqual(self.call('GET', '/backups')[1]['backups'], [])
+
+    def test_ids_and_limit_count_both_kinds(self):
+        now = time.localtime()
+        base = time.strftime('%Y%m%d-%H%M%S', now)
+        (self.folder / (base + '.dm32')).write_bytes(b'')
+        self.assertEqual(self.service._free_backup_id(now), base + '-2')
+        (self.folder / (base + '.dm32')).unlink()
+        for i in range(50):
+            (self.folder / ('20260101-000000-%d.json' % (i + 2))).write_text(json.dumps({'radio': 'dm32'}))
+            (self.folder / ('20260102-000000-%d.json' % (i + 2))).write_text(json.dumps({'radio': 'uv82'}))
+        self.call('POST', '/settings', {'radio': 'dm32'})
+        self.assertEqual(self.call('POST', '/download', {}),
+                         (400, {'error': 'There are already 100 backups. Delete some first.'}))
+
+    def test_busy(self):
+        self.service.sim_dm32.delay = 0.1
+        self.call('POST', '/settings', {'radio': 'dm32'})
+        status, r = self.call('POST', '/download', {})
+        self.assertEqual((status, r['job']['total'], r['job']['done']), (202, 200, 0))
+        self.assertEqual(r['job']['message'], 'Reading block 0 of 200.')
+        self.assertEqual(self.call('POST', '/download', {}), (409, {'error': 'A download is already running.'}))
+        self.assertEqual(self.wait_job()['state'], 'done')
+
+
+class Dm32ReadJobTests(unittest.TestCase):
+    """The DM-32UV read job in-process: the retry, the port settings, closing and the errors."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.service = hh.HandheldService(self.tmp.name, simulate=True, sim_delay=0, sigint_url=NOBODY,
+                                          mesh_url=NOBODY)
+        patcher = mock.patch.object(dm32, 'read_codeplug', quick_read)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.opened = []
+
+    def run_job(self, ports):
+        ports = list(ports)
+
+        def open_port(device, radio='uv82'):
+            self.assertEqual((device, radio), ('simulated', 'dm32'))
+            port = ports.pop(0)
+            self.opened.append((time.monotonic(), port))
+            return port
+
+        job = self.service._new_job('read', 'Reading block 0 of 200.', total=200)
+        with mock.patch.object(self.service, '_open_port', open_port):
+            self.service._run_dm32_download(job, 'simulated')
+        return job
+
+    def test_retry_after_no_answer(self):
+        silent, radio = SilentPort(), dm32.SimulatedDM32()
+        radio.close = mock.Mock()
+        job = self.run_job([silent, radio])
+        self.assertEqual((job['state'], job['done'], job['total']), ('done', 207, 207))
+        self.assertEqual(silent.writes, [b'PSEARCH'])
+        self.assertTrue(silent.closed)
+        radio.close.assert_called_once_with()
+        self.assertGreaterEqual(self.opened[1][0] - self.opened[0][0], 0.39)
+        self.assertTrue(job['backup_id'])
+        for data in radio.writes:
+            dm32.check_outgoing(data)
+            self.assertNotEqual(data[:1], b'\x57')
+
+    def test_two_silent_tries_fail(self):
+        first, second = SilentPort(), SilentPort()
+        job = self.run_job([first, second])
+        self.assertEqual((job['state'], job['error'], job['message']),
+                         ('failed', dm32.NO_ANSWER, 'The download failed.'))
+        self.assertTrue(first.closed and second.closed)
+        self.assertEqual(len(self.opened), 2)
+        self.assertEqual(self.service.list_backups(), {'backups': []})
+
+    def test_other_errors_do_not_retry(self):
+        class WrongRadio(dm32.SimulatedDM32):
+            def read(self, n):
+                data = super().read(n)
+                return data.replace(b'DP570UV', b'UV5R   ')
+
+        job = self.run_job([WrongRadio()])
+        self.assertEqual((job['state'], job['error']), ('failed', dm32.NOT_DM32 % 'UV5R'))
+        self.assertEqual(len(self.opened), 1)
+
+    def test_forbidden_bytes_and_lost_connection(self):
+        with mock.patch.object(dm32, 'read_codeplug', side_effect=dm32.ForbiddenBytes('no')):
+            job = self.run_job([SilentPort()])
+        self.assertEqual(job['error'], 'The download stopped because of an internal error. Nothing more was sent.')
+        with mock.patch.object(dm32, 'read_codeplug', side_effect=OSError('unplugged')):
+            job = self.run_job([SilentPort()])
+        self.assertEqual(job['error'], hh.DOWNLOAD_LOST)
+        with mock.patch.object(self.service, '_save_dm32_backup', side_effect=OSError('disk full')):
+            job = self.run_job([dm32.SimulatedDM32()])
+        self.assertEqual(job['error'], hh.DOWNLOAD_LOST)
+
+    def test_real_port_settings(self):
+        opened = []
+
+        class FakeSerial:
+            def __init__(self, *args, **kwargs):
+                opened.append((args, kwargs))
+
+        fake = mock.Mock(Serial=FakeSerial, EIGHTBITS=8, PARITY_NONE='N', STOPBITS_ONE=1,
+                         SerialException=OSError)
+        with mock.patch.dict('sys.modules', {'serial': fake}):
+            self.service._open_port('/dev/ttyUSB0', 'dm32')
+            self.service._open_port('/dev/ttyUSB0')
+        self.assertEqual(opened, [
+            (('/dev/ttyUSB0', 115200), {'bytesize': 8, 'parity': 'N', 'stopbits': 1, 'timeout': 5,
+                                        'write_timeout': 2}),
+            (('/dev/ttyUSB0', 9600), {'bytesize': 8, 'parity': 'N', 'stopbits': 1, 'timeout': 1,
+                                      'write_timeout': 2}),
+        ])
+
+    def test_no_channel_data_logged(self):
+        with self.assertLogs(hh.log, level='INFO') as logs:
+            hh.log.disabled = False
+            try:
+                self.run_job([SilentPort(), dm32.SimulatedDM32()])
+            finally:
+                hh.log.disabled = True
+        text = '\n'.join(logs.output)
+        for secret in ('SIMPLEX 2M', 'PIPBOY', '1234567', 'Home'):
+            self.assertNotIn(secret, text)
 
 
 if __name__ == '__main__':

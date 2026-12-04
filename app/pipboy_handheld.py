@@ -3,7 +3,7 @@
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
 # Handheld radio service (Baofeng UV-82): reads the radio's memory through its USB programming cable, keeps backups and
 # channel templates, writes a template back (channel memory and names only), allowlisted bytes only, local JSON API
-# (docs/handheld.md).
+# (docs/handheld.md). Phase 6a also reads (never writes) a Baofeng DM-32UV through the same cable (docs/dm32.md).
 
 import argparse
 import csv
@@ -25,7 +25,13 @@ from pathlib import Path
 from urllib import request as urlrequest
 from urllib.parse import parse_qs, urlsplit
 
-log = logging.getLogger("pipboy-handheld")
+# pipboy_dm32 lives next to this file; this works however the service is started.
+_APP_DIR = str(Path(__file__).resolve().parent)
+if _APP_DIR not in sys.path:
+    sys.path.insert(0, _APP_DIR)
+import pipboy_dm32  # noqa: E402
+
+log =logging.getLogger("pipboy-handheld")
 
 # Protocol (Baofeng UV-5R family with the UV-82 ident; facts from docs/handheld.md).
 MAGIC_UV82 = bytes.fromhex("50BBFF20130105")
@@ -70,7 +76,7 @@ TONES = (
 MAX_TEMPLATES = 50
 WRITE_PAUSE = 3.0
 POWER_LEVELS = {0: ("High", 4.0), 1: ("Low", 1.0)}
-RADIOS = [{"id": "uv82", "label": "Baofeng UV-82"}]
+RADIOS = [{"id": "uv82", "label": "Baofeng UV-82"}, {"id": "dm32", "label": "Baofeng DM-32UV"}]
 RADIO_LABELS = {radio["id"]: radio["label"] for radio in RADIOS}
 
 BAUD = 9600
@@ -102,6 +108,19 @@ UNKNOWN_FIRMWARE = ("This radio reported firmware %s, which is not a known UV-82
                     "the radio before relying on them.")
 DOWNLOAD_LOST = ("The connection to the radio was lost or the backup could not be saved. Check the cable and try "
                  "again.")
+BAD_RADIO = "The radio must be uv82 (Baofeng UV-82) or dm32 (Baofeng DM-32UV)."
+
+# Phase 6a: reading the DM-32UV (docs/handheld.md, Phase 6a; protocol in docs/dm32.md)
+DM32_BAUD = 115200
+DM32_READ_TIMEOUT = 5
+DM32_WRITE_TIMEOUT = 2
+DM32_RETRY_PAUSE = 0.4
+DM32_PAGES = 200  # the page scan of a real DM-32UV; the job starts with this total
+DM32_INTERNAL = "The download stopped because of an internal error. Nothing more was sent."
+FROM_UV82 = "That backup is from the Baofeng UV-82."
+FROM_DM32 = "That backup is from the Baofeng DM-32UV."
+TEMPLATE_UV82_ONLY = "Templates can be made only from UV-82 backups."
+WRITE_UV82_ONLY = "Writing works only with the Baofeng UV-82. Choose it under Radio first."
 
 # Phase 5b sentences (docs/handheld.md, Phase 5b)
 TEMPLATE_ID_RE = re.compile(r"^t\d{8}-\d{6}(-\d{1,3})?$")
@@ -1150,8 +1169,8 @@ def check_setting(key, value):
                                                                   and ".." not in value)):
             raise ApiError(400, "The programming cable must be auto or a device path under /dev/.")
     elif key == "radio":
-        if value not in RADIO_LABELS:
-            raise ApiError(400, "The radio must be uv82 (Baofeng UV-82).")
+        if not isinstance(value, str) or value not in RADIO_LABELS:
+            raise ApiError(400, BAD_RADIO)
     elif key == "license":
         if not isinstance(value, str) or value not in LICENSES:
             raise ApiError(400, BAD_LICENSE)
@@ -1398,6 +1417,8 @@ class HandheldService:
         self._job_ids = 0
         # Simulate mode: one radio image for the service's lifetime, so downloads see what was written.
         self.sim_image = seed_image()
+        # ... and one simulated DM-32UV, separate from the simulated UV-82.
+        self.sim_dm32 = pipboy_dm32.SimulatedDM32(pipboy_dm32.seed_codeplug(), delay=sim_delay)
 
     # Settings
 
@@ -1517,10 +1538,11 @@ class HandheldService:
                 raise ApiError(400, IN_USE[listed["in_use"]])
         return device
 
-    def _new_job(self, kind, message, template_id=None):
+    def _new_job(self, kind, message, template_id=None, total=len(READ_ADDRESSES)):
         self._job_ids += 1
         self.job = {"id": self._job_ids, "kind": kind, "state": "running",
-                    "stage": "before" if kind == "write" else None, "done": 0, "total": len(READ_ADDRESSES), "message": message, "error": None, "backup_id": None,
+                    "stage": "before" if kind == "write" else None, "done": 0, "total": total, "message": message,
+                    "error": None, "backup_id": None,
                     "template_id": template_id, "before_backup_id": None, "after_backup_id": None, "written": None,
                     "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
         return self.job
@@ -1533,23 +1555,33 @@ class HandheldService:
             if len(self._backup_ids()) >= MAX_BACKUPS:
                 raise ApiError(400, TOO_MANY)
             device = self._pick_device(scan)
-            job = self._new_job("read", "Reading block 0 of %d." % len(READ_ADDRESSES))
-            thread = threading.Thread(target=self._run_download, args=(job, device), name="handheld-download",
-                                      daemon=True)
+            if self.settings["radio"] == "dm32":
+                job = self._new_job("read", "Reading block 0 of %d." % DM32_PAGES, total=DM32_PAGES)
+                target = self._run_dm32_download
+            else:
+                job = self._new_job("read", "Reading block 0 of %d." % len(READ_ADDRESSES))
+                target = self._run_download
+            thread = threading.Thread(target=target, args=(job, device), name="handheld-download", daemon=True)
             thread.start()
             return {"job": dict(job)}
 
-    def _open_port(self, device):
+    def _open_port(self, device, radio="uv82"):
         if device == "simulated":
+            if radio == "dm32":
+                return self.sim_dm32
             with self.lock:
                 return SimulatedUV82(image=self.sim_image, delay=self.sim_delay)
         try:
             import serial
         except ImportError:
             raise CloneError(NO_PYSERIAL)
+        if radio == "dm32":
+            baud, timeout, write_timeout = DM32_BAUD, DM32_READ_TIMEOUT, DM32_WRITE_TIMEOUT
+        else:
+            baud, timeout, write_timeout = BAUD, 1, 2
         try:
-            return serial.Serial(device, BAUD, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
-                                 stopbits=serial.STOPBITS_ONE, timeout=1, write_timeout=2)
+            return serial.Serial(device, baud, bytesize=serial.EIGHTBITS, parity=serial.PARITY_NONE,
+                                 stopbits=serial.STOPBITS_ONE, timeout=timeout, write_timeout=write_timeout)
         except (OSError, ValueError, serial.SerialException) as exc:
             raise CloneError("Could not open the programming cable %s (%s)."
                              % (device, getattr(exc, "strerror", None) or exc))
@@ -1596,6 +1628,47 @@ class HandheldService:
         log.info("Saved handheld backup %s.", backup_id)
         self._end_job(job, "done", None, "Saved a backup with %d channels." % meta["channel_count"])
 
+    def _read_dm32(self, job, device):
+        """Read the DM-32UV's codeplug. A first try that gets no answer is tried once more after closing the port
+        and waiting (a DM-32UV sometimes ignores the first PSEARCH after the cable is plugged in)."""
+        def progress(done, total):
+            self._progress(job, done, total)
+
+        for attempt in (1, 2):
+            port = None
+            try:
+                port = self._open_port(device, "dm32")
+                return pipboy_dm32.read_codeplug(port, progress)
+            except pipboy_dm32.DM32Error as exc:
+                if attempt == 2 or str(exc) != pipboy_dm32.NO_ANSWER:
+                    raise
+                log.info("The DM-32UV on %s did not answer; trying once more.", device)
+            finally:
+                self._close_port(port)
+            time.sleep(DM32_RETRY_PAUSE)
+
+    def _run_dm32_download(self, job, device):
+        """The DM-32UV read job (read only: read_codeplug sends nothing but allowlisted commands)."""
+        try:
+            codeplug = self._read_dm32(job, device)
+            backup_id, meta = self._save_dm32_backup(codeplug)
+        except (CloneError, pipboy_dm32.DM32Error) as exc:
+            log.error("DM-32UV download from %s failed: %s", device, exc)
+            self._end_job(job, "failed", str(exc))
+            return
+        except pipboy_dm32.ForbiddenBytes as exc:
+            log.error("DM-32UV download from %s stopped: %s", device, exc)
+            self._end_job(job, "failed", DM32_INTERNAL)
+            return
+        except Exception as exc:  # noqa: BLE001 - serial errors, disk errors
+            log.error("DM-32UV download from %s failed (%s).", device, type(exc).__name__)
+            self._end_job(job, "failed", DOWNLOAD_LOST)
+            return
+        with self.lock:
+            job["backup_id"] = backup_id
+        log.info("Saved DM-32UV backup %s.", backup_id)
+        self._end_job(job, "done", None, "Saved a backup with %d channels." % meta["channel_count"])
+
     def _end_job(self, job, state, error, message=None):
         with self.lock:
             job["state"], job["error"] = state, error
@@ -1611,6 +1684,7 @@ class HandheldService:
         scan = None if self.simulate else self.scan_devices()
         with self.lock:
             self._check_busy()
+            self._check_write_radio()
             if len(self._backup_ids()) > MAX_BACKUPS - 2:
                 raise ApiError(400, NO_ROOM)
             template = self._load_template(template_id)
@@ -1623,6 +1697,11 @@ class HandheldService:
                                       name="handheld-write", daemon=True)
             thread.start()
             return {"job": dict(job)}
+
+    def _check_write_radio(self):
+        """Writing works only with the UV-82 (phase 6a never writes to the DM-32UV)."""
+        if self.settings["radio"] != "uv82":
+            raise ApiError(400, WRITE_UV82_ONLY)
 
     def _write_progress(self, job, stage, done, total):
         messages = {"before": "Reading the radio before writing: block %d of %d.", "write": "Writing block %d of %d.",
@@ -1643,6 +1722,12 @@ class HandheldService:
                 raise CloneError(WRITE_UNKNOWN_FIRMWARE % (firmware or "(none)"))
             return apply_template(before, records)
 
+        with self.lock:
+            radio = self.settings["radio"]
+        if radio != "uv82":
+            log.error("Writing template %s refused: the radio setting is %s.", template_id, radio)
+            self._end_job(job, "failed", WRITE_UV82_ONLY)
+            return
         port = None
         try:
             try:
@@ -1738,24 +1823,41 @@ class HandheldService:
             pass
         return ids
 
+    def _free_backup_id(self, now):
+        """A backup id for this time that no .img, .dm32 or .json file uses yet (call with the lock held)."""
+        base = time.strftime("%Y%m%d-%H%M%S", now)
+        backup_id = base
+        for number in range(2, 1000):
+            if not any((self.backups_dir / (backup_id + suffix)).exists() for suffix in (".img", ".dm32", ".json")):
+                return backup_id
+            backup_id = "%s-%d" % (base, number)
+        raise RuntimeError("No free backup id.")
+
     def _save_backup(self, image, note=None):
         decoded = decode_image(image)
         now = time.localtime()
-        base = time.strftime("%Y%m%d-%H%M%S", now)
         with self.lock:
-            backup_id = base
-            for number in range(2, 1000):
-                if not (self.backups_dir / (backup_id + ".img")).exists() and \
-                        not (self.backups_dir / (backup_id + ".json")).exists():
-                    break
-                backup_id = "%s-%d" % (base, number)
-            else:
-                raise RuntimeError("No free backup id.")
+            backup_id = self._free_backup_id(now)
             meta = {"id": backup_id, "created": time.strftime("%Y-%m-%dT%H:%M:%S", now), "radio": "uv82",
                     "label": RADIO_LABELS["uv82"], "firmware": decoded["firmware"],
                     "known_model": decoded["known_model"], "channel_count": len(decoded["channels"]),
                     "size": len(image), "complete": decoded["complete"], "note": note}
             self._write_file(self.backups_dir / (backup_id + ".img"), image, self.backups_dir)
+            self._write_json(self.backups_dir / (backup_id + ".json"), meta, self.backups_dir)
+        return backup_id, meta
+
+    def _save_dm32_backup(self, codeplug):
+        """Save a DM-32UV codeplug as backups/<id>.dm32 (dump_codeplug, mode 0600) and its meta."""
+        decoded = pipboy_dm32.decode_codeplug(codeplug)
+        data = pipboy_dm32.dump_codeplug(codeplug)
+        now = time.localtime()
+        with self.lock:
+            backup_id = self._free_backup_id(now)
+            meta = {"id": backup_id, "created": time.strftime("%Y-%m-%dT%H:%M:%S", now), "radio": "dm32",
+                    "label": RADIO_LABELS["dm32"], "firmware": decoded["firmware"],
+                    "known_model": decoded["known_firmware"], "channel_count": decoded["channel_count"],
+                    "size": len(data), "complete": True, "note": None}
+            self._write_file(self.backups_dir / (backup_id + ".dm32"), data, self.backups_dir)
             self._write_json(self.backups_dir / (backup_id + ".json"), meta, self.backups_dir)
         return backup_id, meta
 
@@ -1793,6 +1895,8 @@ class HandheldService:
         meta = self._read_meta(backup_id)
         if meta is None:
             raise ApiError(404, NOT_FOUND)
+        if meta.get("radio") == "dm32":
+            raise ApiError(400, FROM_DM32)
         try:
             image = (self.backups_dir / (backup_id + ".img")).read_bytes()
         except FileNotFoundError:
@@ -1814,12 +1918,34 @@ class HandheldService:
         return {"backup": meta, "complete": decoded["complete"], "settings": decoded["settings"],
                 "note": None if decoded["complete"] else LEGACY_NOTE}
 
+    def backup_dm32(self, backup_id):
+        """A DM-32UV backup's meta and everything decode_codeplug returns (docs/handheld.md, Phase 6a)."""
+        if not isinstance(backup_id, str) or not BACKUP_ID_RE.match(backup_id):
+            raise ApiError(404, NOT_FOUND)
+        meta = self._read_meta(backup_id)
+        if meta is None:
+            raise ApiError(404, NOT_FOUND)
+        if meta.get("radio") != "dm32":
+            raise ApiError(400, FROM_UV82)
+        try:
+            data = (self.backups_dir / (backup_id + ".dm32")).read_bytes()
+        except FileNotFoundError:
+            raise ApiError(404, NOT_FOUND)
+        try:
+            decoded = pipboy_dm32.decode_codeplug(pipboy_dm32.load_codeplug(data))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            log.error("DM-32UV backup %s is damaged (%s).", backup_id, type(exc).__name__)
+            raise ApiError(500, "That backup file is damaged.")
+        result = {"backup": meta}
+        result.update(decoded)
+        return result
+
     def delete_backup(self, body):
         check_body(body, ("id",))
         backup_id = check_backup_id(body.get("id"))
         with self.lock:
             found = False
-            for suffix in (".img", ".json"):
+            for suffix in (".img", ".dm32", ".json"):
                 try:
                     (self.backups_dir / (backup_id + suffix)).unlink()
                     found = True
@@ -2033,8 +2159,13 @@ class HandheldService:
 
     def _backup_image(self, backup_id):
         """The raw image of a backup, or raise ApiError (404 unknown, 500 damaged)."""
-        if not isinstance(backup_id, str) or not BACKUP_ID_RE.match(backup_id) or self._read_meta(backup_id) is None:
+        meta = None
+        if isinstance(backup_id, str) and BACKUP_ID_RE.match(backup_id):
+            meta = self._read_meta(backup_id)
+        if meta is None:
             raise ApiError(404, NOT_FOUND)
+        if meta.get("radio") == "dm32":
+            raise ApiError(400, TEMPLATE_UV82_ONLY)
         try:
             image = (self.backups_dir / (backup_id + ".img")).read_bytes()
         except FileNotFoundError:
@@ -2092,7 +2223,7 @@ def _parse_template(data, template_id):
 
 # HTTP API
 
-GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings", "/templates",
+GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings", "/backups/dm32", "/templates",
               "/templates/get", "/templates/dm32")
 POST_ROUTES = ("/settings", "/download", "/backups/delete", "/templates/create", "/templates/rename",
                "/templates/delete", "/templates/channel", "/templates/remove", "/templates/move", "/templates/write",
@@ -2166,6 +2297,8 @@ class HandheldHandler(BaseHTTPRequestHandler):
                 return 200, service.list_backups()
             if path == "/backups/settings":
                 return 200, service.backup_settings((query.get("id") or [""])[0])
+            if path == "/backups/dm32":
+                return 200, service.backup_dm32((query.get("id") or [""])[0])
             if path == "/templates":
                 return 200, service.list_templates()
             if path == "/templates/get":
@@ -2212,12 +2345,12 @@ def make_server(service, host, port):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PipBoy-Cache handheld radio (Baofeng UV-82) service: backups, "
-                                                 "templates, and writing channels.")
+    parser = argparse.ArgumentParser(description="PipBoy-Cache handheld radio service: Baofeng UV-82 backups, "
+                                                 "templates and writing channels; reading the Baofeng DM-32UV.")
     parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8098)
-    parser.add_argument("--simulate", action="store_true", help="use a simulated UV-82 instead of the cable")
+    parser.add_argument("--simulate", action="store_true", help="use a simulated UV-82 and DM-32UV instead of the cable")
     parser.add_argument("--sim-delay", type=float, default=0.03, metavar="SECONDS",
                         help="with --simulate: seconds the simulated radio waits per block")
     parser.add_argument("--dev-root", default="/dev", help="for tests: the folder used as /dev")

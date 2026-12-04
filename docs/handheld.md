@@ -5,7 +5,8 @@ December 2, 2026. Phase 5a.2 adds the full backup (all of the radio's extra
 memory) and a read-only settings view. Phase 5a.3 adds cable detection.
 Phase 5b adds templates and writing channels to the radio (see "Phase 5b"). Phase 5c adds a rules
 check for transmit channels (see "Phase 5c"). Phase 5d exports a
-template for the DM-32 (see "Phase 5d").
+template for the DM-32 (see "Phase 5d"). Phase 6a reads the Baofeng DM-32UV
+itself, read only (see "Phase 6a" and `docs/dm32.md`).
 
 PipBoy-Cache can read the channels stored in a Baofeng UV-82 through its USB
 programming cable, keep the result as a backup, and show the channels on the
@@ -426,7 +427,7 @@ JSON API (errors are `{"error": "<sentence>"}` with a 4xx/5xx status):
   mode `devices` is still the real list.
 - `POST /api/handheld/settings` `{"serial_port"?, "radio"?}` → status. `serial_port`
   is `auto` or a path under `/dev/` (at most 200 characters, no `..`); `radio` is
-  only `uv82`. Unknown keys: 400 "Unknown setting: <key>".
+  `uv82` or (phase 6a) `dm32`. Unknown keys: 400 "Unknown setting: <key>".
 - `POST /api/handheld/download` `{}` → 202 `{"job": job}`. A running job: 409 "A
   download is already running." Not simulating and no usable port: 400 with the
   `auto_problem` sentence, or for a chosen path the "not found" or "in use"
@@ -460,7 +461,7 @@ Error sentences from the download:
 
 ## Portal
 
-`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32)`
+`/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32|backups/dm32)`
 is proxied to `PIPBOY_HANDHELD_URL` (default `http://127.0.0.1:8098`) like the
 PortaPack service: admin password required, JSON only, request bodies at most
 4096 bytes, 15 second timeout, and when the service is down: "The handheld radio
@@ -1036,3 +1037,99 @@ In the open template, an "Export for the DM-32" section:
   import this file as the channel list. Importing does not add channels to a
   zone: add them on the Zone tab (up to 64 channels per zone). Check the
   channels in the CPS before writing to the radio."
+
+## Phase 6a: reading the Baofeng DM-32UV
+
+The DM-32UV uses the same programming cable as the UV-82. Its protocol,
+backup format and decoding are in `docs/dm32.md` and `app/pipboy_dm32.py`; this
+section is how the handheld service, portal, installer and page use them.
+**Phase 6a never writes to the DM-32UV.**
+
+### Service
+
+- `RADIOS` is `[{"id": "uv82", "label": "Baofeng UV-82"}, {"id": "dm32",
+  "label": "Baofeng DM-32UV"}]`. Setting `radio` accepts `uv82` or `dm32`; any
+  other value: 400 "The radio must be uv82 (Baofeng UV-82) or dm32 (Baofeng
+  DM-32UV)." `GET /status` returns both in `radios` and the setting in `radio`.
+- `app/pipboy_handheld.py` imports `pipboy_dm32` from its own folder (put the
+  folder on `sys.path` first, so it works however the service is started).
+- `POST /download` reads the radio named by the `radio` setting. Busy, port
+  choice, in-use and backup-limit rules are the same for both radios.
+- **DM-32UV read job.** Open the port at 115200 baud, 8 data bits, no parity, 1
+  stop bit, read timeout 5 seconds, write timeout 2 seconds, and call
+  `pipboy_dm32.read_codeplug(port, progress)`. When the first try fails with
+  `pipboy_dm32.NO_ANSWER`, close the port, sleep 0.4 seconds, open it again and
+  try once more (a real DM-32UV sometimes ignores the first `PSEARCH` after the
+  cable is plugged in). Always close the port at the end. In simulate mode use one
+  `SimulatedDM32(seed_codeplug(), delay=<--sim-delay>)` for the service's
+  lifetime (separate from the simulated UV-82).
+- Job: the same fields as a UV-82 read (`kind` `"read"`). It starts at `done` 0,
+  `total` 200, message "Reading block 0 of 200."; each `progress(done, total)`
+  sets `done`, `total` and "Reading block <done> of <total>.". Errors: a
+  `DM32Error` fails the job with its sentence; `ForbiddenBytes` fails it with
+  "The download stopped because of an internal error. Nothing more was sent."
+  (logged); any other error, or a failure to save, fails it with the
+  "connection to the radio was lost" sentence used for the UV-82. Channel data is
+  never logged.
+- **DM-32UV backup.** `backups/<id>.dm32` holds `dump_codeplug(codeplug)` (mode
+  0600) and `backups/<id>.json` the meta: `{"id", "created", "radio": "dm32",
+  "label": "Baofeng DM-32UV", "firmware", "known_model"
+  (`known_firmware`), "channel_count", "size" (bytes of the .dm32 file),
+  "complete": true, "note": null}`. An id is taken when either `<id>.img` or
+  `<id>.dm32` exists. The backup limit counts both kinds.
+- `GET /api/handheld/backups` lists both kinds, newest first.
+- `GET /api/handheld/backups/dm32?id=<id>` → `{"backup": meta, "model",
+  "firmware", "known_firmware", "warning", "info", "channel_count", "channels",
+  "zones", "talk_groups", "radio_ids", "missing"}` (everything
+  `decode_codeplug` returns, plus `backup`). Unknown id: 404 "That backup was not
+  found." A UV-82 backup: 400 "That backup is from the Baofeng UV-82." A file
+  that `load_codeplug` refuses: 500 "That backup file is damaged."
+- `GET /backups/channels` and `GET /backups/settings` with a DM-32UV backup:
+  400 "That backup is from the Baofeng DM-32UV."
+- `POST /backups/delete` deletes `<id>.dm32` or `<id>.img`, and `<id>.json`.
+- `POST /templates/create` from a DM-32UV backup: 400 "Templates can be made
+  only from UV-82 backups."
+- `POST /templates/write` (and the write job) refuses unless the `radio` setting
+  is `uv82`: 400 "Writing works only with the Baofeng UV-82. Choose it under
+  Radio first." This check comes right after the running-job check, before
+  anything is read or sent.
+- The phase 5d DM-32 export, the rules check and receive-only stay as they are.
+
+### Portal and install
+
+- `HANDHELD_PATH` also accepts `backups/dm32` (GET), proxied like the others.
+- `scripts/install_handheld_service.sh` also installs `app/pipboy_dm32.py` next to
+  `pipboy_handheld.py` (`install -m 0644`). `DeviceAllow=char-ttyUSB rw` already
+  covers the cable.
+
+### Page (phase 6a)
+
+- A **Radio** card above the cable card: heading "Radio", the line "Which radio
+  is plugged in:", then one button per entry in `radios` with its `label`; the one
+  matching `radio` is marked "Selected" (and disabled). A button saves
+  `{"radio": id}` with `POST /settings` and redraws. Under them, when `radio` is
+  `dm32`: "Reading only. Writing to the DM-32UV comes later."
+- Steps when `radio` is `dm32`: "Turn the radio off.", "Plug the programming cable
+  into the radio's side jack and into PipBoy-Cache.", "Turn the radio on.",
+  "Select Read from radio." (the UV-82 steps stay as they are).
+- Backups list: each row also shows its `label`. A `dm32` row has "Show DM-32
+  backup" and "Delete" only (no "Show channels", "Show settings" or "Make
+  template").
+- When a read job ends with a backup and that backup's `radio` is `dm32`, the
+  page shows the DM-32 view for it (as a UV-82 read shows its channels).
+- **DM-32 view** (`GET /backups/dm32`): heading "DM-32UV backup", the line "Read
+  only. Writing to the DM-32UV comes later.", the `warning` when present, then:
+  - "Radio information": a two-column table (Setting, Value) from `info`.
+  - "Channels": a table with Number, Name, Mode, Receive, Transmit, Receive tone,
+    Transmit tone, Power, Width, Color code, Time slot, Talk group, Forbid TX.
+    Null values show as an empty cell; Forbid TX shows "Yes" or "No"; Time slot
+    shows "TS 1" / "TS 2". "No channels." when empty.
+  - "Zones": one line per zone, "<name> (<count> channels):" followed by the
+    channels as "<number> <name>" (the number alone when it is not in the
+    channel list), joined by ", ". "No zones." when empty.
+  - "Talk groups": a table with Name, Number, Type. "No talk groups." when empty.
+  - "Radio IDs": a table with Name, ID. "No radio IDs." when empty.
+  Tables scroll sideways inside their own box at phone width.
+- Templates: when `radio` is not `uv82`, "Write to radio" is disabled and the
+  line "Choose the Baofeng UV-82 under Radio to write a template." is shown next
+  to it.
