@@ -5,6 +5,8 @@
 # channel templates, writes a template back (channel memory and names only), allowlisted bytes only, local JSON API
 # (docs/handheld.md). Phase 6a also reads a Baofeng DM-32UV through the same cable (docs/dm32.md); phase 6b writes its
 # analog channels and zones (DM-32UV templates, restoring a DM-32UV backup), rewriting live channel and zone pages only.
+# Phase 7 changes radio settings on both radios, digital channels, talk groups and radio IDs in DM-32UV templates, and
+# adds many channels to a template at once.
 
 import argparse
 import csv
@@ -21,16 +23,18 @@ import sys
 import tempfile
 import threading
 import time
+from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib import request as urlrequest
 from urllib.parse import parse_qs, urlsplit
 
-# pipboy_dm32 lives next to this file; this works however the service is started.
+# pipboy_dm32 and pipboy_uv82_settings live next to this file; this works however the service is started.
 _APP_DIR = str(Path(__file__).resolve().parent)
 if _APP_DIR not in sys.path:
     sys.path.insert(0, _APP_DIR)
 import pipboy_dm32  # noqa: E402
+import pipboy_uv82_settings  # noqa: E402
 
 log =logging.getLogger("pipboy-handheld")
 
@@ -68,6 +72,9 @@ DTCS_CODES = (
 # (radio 0x1000-0x17FF). Settings, VFOs, DTMF codes, calibration and band limits are never written.
 WRITE_ADDRESSES = tuple(range(0x0000, 0x0800, SMALL_BLOCK_SIZE)) + tuple(range(0x1000, 0x1800, SMALL_BLOCK_SIZE))
 WRITE_SET = frozenset(WRITE_ADDRESSES)
+# Phase 7: a settings write sends only these 16-byte blocks (docs/handheld.md, UV-82 settings).
+SETTINGS_ADDRESSES = pipboy_uv82_settings.SETTINGS_ADDRESSES
+SETTINGS_SET = frozenset(SETTINGS_ADDRESSES)
 WRITE_BLOCK = 4 + SMALL_BLOCK_SIZE
 TONES = (
     67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8,
@@ -81,7 +88,7 @@ RADIOS = [{"id": "uv82", "label": "Baofeng UV-82"}, {"id": "dm32", "label": "Bao
 RADIO_LABELS = {radio["id"]: radio["label"] for radio in RADIOS}
 
 BAUD = 9600
-MAX_BODY = 4096
+MAX_BODY = 131072
 MAX_PATH = 200
 MAX_BACKUPS = 100
 SERIAL_RE = re.compile(r"^/dev/[A-Za-z0-9._/:+-]+$")
@@ -207,7 +214,10 @@ DM32_BAD_FORBID = "Forbid must be 1 or 0."
 DM32_EMPTY = "This template has no channels the DM-32 can use."
 
 # Phase 6b: writing to the DM-32UV (docs/handheld.md, Phase 6b; protocol and editing rules in docs/dm32.md)
-DM32_CONTEXT_IDS = (0x42, 0x43, 0x44, 0x67)  # kept read only in a template: TX contacts, talk groups, radio IDs
+DM32_CONTEXT_IDS = (0x43,)  # kept read only in a template: TX contacts of channels 2048 and up
+# Templates made before phase 7 also kept TX contacts, talk groups and radio IDs read only.
+DM32_OLD_CONTEXT_IDS = (0x42, 0x43, 0x44, 0x67)
+DM32_CONTACT_IDS = (0x0B, 0x42, 0x44, 0x67)  # a template with these pages can change talk groups and radio IDs
 DM32_NEEDED_IDS = (0x12, 0x5C)  # channel and zone memory
 DM32_ZONE_SIZE = 64
 DM32_ZONE_NAME = 10
@@ -227,7 +237,8 @@ IMPORT_NO_ROOM = "Only %d more channels fit in this DM-32UV template; %d would b
 IMPORT_NO_ZONE_ROOM = "There is no room for another zone in this DM-32UV template."
 IMPORT_ZONE_DEFAULT = "PipBoy"
 RESTORE_UV82 = "Restoring works with DM-32UV backups. For a UV-82 backup, make a template from it and write that."
-RESTORE_RADIO = "This backup is from the Baofeng DM-32UV. Choose it under Radio first."
+BACKUP_FOR = "This backup is from the %s. Choose it under Radio first."
+RESTORE_RADIO = BACKUP_FOR % "Baofeng DM-32UV"
 DM32_WRITE_FIRMWARE = ("PipBoy-Cache writes only to DM-32UV radios with tested firmware (DM32.NRFB.01.050 or "
                        "DM32.01.01.046). This radio reported firmware %s. Nothing was written.")
 DM32_WRITE_MISSING = "The radio does not have the memory pages %s that this %s uses. Nothing was written."
@@ -243,10 +254,41 @@ NOTE_AFTER_RESTORE = "After restoring %s"
 READ_TITLE = "Reading the radio"
 WRITE_TITLE = "Writing %s"
 RESTORE_TITLE = "Restoring backup %s"
-WRITE_KINDS = ("write", "restore")
+WRITE_KINDS = ("write", "restore", "settings")
 RULE_REASONS_DM32 = dict(RULE_REASONS, frs_gmrs=(
     "FRS and GMRS need a radio certified for those services (FCC Part 95). The DM-32UV is not certified for them."),
     murs="MURS needs a radio certified for MURS (FCC Part 95). The DM-32UV is not certified for it.")
+
+# Phase 7: radio settings, digital channels, adding many channels (docs/handheld.md, Phase 7)
+NO_SETTINGS_MEMORY = "This backup does not have the radio's settings memory. Read the radio again."
+SETTINGS_TITLE = "Changing radio settings"
+NOTE_BEFORE_SETTINGS = "Before changing settings"
+NOTE_AFTER_SETTINGS = "After changing settings"
+SETTINGS_SAME = "The radio already has these settings. Nothing was written."
+SETTINGS_MISSING = "The radio does not have the memory pages %s that these settings use. Nothing was written."
+SETTINGS_DIFFERENT = "Reading the radio back found differences in the settings. The backup made before writing is %s."
+SETTINGS_MATCHED = "Changed %d settings. Reading the radio back matched."
+SETTINGS_MATCHED_ONE = "Changed 1 setting. Reading the radio back matched."
+DMR_ID_WARNING = "Set your own DMR ID under Radio IDs before transmitting on this channel."
+OWN_DMR_ID = 1000000  # DMR IDs below this are not a person's own ID
+TALK_GROUPS_DM32_ONLY = "Talk groups are only on the DM-32UV."
+RADIO_IDS_DM32_ONLY = "Radio IDs are only on the DM-32UV."
+MAX_ADD = 200
+ADD_COUNT = "Choose 1 to 200 channels to add."
+ZONES_DM32_ONLY = "Zones are only on the DM-32UV."
+ADD_NO_ROOM = "Only %d more channels fit in this template; %d would be added."
+ADD_CHANNEL_ERROR = "Channel %d: %s"
+ADD_ZONE_DEFAULT = "Repeaters"
+
+
+# What differs between the write jobs of one radio (template, restore and settings writes).
+# UV-82: notes (before, after); apply(before) -> target image; addresses compared and written; count(written) -> the
+# job's written; same, readback_failed sentences; different(addresses, before id) and matched(before, target, written)
+# -> sentences.
+UV82Plan = namedtuple("UV82Plan", "notes apply addresses count same readback_failed different matched")
+# DM-32UV: notes; ids that must be live; target(live pages) -> {id: page}; missing(ids), different(ids, before id) and
+# matched(changed ids, live pages, target) -> sentences; same sentence.
+DM32Plan = namedtuple("DM32Plan", "notes ids target missing same different matched")
 
 
 class ApiError(Exception):
@@ -276,9 +318,10 @@ def check_outgoing(data):
         if (data[3] == BLOCK_SIZE and addr in READ_ADDRESSES) or \
                 (data[3] == SMALL_BLOCK_SIZE and addr in SMALL_READ_ADDRESSES):
             return data
-    # Phase 5b: one 16-byte write to channel memory or names, header and data together.
+    # Phase 5b: one 16-byte write to channel memory or names, header and data together; phase 7 adds the settings
+    # blocks.
     if len(data) == WRITE_BLOCK and data[0] == 0x58 and data[3] == SMALL_BLOCK_SIZE and \
-            (data[1] << 8 | data[2]) in WRITE_SET:
+            (data[1] << 8 | data[2]) in WRITE_SET | SETTINGS_SET:
         return data
     raise ForbiddenBytes("Refusing to send %s to the radio." % (data[:8].hex() or "nothing"))
 
@@ -317,23 +360,33 @@ def download_image(port, progress=None, sleep=time.sleep):
     return _clone_read(port, progress, sleep)
 
 
-def write_image(port, make_target, progress=None, sleep=time.sleep):
-    """Read the radio, then write the channel memory and name blocks that differ from make_target(before), in the
-    same session (docs/handheld.md, Write protocol). Returns (before, target, written addresses)."""
+def _block(image, addr):
+    """The 16 bytes of the block at radio address addr in an image."""
+    offset = pipboy_uv82_settings.block_offset(addr)
+    return image[offset:offset + SMALL_BLOCK_SIZE]
+
+
+def _different_blocks(image, other, addresses):
+    """The addresses whose 16-byte blocks differ between two images, in the order given."""
+    return [addr for addr in addresses if _block(image, addr) != _block(other, addr)]
+
+
+def write_image(port, make_target, progress=None, sleep=time.sleep, addresses=WRITE_ADDRESSES):
+    """Read the radio, then write the blocks at addresses (channel memory and names, or the settings blocks) that
+    differ from make_target(before), in the same session (docs/handheld.md, Write protocol). Returns (before, target,
+    written addresses)."""
     before = _clone_read(port, (lambda done, total: progress("before", done, total)) if progress else None, sleep)
     target = bytes(make_target(before))
     if len(target) != IMAGE_SIZE:
         raise ValueError("The image to write must be %d bytes, not %d." % (IMAGE_SIZE, len(target)))
-    written = [addr for addr in WRITE_ADDRESSES
-               if before[addr + IDENT_SIZE:addr + IDENT_SIZE + 16] != target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]]
+    written = _different_blocks(before, target, addresses)
     if not written:
         return before, target, written
     # The radio's answer to the last block's ACK: ACK or nothing are both fine.
     if _read(port, 1) not in (b"", bytes([ACK])):
         raise CloneError(WRITE_REFUSED % written[0])
     for done, addr in enumerate(written, 1):
-        data = target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]
-        _send(port, bytes([0x58, addr >> 8, addr & 0xFF, SMALL_BLOCK_SIZE]) + data)
+        _send(port, bytes([0x58, addr >> 8, addr & 0xFF, SMALL_BLOCK_SIZE]) + _block(target, addr))
         sleep(0.05)
         if _read(port, 1) != bytes([ACK]):
             raise CloneError(WRITE_REFUSED % addr)
@@ -926,9 +979,17 @@ def dm32_rule_channels(channels):
             for channel in channels if not channel["receive_only"]]
 
 
-def dm32_tx_warning(channel):
-    """The transmit warning of a decoded DM-32UV channel (None when it is receive only)."""
-    return None if channel["receive_only"] else tx_warning(channel)
+def dm32_tx_warning(channel, radio_ids=()):
+    """The transmit warning of a decoded DM-32UV channel (None when it is receive only): the band sentence, and for a
+    digital channel whose radio ID is missing or not a person's own DMR ID, the DMR ID sentence after it."""
+    if channel["receive_only"]:
+        return None
+    warnings = [tx_warning(channel)]
+    if channel.get("digital"):
+        dmr_id = next((entry["id"] for entry in radio_ids if entry["index"] == channel.get("radio_id")), None)
+        if dmr_id is None or dmr_id < OWN_DMR_ID:
+            warnings.append(DMR_ID_WARNING)
+    return " ".join(warning for warning in warnings if warning) or None
 
 
 def _dm32_mhz(hz):
@@ -1045,11 +1106,11 @@ def dm32_import_fields(channels, license):
     return fields, skipped, changes
 
 
-def dm32_zone_names(template_name, count):
+def dm32_zone_names(template_name, count, default=IMPORT_ZONE_DEFAULT):
     """Names of the count zones an import makes: the template name in printable ASCII, cut to 10 characters
-    (PipBoy when nothing is left); a second or third zone is that name cut to 8 plus " 2" or " 3"."""
+    (default when nothing is left); a second or third zone is that name cut to 8 plus " 2" or " 3"."""
     base = "".join(char for char in template_name if 0x20 <= ord(char) <= 0x7E).strip(" ")
-    base = base[:DM32_ZONE_NAME].strip(" ") or IMPORT_ZONE_DEFAULT
+    base = base[:DM32_ZONE_NAME].strip(" ") or default
     return [base] + ["%s %d" % (base[:DM32_ZONE_NAME - 2].strip(" "), k) for k in range(2, count + 1)]
 
 
@@ -1060,9 +1121,41 @@ def dm32_import(pages, fields, zone_names):
     for channel in fields:
         pages, number = pipboy_dm32.add_channel(pages, channel)
         numbers.append(number)
+    return dm32_add_zones(pages, zone_names, numbers), numbers[0]
+
+
+def dm32_add_zones(pages, zone_names, numbers):
+    """New zones named zone_names holding numbers, up to 64 each, in order; returns the new pages (ChannelError)."""
     for k, name in enumerate(zone_names):
         pages, _ = pipboy_dm32.add_zone(pages, name, numbers[k * DM32_ZONE_SIZE:(k + 1) * DM32_ZONE_SIZE])
-    return pages, numbers[0]
+    return pages
+
+
+def dm32_talk_group_index(pages, fields):
+    """Channel fields whose talk_group may be an object {"number", "name", "call_type"?}: that talk group is found or
+    added (add_talk_group) and replaced by its index. Returns (pages, fields, whether a talk group was added)."""
+    group = fields.get("talk_group") if isinstance(fields, dict) else None
+    if not isinstance(group, dict):
+        return pages, fields, False
+    new, index = pipboy_dm32.add_talk_group(pages, group.get("name"), group.get("number"),
+                                            group.get("call_type", "Group Call"))
+    added = new.get(pipboy_dm32.ID_TALK_GROUPS) != pages.get(pipboy_dm32.ID_TALK_GROUPS)
+    return new, dict(fields, talk_group=index), added
+
+
+def dm32_add_many(pages, channels, zone_names):
+    """Add channels (check_fields fields; talk_group may be an object) in order, then put them in new zones. Returns
+    (pages, numbers, talk groups added). A ChannelError names the channel: "Channel <i>: <sentence>"."""
+    numbers, groups_added = [], 0
+    for i, channel in enumerate(channels, 1):
+        try:
+            pages, fields, added = dm32_talk_group_index(pages, channel)
+            pages, number = pipboy_dm32.add_channel(pages, fields)
+        except pipboy_dm32.ChannelError as exc:
+            raise pipboy_dm32.ChannelError(ADD_CHANNEL_ERROR % (i, exc))
+        numbers.append(number)
+        groups_added += added
+    return dm32_add_zones(pages, zone_names, numbers), numbers, groups_added
 
 
 def apply_template(image, records):
@@ -1157,7 +1250,7 @@ def seed_image():
 
 class SimulatedUV82:
     """A fake UV-82 behind a port object (write, read, reset_input_buffer, close) that speaks the read protocol and
-    accepts 16-byte writes to WRITE_ADDRESSES."""
+    accepts 16-byte writes to WRITE_ADDRESSES and SETTINGS_ADDRESSES."""
 
     def __init__(self, image=None, delay=0.0):
         image = seed_image() if image is None else bytes(image)
@@ -1238,7 +1331,7 @@ class SimulatedUV82:
                     return
                 block, self.pending = bytes(self.pending), bytearray()
                 addr = block[1] << 8 | block[2]
-                if addr in WRITE_SET:
+                if addr in WRITE_SET or addr in SETTINGS_SET:
                     if self.delay:
                         time.sleep(self.delay)
                     with self.lock:
@@ -1535,8 +1628,10 @@ class HandheldService:
         self._job_ids = 0
         # Simulate mode: one radio image for the service's lifetime, so downloads see what was written.
         self.sim_image = seed_image()
-        # ... and one simulated DM-32UV, separate from the simulated UV-82; a write moves pages like the real radio.
-        self.sim_dm32 = pipboy_dm32.SimulatedDM32(pipboy_dm32.seed_codeplug(), delay=sim_delay, relocate=True)
+        # ... and one simulated DM-32UV, separate from the simulated UV-82; a write moves pages like the real radio. It
+        # has settings and the contact index (phase 7).
+        self.sim_dm32 = pipboy_dm32.SimulatedDM32(pipboy_dm32.seed_codeplug(extended=True), delay=sim_delay,
+                                                  relocate=True)
 
     # Settings
 
@@ -1844,7 +1939,7 @@ class HandheldService:
         if chosen == radio:
             return True
         log.error("Write job %d refused: the radio setting is %s.", job["id"], chosen)
-        self._end_job(job, "failed", RESTORE_RADIO if job["kind"] == "restore" else TEMPLATE_FOR % RADIO_LABELS[radio])
+        self._end_job(job, "failed", (TEMPLATE_FOR if job["kind"] == "write" else BACKUP_FOR) % RADIO_LABELS[radio])
         return False
 
     def _write_progress(self, job, stage, done, total, messages=None):
@@ -1855,16 +1950,38 @@ class HandheldService:
             job["message"] = messages[stage] % (done, total)
 
     def _run_write(self, job, device, name, records):
-        template_id = job["template_id"]
+        """The UV-82 template write job: channel memory and names."""
+        def different(addresses, before_id):
+            return WRITE_DIFFERENT % (", ".join(str(n) for n in _locations(addresses)), before_id)
 
+        self._run_uv82_job(job, device, UV82Plan(
+            notes=(NOTE_BEFORE % name, NOTE_AFTER % name), apply=lambda before: apply_template(before, records),
+            addresses=WRITE_ADDRESSES, count=lambda written: len(_locations(written)), same=WRITE_SAME,
+            readback_failed=WRITE_READBACK_FAILED, different=different,
+            matched=lambda before, target, written: WRITE_MATCHED % len(_locations(written))))
+
+    def _run_uv82_settings(self, job, device, changes):
+        """The UV-82 settings job: the changes applied to what the radio holds now, settings blocks only."""
+        def matched(before, target, written):
+            return _settings_matched(len(pipboy_uv82_settings.changed_keys(before, target)))
+
+        self._run_uv82_job(job, device, UV82Plan(
+            notes=(NOTE_BEFORE_SETTINGS, NOTE_AFTER_SETTINGS),
+            apply=lambda before: pipboy_uv82_settings.apply(before, changes), addresses=SETTINGS_ADDRESSES,
+            count=len, same=SETTINGS_SAME, readback_failed=DM32_READBACK_FAILED,
+            different=lambda addresses, before_id: SETTINGS_DIFFERENT % before_id, matched=matched))
+
+    def _run_uv82_job(self, job, device, plan):
+        """The UV-82 write job steps (docs/handheld.md, Write job): back up the radio, write the blocks at
+        plan.addresses that differ from plan.apply(before), read the radio back and compare those blocks."""
         def make_target(before):
-            before_id, _ = self._save_backup(before, note=NOTE_BEFORE % name)
+            before_id, _ = self._save_backup(before, note=plan.notes[0])
             with self.lock:
                 job["before_backup_id"] = job["backup_id"] = before_id
             firmware = _firmware(before)
             if not any(mark in firmware for mark in KNOWN_FIRMWARE):
                 raise CloneError(WRITE_UNKNOWN_FIRMWARE % (firmware or "(none)"))
-            return apply_template(before, records)
+            return plan.apply(before)
 
         if not self._job_radio_ok(job, "uv82"):
             return
@@ -1872,55 +1989,51 @@ class HandheldService:
         try:
             try:
                 port = self._open_port(device)
-                _, target, written = write_image(
-                    port, make_target, progress=lambda stage, done, total: self._write_progress(job, stage, done, total))
+                before, target, written = write_image(
+                    port, make_target, progress=lambda stage, done, total: self._write_progress(job, stage, done, total),
+                    addresses=plan.addresses)
             finally:
                 self._close_port(port)
-            locations = sorted({_location_of(addr) for addr in written})
             with self.lock:
-                job["written"] = len(locations)
+                job["written"] = plan.count(written)
             if not written:
-                log.info("Template %s already matches the radio; nothing was written.", template_id)
-                self._end_job(job, "done", None, WRITE_SAME)
+                log.info("Write job %d: the radio already matches; nothing was written.", job["id"])
+                self._end_job(job, "done", None, plan.same)
                 return
-            log.info("Wrote %d blocks of template %s; reading the radio back.", len(written), template_id)
+            log.info("Write job %d wrote %d blocks; reading the radio back.", job["id"], len(written))
             after = self._read_back(job, device)
         except CloneError as exc:
-            log.error("Writing template %s to %s failed: %s", template_id, device, exc)
+            log.error("Write job %d to %s failed: %s", job["id"], device, exc)
             self._end_job(job, "failed", str(exc))
             return
         except ForbiddenBytes as exc:
-            log.error("Writing template %s to %s stopped: %s", template_id, device, exc)
+            log.error("Write job %d to %s stopped: %s", job["id"], device, exc)
             self._end_job(job, "failed", WRITE_INTERNAL)
             return
         except Exception as exc:  # noqa: BLE001 - serial errors, disk errors
-            log.error("Writing template %s to %s failed (%s): %s", template_id, device, type(exc).__name__, exc)
+            log.error("Write job %d to %s failed (%s): %s", job["id"], device, type(exc).__name__, exc)
             before_id = job["before_backup_id"]
             self._end_job(job, "failed", WRITE_LOST % before_id if before_id else DOWNLOAD_LOST)
             return
         if after is None:
-            self._end_job(job, "failed", WRITE_READBACK_FAILED)
+            self._end_job(job, "failed", plan.readback_failed)
             return
         try:
-            after_id, _ = self._save_backup(after, note=NOTE_AFTER % name)
+            after_id, _ = self._save_backup(after, note=plan.notes[1])
         except Exception as exc:  # noqa: BLE001 - disk errors
-            log.error("Could not save the backup after writing template %s (%s): %s", template_id,
-                      type(exc).__name__, exc)
-            self._end_job(job, "failed", WRITE_READBACK_FAILED)
+            log.error("Write job %d could not save the backup after writing (%s): %s", job["id"], type(exc).__name__,
+                      exc)
+            self._end_job(job, "failed", plan.readback_failed)
             return
         with self.lock:
             job["after_backup_id"] = job["backup_id"] = after_id
-        different = sorted({_location_of(addr) for addr in WRITE_ADDRESSES
-                            if after[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]
-                            != target[addr + IDENT_SIZE:addr + IDENT_SIZE + 16]})
+        different = _different_blocks(after, target, plan.addresses)
         if different:
-            log.error("Reading the radio back after writing template %s found %d different locations.", template_id,
-                      len(different))
-            self._end_job(job, "failed", WRITE_DIFFERENT % (", ".join(str(n) for n in different),
-                                                            job["before_backup_id"]))
+            log.error("Write job %d: reading the radio back found %d different blocks.", job["id"], len(different))
+            self._end_job(job, "failed", plan.different(different, job["before_backup_id"]))
             return
-        log.info("Template %s written and checked; backups %s and %s.", template_id, job["before_backup_id"], after_id)
-        self._end_job(job, "done", None, WRITE_MATCHED % len(locations))
+        log.info("Write job %d written and checked; backups %s and %s.", job["id"], job["before_backup_id"], after_id)
+        self._end_job(job, "done", None, plan.matched(before, target, written))
 
     def _read_back(self, job, device):
         """Read the radio again after writing (up to READBACK_TRIES tries); the image, or None when it fails."""
@@ -1954,7 +2067,8 @@ class HandheldService:
     # Writing to the DM-32UV: a DM-32UV template or a restored backup (docs/handheld.md, DM-32UV write job)
 
     def start_restore(self, body):
-        """Write a DM-32UV backup's channel and zone pages back to the radio (the checks in the documented order)."""
+        """Write a DM-32UV backup's writable pages (channels, zones, talk groups, contacts, radio IDs and settings)
+        back to the radio (the checks in the documented order)."""
         check_body(body, ("id",))
         backup_id = body.get("id")
         scan = None if self.simulate else self.scan_devices()
@@ -1977,22 +2091,86 @@ class HandheldService:
             thread.start()
             return {"job": dict(job)}
 
+    # Radio settings (docs/handheld.md, Radio settings API and job)
+
+    def _settings_source(self, backup_id):
+        """(meta, radio, settings data) of a backup: a UV-82 image or a DM-32UV page set. Raises ApiError (404
+        unknown, 500 damaged)."""
+        meta = self._backup_meta(backup_id)
+        if meta.get("radio") == "dm32":
+            return meta, "dm32", pipboy_dm32.page_set(self._dm32_backup_codeplug(backup_id)[1])
+        return meta, "uv82", self._backup_image(backup_id)
+
+    def radio_settings(self, backup_id):
+        """A backup's settings with their help text, choices and current values."""
+        with self.lock:
+            meta, radio, data = self._settings_source(backup_id)
+        if radio == "dm32":
+            settings = pipboy_dm32.decode_settings(data)
+        else:
+            settings = pipboy_uv82_settings.decode(data)
+        return {"backup": meta, "radio": radio, "settings": settings}
+
+    def start_settings_write(self, body):
+        """Change settings on the radio a backup came from (the checks in the documented order). The job applies the
+        changes to what the radio holds when it starts, never to the old backup."""
+        check_body(body, ("id", "changes"))
+        scan = None if self.simulate else self.scan_devices()
+        with self.lock:
+            self._check_busy()
+            _, radio, data = self._settings_source(body.get("id"))
+            if self.settings["radio"] != radio:
+                raise ApiError(400, BACKUP_FOR % RADIO_LABELS[radio])
+            changes = body.get("changes")
+            _check_settings_changes(radio, data, changes)
+            device = self._pick_device(scan)
+            self._check_backup_room()
+            total = DM32_PAGES if radio == "dm32" else len(READ_ADDRESSES)
+            job = self._new_job("settings", "Reading the radio before writing: block 0 of %d." % total, None, total,
+                                radio, SETTINGS_TITLE)
+            target = self._run_dm32_settings if radio == "dm32" else self._run_uv82_settings
+            thread = threading.Thread(target=target, args=(job, device, dict(changes)), name="handheld-settings",
+                                      daemon=True)
+            thread.start()
+            return {"job": dict(job)}
+
     def _dm32_progress(self, job, stage):
         messages = {"before": "Reading the radio before writing: block %d of %d.", "write": "Writing page %d of %d.",
                     "check": "Checking the radio: block %d of %d."}
         return lambda done, total: self._write_progress(job, stage, done, total, messages)
 
     def _run_dm32_write(self, job, device, target, what, name):
-        """The DM-32UV write job. target is {logical id: 4096 bytes}; what is "template" or "backup" and name the
-        template name or backup id (for the notes and sentences)."""
-        if not self._job_radio_ok(job, "dm32"):
-            return
+        """The DM-32UV write job of a template or restored backup. target is {logical id: 4096 bytes}; what is
+        "template" or "backup" and name the template name or backup id (for the notes and sentences)."""
         if what == "template":
             notes = (NOTE_BEFORE % name, NOTE_AFTER % name)
         else:
             notes = (NOTE_BEFORE_RESTORE % name, NOTE_AFTER_RESTORE % name)
+        self._run_dm32_job(job, device, DM32Plan(
+            notes=notes, ids=sorted(target), target=lambda live: target,
+            missing=lambda ids: DM32_WRITE_MISSING % (_page_list(ids), what), same=DM32_WRITE_SAME % what,
+            different=lambda ids, before_id: DM32_WRITE_DIFFERENT % (_page_list(ids), before_id),
+            matched=lambda changed, live, target: DM32_WRITE_MATCHED % (len(changed), what)))
+
+    def _run_dm32_settings(self, job, device, changes):
+        """The DM-32UV settings job: page 04 of what the radio holds now, with the changes applied."""
+        def target(live):
+            return {pipboy_dm32.SETTINGS_ID: pipboy_dm32.apply_settings(live, changes)[pipboy_dm32.SETTINGS_ID]}
+
+        def matched(changed, live, target):
+            return _settings_matched(_changed_dm32_settings(live, target))
+
+        self._run_dm32_job(job, device, DM32Plan(
+            notes=(NOTE_BEFORE_SETTINGS, NOTE_AFTER_SETTINGS), ids=[pipboy_dm32.SETTINGS_ID], target=target,
+            missing=lambda ids: SETTINGS_MISSING % _page_list(ids), same=SETTINGS_SAME,
+            different=lambda ids, before_id: SETTINGS_DIFFERENT % before_id, matched=matched))
+
+    def _run_dm32_job(self, job, device, plan):
+        """A DM-32UV write job (docs/handheld.md, DM-32UV write job): the steps, then the end of the job."""
+        if not self._job_radio_ok(job, "dm32"):
+            return
         try:
-            error, message = self._dm32_write_steps(job, device, target, what, notes)
+            error, message = self._dm32_write_steps(job, device, plan)
         except (CloneError, pipboy_dm32.DM32Error) as exc:
             # Only the before read lets these through: it has saved nothing yet.
             log.error("Write job %d: reading the DM-32UV on %s failed: %s", job["id"], device, exc)
@@ -2014,24 +2192,26 @@ class HandheldService:
             log.info("Write job %d done: %s", job["id"], message)
             self._end_job(job, "done", None, message)
 
-    def _dm32_write_steps(self, job, device, target, what, notes):
-        """Steps 1-6 of the DM-32UV write job; returns (error, message) for the end of the job."""
+    def _dm32_write_steps(self, job, device, plan):
+        """Steps 1-6 of the DM-32UV write job; returns (error, message) for the end of the job. The target is
+        plan.target(the before read's live pages), computed once every id in plan.ids is live."""
         before = self._read_dm32(job, device, self._dm32_progress(job, "before"))
-        before_id, _ = self._save_dm32_backup(before, note=notes[0])
+        before_id, _ = self._save_dm32_backup(before, note=plan.notes[0])
         with self.lock:
             job["before_backup_id"] = job["backup_id"] = before_id
         firmware = pipboy_dm32.decode_codeplug(before)["firmware"]
         if firmware not in pipboy_dm32.TESTED_FIRMWARE:
             return DM32_WRITE_FIRMWARE % (firmware or "(unknown)"), None
         live = pipboy_dm32.page_set(before)
-        missing = sorted(block for block in target if block not in live)
+        missing = sorted(block for block in plan.ids if block not in live)
         if missing:
-            return DM32_WRITE_MISSING % (_page_list(missing), what), None
+            return plan.missing(missing), None
+        target = plan.target(live)
         changed = sorted(block for block in target if target[block] != live[block])
         if not changed:
             with self.lock:
                 job["written"] = 0
-            return None, DM32_WRITE_SAME % what
+            return None, plan.same
         try:
             self._write_dm32_pages(job, device, {block: target[block] for block in changed}, set(live))
         except (CloneError, pipboy_dm32.DM32Error) as exc:
@@ -2043,7 +2223,7 @@ class HandheldService:
         if after is None:
             return DM32_READBACK_FAILED, None
         try:
-            after_id, _ = self._save_dm32_backup(after, note=notes[1])
+            after_id, _ = self._save_dm32_backup(after, note=plan.notes[1])
         except Exception as exc:  # noqa: BLE001 - disk errors
             log.error("Write job %d could not save the backup after writing (%s).", job["id"], type(exc).__name__)
             return DM32_READBACK_FAILED, None
@@ -2053,8 +2233,8 @@ class HandheldService:
         after_pages = pipboy_dm32.page_set(after)
         different = sorted(block for block in target if after_pages.get(block) != target[block])
         if different:
-            return DM32_WRITE_DIFFERENT % (_page_list(different), before_id), None
-        return None, DM32_WRITE_MATCHED % (len(changed), what)
+            return plan.different(different, before_id), None
+        return None, plan.matched(changed, live, target)
 
     def _write_dm32_pages(self, job, device, pages, expected):
         """write_pages in a new session after a 0.4 s pause; one more try (after closing and another pause) when the
@@ -2293,7 +2473,8 @@ class HandheldService:
     def _dm32_template_view(self, template):
         """A DM-32UV template view: its pages and context decoded, the room left and the rules check."""
         decoded = pipboy_dm32.decode_codeplug(_dm32_template_codeplug(template))
-        channels = [dict(channel, tx_warning=dm32_tx_warning(channel)) for channel in decoded["channels"]]
+        channels = [dict(channel, tx_warning=dm32_tx_warning(channel, decoded["radio_ids"]))
+                    for channel in decoded["channels"]]
         rules = self._rules(dm32_rule_channels(channels), "dm32")
         meta = self._meta_fields(template)
         meta.update({"channel_count": len(channels),
@@ -2301,6 +2482,7 @@ class HandheldService:
                      "issues": len(rules["issues"])})
         return {"template": meta, "radio": "dm32", "firmware": template["firmware"], "channels": channels,
                 "zones": decoded["zones"], "talk_groups": decoded["talk_groups"], "radio_ids": decoded["radio_ids"],
+                "contacts_editable": all(block in template["pages"] for block in DM32_CONTACT_IDS),
                 "free_channels": pipboy_dm32.free_channels(template["pages"]),
                 "free_zones": pipboy_dm32.free_zones(template["pages"]), "rules": rules}
 
@@ -2349,15 +2531,15 @@ class HandheldService:
         return self._template_view(template)
 
     def _dm32_template_parts(self, backup_id):
-        """The DM-32UV template fields of a DM-32UV backup: its writable pages, its read-only context pages and
-        firmware. The backup must have channel and zone memory."""
+        """The DM-32UV template fields of a DM-32UV backup: its TEMPLATE_IDS pages (never the settings), its read-only
+        context page and firmware. The backup must have channel and zone memory."""
         codeplug = self._dm32_backup_codeplug(backup_id)[1]
         pages = pipboy_dm32.page_set(codeplug)
         if any(block not in pages for block in DM32_NEEDED_IDS):
             raise ApiError(400, NO_CHANNEL_MEMORY)
         return {"radio": "dm32",
                 "firmware": pipboy_dm32.decode_codeplug(codeplug)["firmware"],
-                "pages": {block: page for block, page in pages.items() if block in pipboy_dm32.WRITABLE_IDS},
+                "pages": {block: page for block, page in pages.items() if block in pipboy_dm32.TEMPLATE_IDS},
                 "context": {block: page for block, page in pages.items() if block in DM32_CONTEXT_IDS}}
 
     def _change_template(self, body, keys, change, dm32_keys=None, dm32_change=None):
@@ -2515,6 +2697,52 @@ class HandheldService:
                           "changes": changes}
         return view
 
+    def add_talk_group(self, body):
+        """Add a talk group to a DM-32UV template, or find the same number and call type: the view plus its index."""
+        found = {}
+
+        def edit(pages):
+            pages, found["index"] = pipboy_dm32.add_talk_group(pages, body.get("name"), body.get("number"),
+                                                               body.get("call_type", "Group Call"))
+            return pages
+
+        def change(template):
+            if template["radio"] != "dm32":
+                raise ApiError(400, TALK_GROUPS_DM32_ONLY)
+            _edit_pages(template, edit)
+        view = self._change_template(body, ("name", "number", "call_type"), change)
+        view["talk_group"] = found["index"]
+        return view
+
+    def set_radio_id(self, body):
+        """Change the DMR ID and name of one of a DM-32UV template's radio IDs."""
+        def change(template):
+            if template["radio"] != "dm32":
+                raise ApiError(400, RADIO_IDS_DM32_ONLY)
+            _edit_pages(template, pipboy_dm32.set_radio_id, body.get("index"), body.get("dmr_id"), body.get("name"))
+        return self._change_template(body, ("index", "dmr_id", "name"), change)
+
+    def add_channels(self, body):
+        """Add 1 to 200 channels to a template, all or nothing (docs/handheld.md, Adding many channels): the view plus
+        what was added."""
+        added = {}
+
+        def change(template):
+            channels = body.get("channels")
+            if not isinstance(channels, list) or not 1 <= len(channels) <= MAX_ADD or \
+                    not all(isinstance(channel, dict) for channel in channels):
+                raise ApiError(400, ADD_COUNT)
+            if template["radio"] == "dm32":
+                added.update(_add_dm32_channels(template, channels, body.get("zone")))
+            elif "zone" in body:
+                raise ApiError(400, ZONES_DM32_ONLY)
+            else:
+                added.update(_add_uv82_channels(template, channels))
+        view = self._change_template(body, ("channels", "zone"), change)
+        log.info("Added %d channels to template %s.", added["count"], view["template"]["id"])
+        view["added"] = added
+        return view
+
     def delete_template(self, body):
         check_body(body, ("id",))
         template_id = check_template_id(body.get("id"))
@@ -2574,6 +2802,53 @@ def _edit_pages(template, edit, *args):
         raise ApiError(400, str(exc))
 
 
+def _add_uv82_channels(template, channels):
+    """Encode channels into the lowest empty locations of a UV-82 template, in order; the "added" answer."""
+    records = template["records"]
+    free = [location for location in range(CHANNELS) if location not in records]
+    if len(channels) > len(free):
+        raise ApiError(400, ADD_NO_ROOM % (len(free), len(channels)))
+    new = {}
+    for i, (location, fields) in enumerate(zip(free, channels), 1):
+        try:
+            new[location] = encode_channel(fields)
+        except ChannelError as exc:
+            raise ApiError(400, ADD_CHANNEL_ERROR % (i, exc))
+    records.update(new)
+    return {"count": len(new), "locations": sorted(new)}
+
+
+def _add_dm32_channels(template, channels, zone):
+    """Add channels to a DM-32UV template, in new zones named after zone when it is a string; the "added" answer."""
+    pages = template["pages"]
+    free = pipboy_dm32.free_channels(pages)
+    if len(channels) > free:
+        raise ApiError(400, IMPORT_NO_ROOM % (free, len(channels)))
+    if zone is not None and not isinstance(zone, str):
+        raise ApiError(400, BAD_ZONE)
+    zones = [] if zone is None else dm32_zone_names(zone, -(-len(channels) // DM32_ZONE_SIZE), ADD_ZONE_DEFAULT)
+    if len(zones) > pipboy_dm32.free_zones(pages):
+        raise ApiError(400, IMPORT_NO_ZONE_ROOM)
+    try:
+        template["pages"], numbers, groups_added = dm32_add_many(pages, channels, zones)
+    except pipboy_dm32.ChannelError as exc:
+        raise ApiError(400, str(exc))
+    return {"count": len(numbers), "numbers": numbers, "zones": zones, "talk_groups_added": groups_added}
+
+
+def _check_settings_changes(radio, data, changes):
+    """Refuse (400) settings changes that cannot be applied to a backup's image (UV-82) or page set (DM-32UV)."""
+    try:
+        if radio == "uv82":
+            pipboy_uv82_settings.apply(data, changes)
+        elif pipboy_dm32.SETTINGS_ID not in data:
+            raise ApiError(400, NO_SETTINGS_MEMORY)
+        else:
+            pipboy_dm32.apply_settings(data, changes)
+    except (pipboy_uv82_settings.SettingsError, pipboy_dm32.SettingsError) as exc:
+        raise ApiError(400, str(exc))
+
+
 def _page_list(blocks):
     """Logical ids as "0x12, 0x5C" (ascending)."""
     return ", ".join("0x%02X" % block for block in sorted(blocks))
@@ -2582,6 +2857,22 @@ def _page_list(blocks):
 def _location_of(addr):
     """The channel location of a WRITE_ADDRESSES address (channel memory or names)."""
     return addr // 16 if addr < 0x1000 else (addr - 0x1000) // 16
+
+
+def _locations(addresses):
+    """The channel locations of WRITE_ADDRESSES addresses, sorted, each once."""
+    return sorted({_location_of(addr) for addr in addresses})
+
+
+def _settings_matched(count):
+    """The done sentence of a settings job that changed count settings."""
+    return SETTINGS_MATCHED_ONE if count == 1 else SETTINGS_MATCHED % count
+
+
+def _changed_dm32_settings(before, after):
+    """How many DM-32UV settings decode to a different value between two page sets."""
+    pairs = zip(pipboy_dm32.decode_settings(before), pipboy_dm32.decode_settings(after))
+    return sum(1 for old, new in pairs if old["value"] != new["value"])
 
 
 def _template_sort_key(template_id):
@@ -2651,8 +2942,9 @@ def _parse_dm32_pages(pages, allowed_ids):
 
 def _parse_dm32_template(data, template):
     firmware = data.get("firmware")
-    pages = _parse_dm32_pages(data.get("pages"), pipboy_dm32.WRITABLE_IDS)
-    context = _parse_dm32_pages(data.get("context", {}), DM32_CONTEXT_IDS)
+    # A template never holds the settings page; files made before phase 7 keep 42, 44 and 67 in context.
+    pages = _parse_dm32_pages(data.get("pages"), pipboy_dm32.TEMPLATE_IDS)
+    context = _parse_dm32_pages(data.get("context", {}), DM32_OLD_CONTEXT_IDS)
     if not isinstance(firmware, str) or pages is None or context is None:
         return None
     template.update({"firmware": firmware, "pages": pages, "context": context})
@@ -2682,10 +2974,11 @@ def _dm32_template_codeplug(template):
 # HTTP API
 
 GET_ROUTES = ("/status", "/job", "/backups", "/backups/channels", "/backups/settings", "/backups/dm32", "/templates",
-              "/templates/get", "/templates/dm32")
+              "/templates/get", "/templates/dm32", "/radio_settings")
 POST_ROUTES = ("/settings", "/download", "/backups/delete", "/templates/create", "/templates/rename",
                "/templates/delete", "/templates/channel", "/templates/remove", "/templates/move", "/templates/write",
-               "/templates/receive_only", "/templates/import", "/backups/restore")
+               "/templates/receive_only", "/templates/import", "/backups/restore", "/radio_settings/write",
+               "/templates/add_channels", "/templates/talk_group", "/templates/radio_id")
 
 
 class HandheldHandler(BaseHTTPRequestHandler):
@@ -2764,6 +3057,8 @@ class HandheldHandler(BaseHTTPRequestHandler):
             if path == "/templates/dm32":
                 return 200, service.export_dm32((query.get("id") or [""])[0], (query.get("start") or ["1"])[0],
                                                 (query.get("forbid") or ["1"])[0])
+            if path == "/radio_settings":
+                return 200, service.radio_settings((query.get("id") or [""])[0])
             return 200, service.backup_channels((query.get("id") or [""])[0])
         body = self._read_json()
         if path == "/settings":
@@ -2774,10 +3069,14 @@ class HandheldHandler(BaseHTTPRequestHandler):
             return 202, service.start_write(body)
         if path == "/backups/restore":
             return 202, service.start_restore(body)
+        if path == "/radio_settings/write":
+            return 202, service.start_settings_write(body)
         handlers = {"/templates/create": service.create_template, "/templates/rename": service.rename_template,
                     "/templates/delete": service.delete_template, "/templates/channel": service.set_channel,
                     "/templates/remove": service.remove_channel, "/templates/move": service.move_channel,
-                    "/templates/receive_only": service.receive_only, "/templates/import": service.import_template}
+                    "/templates/receive_only": service.receive_only, "/templates/import": service.import_template,
+                    "/templates/add_channels": service.add_channels, "/templates/talk_group": service.add_talk_group,
+                    "/templates/radio_id": service.set_radio_id}
         if path in handlers:
             return 200, handlers[path](body)
         return 200, service.delete_backup(body)
@@ -2806,8 +3105,8 @@ def make_server(service, host, port):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description="PipBoy-Cache handheld radio service: Baofeng UV-82 backups, "
-                                                 "templates and writing channels; the Baofeng DM-32UV's analog channels "
-                                                 "and zones.")
+                                                 "templates, writing channels and settings; the Baofeng DM-32UV's "
+                                                 "channels, zones, talk groups, radio IDs and settings.")
     parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8098)

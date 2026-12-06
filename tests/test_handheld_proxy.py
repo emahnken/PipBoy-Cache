@@ -225,6 +225,46 @@ class HandheldProxyTests(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/handheld/backups/restore", {"id": "20261204-101500"})[0], 401)
         self.assertEqual(FakeHandheld.seen, [])
 
+    def test_radio_settings_paths_are_forwarded(self):
+        status, payload = self.call("GET", "/api/handheld/radio_settings?backup_id=20261203-101500", None, {"X-Extra": "1"})
+        self.assertEqual((status, payload), (200, {"path": "/radio_settings?backup_id=20261203-101500", "method": "GET"}))
+        tid = "20261203-101500-ab12"
+        channel = {"name": "CALL", "rx_mhz": "146.520000", "tx_mode": "simplex", "power": "high"}
+        for path, body in (("radio_settings/write", {"radio": "uv82", "settings": {"squelch": 3}}),
+                           ("templates/add_channels", {"id": tid, "channels": [channel, channel]}),
+                           ("templates/talk_group", {"id": tid, "talk_group": {"name": "TEST", "id": 1234567}}),
+                           ("templates/radio_id", {"id": tid, "radio_id": {"name": "TEST", "id": 1234567}})):
+            with self.subTest(path=path):
+                status, payload = self.call("POST", "/api/handheld/" + path + "?x=1", body, {"X-Extra": "1"})
+                self.assertEqual((status, payload), (200, {"path": "/" + path + "?x=1", "method": "POST"}))
+                request = FakeHandheld.seen[-1]
+                self.assertEqual(json.loads(request["body"]), body)
+                self.assertEqual(request["headers"].get("Content-Type"), "application/json")
+                names = {name.lower() for name in request["headers"]}
+                for name in ("cookie", "authorization", "x-extra"):
+                    self.assertNotIn(name, names)
+
+    def test_radio_settings_near_misses_are_not_found(self):
+        for path in ("radio_settingsx", "radio_settings/", "radio_settings/1", "radio_settings/write/1",
+                     "radio_settings/writex", "radio_settings/write/", "radio-settings", "radio_setting",
+                     "settings/write", "templates/radio_settings", "templates/add_channel", "templates/add_channelsx",
+                     "templates/add_channels/1", "templates/add-channels", "templates/talk_groups",
+                     "templates/talk_group/1", "templates/talkgroup", "templates/radio_ids", "templates/radio_id/1",
+                     "templates/radioid", "add_channels", "talk_group", "radio_id"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, "/api/handheld/" + path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeHandheld.seen, [])
+
+    def test_radio_settings_paths_need_sign_in(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("GET", "/api/handheld/radio_settings")[0], 401)
+        for path in ("radio_settings/write", "templates/add_channels", "templates/talk_group", "templates/radio_id"):
+            with self.subTest(path=path):
+                self.assertEqual(self.call("POST", "/api/handheld/" + path, {"id": "20261203-101500-ab12"})[0], 401)
+        self.assertEqual(FakeHandheld.seen, [])
+
     def test_template_paths_need_sign_in(self):
         self.state.admin_access.authenticated = False
         self.assertEqual(self.call("GET", "/api/handheld/templates")[0], 401)
@@ -278,8 +318,11 @@ class HandheldProxyTests(unittest.TestCase):
         self.assertEqual(FakeHandheld.seen, [])
 
     def test_body_limit(self):
-        status, payload = self.call("POST", "/api/handheld/settings", b"{" + b" " * 3000 + b"}")
-        self.assertEqual((status, payload["path"]), (200, "/settings"))
+        # Phase 7: up to 200 channels in one templates/add_channels request, so a 120 KB body now passes.
+        big = b"{" + b" " * 120000 + b"}"
+        status, payload = self.call("POST", "/api/handheld/templates/add_channels", big)
+        self.assertEqual((status, payload["path"]), (200, "/templates/add_channels"))
+        self.assertEqual(FakeHandheld.seen[-1]["body"], big)
         FakeHandheld.seen = []
         # The portal answers from Content-Length alone, so send only the headers: streaming the whole body races the
         # portal closing the connection (a broken pipe on a busy machine).
@@ -292,7 +335,7 @@ class HandheldProxyTests(unittest.TestCase):
         connection.endheaders()
         response = connection.getresponse()
         self.assertEqual((response.status, json.loads(response.read())), (413, {"error": "That request is too large."}))
-        self.assertEqual(portal.HANDHELD_MAX_BODY, 4096)
+        self.assertEqual(portal.HANDHELD_MAX_BODY, 131072)
         self.assertEqual(FakeHandheld.seen, [])
 
     def test_cross_origin_post_is_rejected(self):

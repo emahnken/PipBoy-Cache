@@ -1,7 +1,8 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Baofeng DM-32UV codeplug reader and writer (phases 6a and 6b): allowlisted protocol, backup file, decoding, analog
-# channel and zone editing, and a simulated radio. Standard library only; the handheld service opens the real port
+# Baofeng DM-32UV codeplug reader and writer (phases 6a, 6b and 7): allowlisted protocol, backup file, decoding,
+# channel and zone editing, general settings, talk groups, radio IDs and a simulated radio. Standard library only; the
+# handheld service opens the real port
 # (docs/dm32.md). Protocol facts come from the DM32-Protocol-Spec (MIT License, Copyright (c) 2025 DM-32UV Protocol
 # Documentation Contributors), checked against a real radio; no code is copied from any other program.
 
@@ -62,10 +63,18 @@ MODES = {0: "Analog", 1: "Digital", 2: "Fixed Analog", 3: "Fixed Digital"}
 POWERS = {0: "Low", 1: "Medium", 2: "High"}
 CALL_TYPES = {3: "Private Call", 4: "Group Call", 5: "All Call"}
 
-# Phase 6b: the only logical block ids ever written (channels, then zones). Page 0x41 is written when it changes, but
-# channels are never added there because it also holds the VFO records.
-WRITABLE_IDS = frozenset(range(0x12, 0x42)) | frozenset(range(0x5C, 0x65))
+SETTINGS_ID = 0x04
+CONTACT_INDEX_ID = 0x0B
+# The only logical block ids ever written: settings, the contact index, channels, TX contacts of channels 1-2047, talk
+# groups, zones and radio IDs. Page 0x41 is written when it changes, but channels are never added there because it
+# also holds the VFO records.
+WRITABLE_IDS = (frozenset((SETTINGS_ID, CONTACT_INDEX_ID, ID_CONTACTS, ID_TALK_GROUPS, ID_RADIO_IDS))
+                | frozenset(range(0x12, 0x42)) | frozenset(range(0x5C, 0x65)))
+TEMPLATE_IDS = WRITABLE_IDS - {SETTINGS_ID}
 LAST_CHANNEL_PAGE = 0x40
+MAX_DMR_ID = 16776415
+# Page 0x42 holds 2 bytes per channel for channels 1-2047.
+LAST_CONTACT_CHANNEL = 2047
 WRITE_CMD = 0x57
 WRITE_FRAME = 6 + PAGE_SIZE
 DM32_BANDS = ((136000000, 174000000), (400000000, 480000000))
@@ -85,8 +94,10 @@ DCS_CODES = (
 TONE_TEXTS = frozenset("%.1f" % tone for tone in TONES)
 DEFAULT_ANALOG = b"\xff" * 0x18 + b"\x00" * 4 + b"\x30" + b"\x00" * 4 + b"\xff" * 4 + b"\x00" * 11
 FIELD_DEFAULTS = {"tx_mhz": None, "receive_only": False, "scan": False, "power": "High", "bandwidth": "25 kHz",
-                  "rx_tone": "", "tx_tone": ""}
+                  "rx_tone": "", "tx_tone": "", "mode": "Analog", "color_code": 1, "time_slot": 1, "talk_group": None,
+                  "radio_id": 1}
 FIELD_KEYS = ("name", "rx_mhz") + tuple(FIELD_DEFAULTS)
+DIGITAL_KEYS = ("mode", "color_code", "time_slot", "talk_group", "radio_id")
 POWER_CODES = {"Low": 0, "Medium": 1, "High": 2}
 BANDWIDTHS = ("12.5 kHz", "25 kHz")
 FREQ_RE = re.compile(r"\d{1,3}(\.\d{1,6})?", re.ASCII)
@@ -113,11 +124,48 @@ NO_CHANNEL_ROOM = "There is no room for another channel in the radio's memory th
 BAD_ZONE = "Choose a zone from the list."
 ZONE_FULL = "That zone already has 64 channels."
 EMPTY_CHANNEL = "Channel %s is empty."
-NOT_ANALOG = "PipBoy-Cache changes only analog channels. Change digital channels with the DM-32 CPS."
 BAD_ZONE_NAME = "A zone name can have 1 to 10 letters, digits, spaces or symbols."
 # docs/dm32.md gives no sentence for a bad channel list in add_zone; this one is ours.
 BAD_ZONE_CHANNELS = "A zone can have 1 to 64 channels."
 NO_ZONE_ROOM = "There is no room for another zone in the radio's memory that PipBoy-Cache can write."
+
+BAD_MODE = "Mode must be Analog or Digital."
+BAD_COLOR_CODE = "A color code must be from 0 to 15."
+BAD_TIME_SLOT = "The time slot must be 1 or 2."
+BAD_TALK_GROUP = "Choose a talk group from the list."
+BAD_RADIO_ID = "Choose a radio ID from the list."
+DIGITAL_TONE = "Digital channels have no tones."
+DIGITAL_WIDTH = "Digital channels use 12.5 kHz."
+NO_TALK_GROUP = "Choose a talk group for a digital channel that can transmit."
+NO_CONTACTS = "This template does not have the radio's contact memory. Make a new template from a fresh backup."
+DIGITAL_TOO_HIGH = "Digital channels can be added only up to channel 2047."
+BAD_TALK_GROUP_NAME = "A talk group name can have 1 to 16 letters, digits, spaces or symbols."
+BAD_TALK_GROUP_NUMBER = "A talk group number must be from 1 to 16776415."
+BAD_CALL_TYPE = "The call type must be Group Call or Private Call."
+CONTACT_LAYOUT = ("The radio's contact list is laid out in a way PipBoy-Cache does not expect. Change talk groups with "
+                  "the DM-32 CPS.")
+TALK_GROUPS_FULL = "The radio's talk group list is full."
+NO_RADIO_IDS = "This template does not have the radio ID memory. Make a new template from a fresh backup."
+BAD_DMR_ID = "A DMR ID must be from 1 to 16776415."
+BAD_RADIO_ID_NAME = "A radio ID name can have 1 to 12 letters, digits, spaces or symbols."
+
+NO_SETTINGS = "This radio's settings memory was not read. Read the radio again."
+NO_CHANGES = "Choose at least one setting to change."
+UNKNOWN_SETTING = "Unknown setting: %s."
+BAD_CHOICE = "Choose a value for %s from the list."
+BAD_SWITCH = "%s must be on or off."
+BAD_SETTING_TEXT = "%s can have up to 13 letters, digits, spaces or symbols."
+
+MAX_TALK_GROUP_NAME = 16
+MAX_RADIO_ID_NAME = 12
+MAX_SETTING_TEXT = 13
+SETTING_TEXT_SIZE = 14
+CALL_TYPE_CODES = {"Group Call": 4, "Private Call": 3}
+# Contact index (page 0x0B) offsets.
+INDEX_FREE_MAP = 0x010
+INDEX_BY_NAME = 0x100
+INDEX_BY_NUMBER = 0x740
+INDEX_END = 0xD80
 
 
 class DM32Error(Exception):
@@ -130,6 +178,10 @@ class ForbiddenBytes(Exception):
 
 class ChannelError(ValueError):
     """An edit was refused; the message is the sentence shown to the user."""
+
+
+class SettingsError(ValueError):
+    """A settings change was refused; the message is the sentence shown to the user."""
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -479,8 +531,9 @@ def _channel_location(number):
     return ID_CHANNELS + 1 + (number - 85) // 85, ((number - 85) % 85) * CHANNEL_SIZE
 
 
-def _tx_contact(blocks, number, talk_groups):
-    if number <= 2047:
+def _tx_contact_index(blocks, number):
+    """The talk group index of a channel's TX contact, or None (no contact, or its page is absent)."""
+    if number <= LAST_CONTACT_CHANNEL:
         page, offset = blocks.get(ID_CONTACTS), (number - 1) * 2
     else:
         page, offset = blocks.get(ID_CONTACTS_HIGH), (number & 0x7FF) * 2
@@ -489,6 +542,12 @@ def _tx_contact(blocks, number, talk_groups):
     b0, b1 = page[offset], page[offset + 1]
     contact = ((b0 >> 4) << 8) | b1
     if (b0, b1) == (0xFF, 0xFF) or contact == 0:
+        return None
+    return contact
+
+
+def _tx_contact(contact, talk_groups):
+    if contact is None:
         return None
     for group in talk_groups:
         if group["index"] == contact:
@@ -500,6 +559,7 @@ def _decode_channel(number, rec, blocks, talk_groups):
     mode = rec[0x18] >> 4
     power = (rec[0x18] >> 1) & 0x03
     digital = mode in (1, 3)
+    contact = _tx_contact_index(blocks, number) if digital else None
     return {
         "number": number,
         "name": _text(rec[0x00:0x10]),
@@ -516,7 +576,9 @@ def _decode_channel(number, rec, blocks, talk_groups):
         "tx_tone": decode_tone(rec[0x23], rec[0x24]),
         "color_code": rec[0x1D] & 0x0F if digital else None,
         "time_slot": (2 if rec[0x1D] & 0x10 else 1) if digital else None,
-        "talk_group": _tx_contact(blocks, number, talk_groups) if digital else None,
+        "talk_group": _tx_contact(contact, talk_groups),
+        "talk_group_index": contact,
+        "radio_id": rec[0x2B] + 1 if digital else None,
     }
 
 
@@ -569,9 +631,8 @@ def _decode_talk_groups(blocks):
         return []
     groups = []
     for index in range(1, MAX_TALK_GROUPS + 1):
-        # Entry 1 starts at byte 1, so every entry is at 1 + (N - 1) * 24.
-        rec = page[1 + (index - 1) * TALK_GROUP_SIZE:1 + index * TALK_GROUP_SIZE]
-        if rec[0x01] in (0x00, 0xFF):
+        rec = _talk_group_record(page, index)
+        if _talk_group_empty(rec):
             continue
         groups.append({
             "index": index,
@@ -729,14 +790,54 @@ def _field_error(fields):
         return BAD_WIDTH
     if not _good_tone(fields["rx_tone"]) or not _good_tone(fields["tx_tone"]):
         return BAD_TONE
+    return _digital_field_error(fields)
+
+
+def _in_range(value, low, high):
+    return _is_number(value) and low <= value <= high
+
+
+def _digital_field_error(fields):
+    """Return the first error sentence for the phase 7 digital keys (checked whatever the mode), or None."""
+    if not isinstance(fields["mode"], str) or fields["mode"] not in ("Analog", "Digital"):
+        return BAD_MODE
+    if not _in_range(fields["color_code"], 0, 15):
+        return BAD_COLOR_CODE
+    if not _in_range(fields["time_slot"], 1, 2):
+        return BAD_TIME_SLOT
+    if fields["talk_group"] is not None and not _in_range(fields["talk_group"], 1, MAX_TALK_GROUPS):
+        return BAD_TALK_GROUP
+    if not _in_range(fields["radio_id"], 1, MAX_RADIO_IDS):
+        return BAD_RADIO_ID
+    if fields["mode"] == "Digital":
+        if fields["rx_tone"] != "" or fields["tx_tone"] != "":
+            return DIGITAL_TONE
+        if fields["bandwidth"] != "12.5 kHz":
+            return DIGITAL_WIDTH
+        if not fields["receive_only"] and fields["talk_group"] is None:
+            return NO_TALK_GROUP
     return None
 
 
 def check_fields(fields):
-    """Check a channel's JSON fields; return them with every key filled in and the name trimmed (ChannelError)."""
+    """Check a channel's JSON fields; return them with every key filled in and the name trimmed (ChannelError).
+
+    The phase 7 digital keys come back only when the fields name at least one of them, so a phase 6b
+    analog channel keeps exactly its phase 6b keys (an absent digital key means its default).
+    """
+    checked = _checked_fields(fields)
+    if any(key in fields for key in DIGITAL_KEYS):
+        return checked
+    return {key: value for key, value in checked.items() if key not in DIGITAL_KEYS}
+
+
+def _checked_fields(fields):
+    """check_fields with every phase 7 key filled in, for the editing functions."""
     if not isinstance(fields, dict):
         raise ChannelError(BAD_NAME)
     filled = dict(FIELD_DEFAULTS)
+    if fields.get("mode") == "Digital":
+        filled["bandwidth"] = "12.5 kHz"
     filled.update(fields)
     error = _field_error(filled)
     if error:
@@ -770,15 +871,29 @@ def _build_record(fields, base, new):
     rec[0x00:0x10] = (fields["name"].encode("ascii") + b"\x00").ljust(16, b"\xff")
     rec[0x10:0x14] = encode_freq(rx)
     rec[0x14:0x18] = encode_freq(tx)
-    mode = 0 if new else base[0x18] >> 4
+    digital = fields["mode"] == "Digital"
+    # A changed Fixed Analog or Fixed Digital channel (2 or 3) stays fixed.
+    mode = (1 if digital else 0) + (2 if not new and base[0x18] >> 4 in (2, 3) else 0)
     rec[0x18] = (mode << 4 | (0x08 if fields["receive_only"] else 0) | POWER_CODES[fields["power"]] << 1
                  | base[0x18] & 0x01)
     # A new channel joins no scan list (bits 5-2); a changed one keeps its own.
     keep = base[0x19] & (0x03 if new else 0x3F)
     rec[0x19] = (0x80 if fields["bandwidth"] == "25 kHz" else 0) | (0x40 if fields["scan"] else 0) | keep
+    rec[0x1D] = base[0x1D] & 0xE0
+    if digital:
+        rec[0x1D] |= (0x10 if fields["time_slot"] == 2 else 0) | fields["color_code"]
+        rec[0x2B] = fields["radio_id"] - 1
     rec[0x21:0x23] = encode_tone(fields["rx_tone"])
     rec[0x23:0x25] = encode_tone(fields["tx_tone"])
     return bytes(rec)
+
+
+def _contact_bytes(fields):
+    """A channel's 2-byte TX contact entry for page 0x42."""
+    if fields["mode"] != "Digital":
+        return b"\x00\x00"
+    t = fields["talk_group"] or 0
+    return bytes([0x01 | ((t >> 8) << 4), t & 0xFF])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -821,13 +936,6 @@ def _used_channel(pages, number):
     raise ChannelError(EMPTY_CHANNEL % number)
 
 
-def _analog_channel(pages, number):
-    rec = _used_channel(pages, number)
-    if rec[0x18] >> 4 not in (0, 2):
-        raise ChannelError(NOT_ANALOG)
-    return rec
-
-
 def _put_channel(pages, number, rec):
     block_id, offset = _channel_location(number)
     _put(pages, block_id, offset, rec)
@@ -837,12 +945,59 @@ def _set_channel_count(pages, count):
     _put(pages, ID_CHANNELS, 0, count.to_bytes(2, "little"))
 
 
-def _new_channel_base(pages):
+def _put_contact(pages, number, fields):
+    if ID_CONTACTS in pages and number <= LAST_CONTACT_CHANNEL:
+        _put(pages, ID_CONTACTS, (number - 1) * 2, _contact_bytes(fields))
+
+
+def _first_channel_of_mode(pages, mode):
     for number in range(1, _channel_count(pages) + 1):
         rec = _channel_record(pages, number)
-        if rec is not None and not _blank(rec) and rec[0x18] >> 4 == 0:
+        if rec is not None and not _blank(rec) and rec[0x18] >> 4 == mode:
             return rec
-    return DEFAULT_ANALOG
+    return None
+
+
+def _new_channel_base(pages, digital=False):
+    base = _first_channel_of_mode(pages, 1) if digital else None
+    return base or _first_channel_of_mode(pages, 0) or DEFAULT_ANALOG
+
+
+def _talk_group_record(page, index):
+    # Entry 1 starts at byte 1, so every entry is at 1 + (N - 1) * 24.
+    offset = 1 + (index - 1) * TALK_GROUP_SIZE
+    return bytes(page[offset:offset + TALK_GROUP_SIZE])
+
+
+def _talk_group_empty(rec):
+    return rec[0x01] in (0x00, 0xFF)
+
+
+def _radio_id_record(page, index):
+    offset = 0x10 + (index - 1) * RADIO_ID_SIZE
+    return bytes(page[offset:offset + RADIO_ID_SIZE])
+
+
+def _radio_id_listed(page, index):
+    return (_in_range(index, 1, min(page[0], MAX_RADIO_IDS))
+            and not _blank(_radio_id_record(page, index)))
+
+
+def _check_contacts(pages, fields, number, was_digital):
+    """The phase 7 page checks for a channel being added or changed (after the field checks)."""
+    digital = fields["mode"] == "Digital"
+    if (digital or was_digital) and ID_CONTACTS not in pages:
+        raise ChannelError(NO_CONTACTS)
+    if digital and (ID_TALK_GROUPS not in pages or ID_RADIO_IDS not in pages):
+        raise ChannelError(NO_CONTACTS)
+    if digital and number > LAST_CONTACT_CHANNEL:
+        raise ChannelError(DIGITAL_TOO_HIGH)
+    group = fields["talk_group"]
+    if group is not None and (ID_TALK_GROUPS not in pages
+                              or _talk_group_empty(_talk_group_record(pages[ID_TALK_GROUPS], group))):
+        raise ChannelError(BAD_TALK_GROUP)
+    if digital and not _radio_id_listed(pages[ID_RADIO_IDS], fields["radio_id"]):
+        raise ChannelError(BAD_RADIO_ID)
 
 
 def _zone_count(pages):
@@ -885,9 +1040,10 @@ def _put_zone(pages, zone, rec):
 
 
 def add_channel(pages, fields, zone=None):
-    """Add an analog channel after the last one, optionally to a zone; return (new pages, channel number)."""
-    fields = check_fields(fields)
+    """Add an analog or digital channel after the last one, optionally to a zone; return (new pages, number)."""
+    fields = _checked_fields(fields)
     number = _channel_count(pages) + 1
+    _check_contacts(pages, fields, number, was_digital=False)
     if ID_CHANNELS not in pages or not _channel_writable(pages, number):
         raise ChannelError(NO_CHANNEL_ROOM)
     members = None
@@ -899,7 +1055,9 @@ def add_channel(pages, fields, zone=None):
         if len(members) >= MAX_ZONE_CHANNELS:
             raise ChannelError(ZONE_FULL)
     out = dict(pages)
-    _put_channel(out, number, _build_record(fields, _new_channel_base(pages), new=True))
+    base = _new_channel_base(pages, digital=fields["mode"] == "Digital")
+    _put_channel(out, number, _build_record(fields, base, new=True))
+    _put_contact(out, number, fields)
     _set_channel_count(out, number)
     if members is not None:
         _put_zone(out, zone, _build_zone(rec[0x00:0x0B], members + [number]))
@@ -907,17 +1065,19 @@ def add_channel(pages, fields, zone=None):
 
 
 def change_channel(pages, number, fields):
-    """Rebuild an analog channel from its own record and new fields; return the new pages."""
-    rec = _analog_channel(pages, number)
-    fields = check_fields(fields)
+    """Rebuild an analog or digital channel from its own record and new fields; return the new pages."""
+    rec = _used_channel(pages, number)
+    fields = _checked_fields(fields)
+    _check_contacts(pages, fields, number, was_digital=rec[0x18] >> 4 in (1, 3))
     out = dict(pages)
     _put_channel(out, number, _build_record(fields, rec, new=False))
+    _put_contact(out, number, fields)
     return out
 
 
 def remove_channel(pages, number):
-    """Blank an analog channel and take it out of every zone; channels are never renumbered."""
-    _analog_channel(pages, number)
+    """Blank a channel and take it out of every zone; channels are never renumbered and page 0x42 stays."""
+    _used_channel(pages, number)
     out = dict(pages)
     _put_channel(out, number, b"\xff" * CHANNEL_SIZE)
     for zone in range(1, _zone_count(pages) + 1):
@@ -980,6 +1140,263 @@ def free_zones(pages):
     while zone <= MAX_ZONES and _zone_location(zone)[0] in pages:
         zone += 1
     return zone - first
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Talk groups, the contact index and radio IDs
+
+def _until_end(raw):
+    """The bytes up to the first 00 or FF."""
+    for i, b in enumerate(raw):
+        if b in (0x00, 0xFF):
+            return bytes(raw[:i])
+    return bytes(raw)
+
+
+def _name_text(rec):
+    """A talk group entry's name text: bytes 0x01-0x10 up to the first 00 or FF."""
+    return _until_end(rec[0x01:0x11])
+
+
+def _talk_group_entries(page):
+    """(index, name text, number, call type) of every entry of page 0x44 that is not empty."""
+    entries = []
+    for index in range(1, MAX_TALK_GROUPS + 1):
+        rec = _talk_group_record(page, index)
+        if not _talk_group_empty(rec):
+            entries.append((index, _name_text(rec), int.from_bytes(rec[0x12:0x15], "little"), rec[0x15]))
+    return entries
+
+
+def _index_list(entries, size):
+    items = b"".join(bytes([index & 0xFF, (call_type << 4 | index >> 8) & 0xFF])
+                     for index, _, _, call_type in entries)
+    return items + b"\xff" * (size - len(items))
+
+
+def _contact_index(index_page, talk_group_page):
+    """Page 0x0B rebuilt from page 0x44: counts, free map and both sorted lists; every other byte kept."""
+    page = bytearray(index_page)
+    entries = _talk_group_entries(talk_group_page)
+    page[0:2] = len(entries).to_bytes(2, "little")
+    page[2:4] = sum(1 for entry in entries if entry[3] == CALL_TYPE_CODES["Group Call"]).to_bytes(2, "little")
+    used = {entry[0] for entry in entries}
+    for index in range(1, MAX_TALK_GROUPS + 1):
+        offset, bit = INDEX_FREE_MAP + (index - 1) // 8, 1 << (index - 1) % 8
+        page[offset] = page[offset] & ~bit if index in used else page[offset] | bit
+    by_name = sorted(entries, key=lambda entry: (entry[1], entry[0]))
+    by_number = sorted(entries, key=lambda entry: (entry[2], entry[0]))
+    page[INDEX_BY_NAME:INDEX_BY_NUMBER] = _index_list(by_name, INDEX_BY_NUMBER - INDEX_BY_NAME)
+    page[INDEX_BY_NUMBER:INDEX_END] = _index_list(by_number, INDEX_END - INDEX_BY_NUMBER)
+    return bytes(page)
+
+
+def add_talk_group(pages, name, number, call_type="Group Call"):
+    """Add a talk group (or find the same number and call type); return (new pages, its index)."""
+    if CONTACT_INDEX_ID not in pages or ID_TALK_GROUPS not in pages:
+        raise ChannelError(NO_CONTACTS)
+    if not isinstance(name, str) or not _good_text(name.strip(" "), MAX_TALK_GROUP_NAME):
+        raise ChannelError(BAD_TALK_GROUP_NAME)
+    if not _in_range(number, 1, MAX_DMR_ID):
+        raise ChannelError(BAD_TALK_GROUP_NUMBER)
+    if not isinstance(call_type, str) or call_type not in CALL_TYPE_CODES:
+        raise ChannelError(BAD_CALL_TYPE)
+    groups, index_page = pages[ID_TALK_GROUPS], pages[CONTACT_INDEX_ID]
+    if _contact_index(index_page, groups) != bytes(index_page):
+        raise ChannelError(CONTACT_LAYOUT)
+    code = CALL_TYPE_CODES[call_type]
+    for index, _, entry_number, entry_type in _talk_group_entries(groups):
+        if (entry_number, entry_type) == (number, code):
+            return dict(pages), index
+    empty = [i for i in range(1, MAX_TALK_GROUPS + 1) if _talk_group_empty(_talk_group_record(groups, i))]
+    if not empty:
+        raise ChannelError(TALK_GROUPS_FULL)
+    index = empty[0]
+    rec = (b"\x00" + name.strip(" ").encode("ascii").ljust(16, b"\x00") + b"\x00" + number.to_bytes(3, "little")
+           + bytes([code]) + b"\x00\x00")
+    out = dict(pages)
+    _put(out, ID_TALK_GROUPS, 1 + (index - 1) * TALK_GROUP_SIZE, rec)
+    out[CONTACT_INDEX_ID] = _contact_index(index_page, out[ID_TALK_GROUPS])
+    return out, index
+
+
+def set_radio_id(pages, index, dmr_id, name):
+    """Change an existing radio ID's DMR ID and name; return the new pages."""
+    if ID_RADIO_IDS not in pages:
+        raise ChannelError(NO_RADIO_IDS)
+    if not _radio_id_listed(pages[ID_RADIO_IDS], index):
+        raise ChannelError(BAD_RADIO_ID)
+    if not _in_range(dmr_id, 1, MAX_DMR_ID):
+        raise ChannelError(BAD_DMR_ID)
+    if not isinstance(name, str) or not _good_text(name.strip(" "), MAX_RADIO_ID_NAME):
+        raise ChannelError(BAD_RADIO_ID_NAME)
+    out = dict(pages)
+    entry = dmr_id.to_bytes(3, "little") + name.strip(" ").encode("ascii").ljust(MAX_RADIO_ID_NAME, b"\x00")
+    _put(out, ID_RADIO_IDS, 0x10 + (index - 1) * RADIO_ID_SIZE, entry)
+    return out
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# General settings (page 0x04)
+
+def _setting(key, group, label, kind, offset, help_text, shift=0, bits=8, choices=None):
+    entry = {"key": key, "group": group, "label": label, "help": help_text, "kind": kind, "offset": offset}
+    if kind == "text":
+        entry["length"] = SETTING_TEXT_SIZE
+    else:
+        entry.update(shift=shift, bits=1 if kind == "bool" else bits)
+    if kind == "choice":
+        entry["choices"] = tuple(choices)
+    return entry
+
+
+def _switch(key, group, label, offset, bit, help_text):
+    return _setting(key, group, label, "bool", offset, help_text, shift=bit)
+
+
+_SECONDS = ["%d s" % seconds for seconds in range(5, 65, 5)]
+SETTINGS = (
+    _setting("boot_screen", "Power on", "Power-on screen", "choice", 0x00,
+             "What the radio shows while it starts: its built-in picture, your two message lines, or the battery "
+             "voltage.", choices=("Picture", "Custom message", "Battery voltage")),
+    _setting("boot_line1", "Power on", "Power-on message line 1", "text", 0x01,
+             "First line shown at power-on when the power-on screen is Custom message. Up to 13 letters, digits, "
+             "spaces or symbols."),
+    _setting("boot_line2", "Power on", "Power-on message line 2", "text", 0x0F,
+             "Second line shown at power-on when the power-on screen is Custom message. Up to 13 letters, digits, "
+             "spaces or symbols."),
+    _setting("auto_power_off", "Power on", "Automatic power off", "choice", 0x1E,
+             "Turns the radio off after this long with no key presses or calls, to save the battery.",
+             choices=("Off", "30 min", "60 min", "120 min", "240 min", "480 min")),
+    _switch("radio_silent", "Sounds", "Silent mode", 0x20, 7,
+            "Turns off every beep and alert tone at once. The other sound settings are kept for when you turn it off "
+            "again."),
+    _switch("key_tone", "Sounds", "Key beep", 0x20, 6, "Beeps when you press a key."),
+    _switch("sms_alert", "Sounds", "Text message alert", 0x20, 5, "Plays a tone when a DMR text message arrives."),
+    _switch("group_call_tone", "Sounds", "Group call tone", 0x20, 4,
+            "Plays a tone when a DMR group call (a talk group) starts."),
+    _switch("private_call_tone", "Sounds", "Private call tone", 0x20, 3,
+            "Plays a tone when someone calls your DMR ID directly."),
+    _switch("call_end_tone", "Sounds", "Call end tone", 0x20, 2, "Plays a short tone when a DMR call ends."),
+    _switch("talk_permit_tone", "Sounds", "Talk permit tone", 0x20, 1,
+            "On DMR, beeps when you press the PTT button and the channel is free, so you know when to start "
+            "talking."),
+    _switch("startup_sound", "Sounds", "Startup sound", 0x20, 0, "Plays a tone when the radio turns on."),
+    _switch("voice_prompt", "Sounds", "Voice prompts", 0x21, 7, "Speaks menu items and channel changes aloud."),
+    _switch("battery_low_alert", "Sounds", "Low battery alert", 0x21, 6, "Beeps when the battery is low."),
+    _setting("roger_tone", "Sounds", "Analog roger tone", "choice", 0x21,
+             "Sends a short tone when you let go of PTT on analog channels, so others know you have finished. BDC is "
+             "a different tone pattern.", shift=4, bits=2, choices=("Off", "Tone", "BDC")),
+    _setting("brightness", "Display", "Screen brightness", "choice", 0x30,
+             "How bright the screen is. Lower uses less battery.", choices=("1", "2", "3", "4", "5", "6")),
+    _setting("backlight_time", "Display", "Backlight time", "choice", 0x31,
+             "How long the screen stays lit after a key press or call. Always on uses the most battery.",
+             choices=["Always on"] + _SECONDS[:6] + ["1 min", "2 min", "3 min", "4 min", "5 min"]),
+    _setting("menu_exit", "Display", "Menu exit time", "choice", 0x32,
+             "Leaves the menu after this long without a key press. Off stays in the menu until you exit.",
+             choices=["Off"] + _SECONDS),
+    _switch("group_call_match", "Digital", "Group call match", 0x60, 1,
+            "On: you hear only the talk groups in the channel's receive group list. Off: you hear every talk group on "
+            "the channel's time slot, which is best for listening."),
+    _switch("private_call_match", "Digital", "Private call match", 0x60, 0,
+            "On: you hear private calls only when they are to your DMR ID."),
+    _setting("tot", "Transmit", "Transmit timeout", "choice", 0xA0,
+             "Stops transmitting after this long if PTT stays pressed, so a stuck button does not keep the radio on "
+             "the air. 60 to 180 seconds is common.",
+             choices=["Off"] + ["%d s" % seconds for seconds in range(15, 305, 5)]),
+    _setting("tbst", "Transmit", "Tone burst frequency", "choice", 0xA5,
+             "The tone some older repeaters need to open. 1750 Hz is the usual one; most U.S. repeaters use CTCSS "
+             "tones instead.", shift=4, bits=2, choices=("1000 Hz", "1450 Hz", "1750 Hz", "2100 Hz")),
+    _setting("tail_noise", "Transmit", "Squelch tail elimination", "choice", 0xA5,
+             "Removes the short burst of noise at the end of an analog transmission. It works only when the other "
+             "radio or repeater uses the same setting.", bits=2,
+             choices=("Off", "120 degrees", "180 degrees", "55 Hz")),
+    _setting("power_save", "Battery", "Battery saver", "choice", 0xA4,
+             "Lets the receiver sleep between checks for a signal. Higher ratios save more battery but can miss the "
+             "start of a call.", shift=4, bits=2, choices=("Off", "1:1", "1:2", "1:4")),
+    _switch("weather_alarm", "Battery", "Weather alert", 0xA4, 2,
+            "Listens for NOAA weather alert tones on weather channels and sounds an alarm."),
+    _switch("leds_off", "Battery", "Turn off the lights", 0xA4, 0,
+            "Turns off the receive and transmit lights, for example at night."),
+)
+SETTINGS_BY_KEY = {setting["key"]: setting for setting in SETTINGS}
+
+
+def _setting_number(page, setting):
+    return page[setting["offset"]] >> setting["shift"] & (1 << setting["bits"]) - 1
+
+
+def _decode_setting(page, setting):
+    entry = {name: setting[name] for name in ("key", "group", "label", "help", "kind")}
+    if setting["kind"] == "text":
+        raw = bytes(page[setting["offset"]:setting["offset"] + SETTING_TEXT_SIZE])
+        text = _until_end(raw)
+        value = text.decode("ascii") if all(0x20 <= b <= 0x7E for b in text) else None
+        entry.update(value=value, raw=None if value is not None else "0x" + raw.hex().upper(),
+                     max_length=MAX_SETTING_TEXT)
+    elif setting["kind"] == "bool":
+        entry.update(value=bool(_setting_number(page, setting)), raw=None)
+    else:
+        number, choices = _setting_number(page, setting), list(setting["choices"])
+        value = choices[number] if number < len(choices) else None
+        entry.update(value=value, raw=None if value is not None else "0x%02X" % number, choices=choices)
+    return entry
+
+
+def decode_settings(pages):
+    """Decode page 0x04 into one dict per SETTINGS entry, in order; [] when the page is not in the set."""
+    page = pages.get(SETTINGS_ID)
+    if page is None:
+        return []
+    return [_decode_setting(page, setting) for setting in SETTINGS]
+
+
+def _setting_error(setting, value):
+    """Return the error sentence for one setting's new value, or None."""
+    label = setting["label"]
+    if setting["kind"] == "choice":
+        if not isinstance(value, str) or value not in setting["choices"]:
+            return BAD_CHOICE % label
+    elif setting["kind"] == "bool":
+        if not isinstance(value, bool):
+            return BAD_SWITCH % label
+    elif not isinstance(value, str) or not all(0x20 <= ord(c) <= 0x7E for c in value.strip(" ")) \
+            or len(value.strip(" ")) > MAX_SETTING_TEXT:
+        return BAD_SETTING_TEXT % label
+    return None
+
+
+def _write_setting(page, setting, value):
+    offset = setting["offset"]
+    if setting["kind"] == "text":
+        page[offset:offset + SETTING_TEXT_SIZE] = value.strip(" ").encode("ascii").ljust(SETTING_TEXT_SIZE, b"\x00")
+        return
+    number = setting["choices"].index(value) if setting["kind"] == "choice" else int(value)
+    mask = ((1 << setting["bits"]) - 1) << setting["shift"]
+    page[offset] = page[offset] & ~mask & 0xFF | number << setting["shift"]
+
+
+def apply_settings(pages, changes):
+    """Write setting changes (key to JSON value) into page 0x04; return the new pages (SettingsError)."""
+    if SETTINGS_ID not in pages:
+        raise SettingsError(NO_SETTINGS)
+    if not isinstance(changes, dict) or not changes:
+        raise SettingsError(NO_CHANGES)
+    for key in changes:
+        if key not in SETTINGS_BY_KEY:
+            raise SettingsError(UNKNOWN_SETTING % key)
+    for setting in SETTINGS:
+        if setting["key"] in changes:
+            error = _setting_error(setting, changes[setting["key"]])
+            if error:
+                raise SettingsError(error)
+    page = bytearray(pages[SETTINGS_ID])
+    for setting in SETTINGS:
+        if setting["key"] in changes:
+            _write_setting(page, setting, changes[setting["key"]])
+    out = dict(pages)
+    out[SETTINGS_ID] = bytes(page)
+    return out
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1175,8 +1592,31 @@ def _seed_radio_ids_page():
     return page
 
 
-def seed_codeplug():
-    """Return the simulated radio's codeplug (made-up data only; docs/dm32.md "Simulated radio")."""
+def _seed_settings_page():
+    page = _seed_page(SETTINGS_ID)
+    page[0x00] = 0x00
+    page[0x01:0x0F] = b"Welcome".ljust(SETTING_TEXT_SIZE, b"\x00")
+    page[0x0F:0x1D] = b"DM-32UV".ljust(SETTING_TEXT_SIZE, b"\x00")
+    for offset, value in ((0x1E, 0x00), (0x20, 0x7F), (0x21, 0xC0), (0x30, 0x04), (0x31, 0x01), (0x32, 0x02),
+                          (0x60, 0x03), (0xA0, 0x16), (0xA4, 0x36), (0xA5, 0x23)):
+        page[offset] = value
+    return page
+
+
+def _seed_contact_index_page():
+    """The contact index of the seed's three talk groups (Local 2, Worldwide 91, Parrot 9990)."""
+    page = _seed_page(CONTACT_INDEX_ID)
+    page[0x000:0x005] = bytes.fromhex("0300020001")
+    page[0x010] = 0xF8
+    page[0x100:0x106] = bytes.fromhex("014003300240")
+    page[0x740:0x746] = bytes.fromhex("014002400330")
+    return page
+
+
+def seed_codeplug(extended=False):
+    """Return the simulated radio's codeplug (made-up data only; docs/dm32.md "Simulated radio").
+
+    With extended true it also has the settings page (04) and the contact index (0B), as in "Seed (phase 7)"."""
     vframes = {
         "01": b"DM32.NRFB.01.050",
         "02": bytes.fromhex("000000000000 0CD8 00000CD8"),
@@ -1204,6 +1644,9 @@ def seed_codeplug():
         0x040000: _seed_zones_page(),
         0x0A0000: _seed_radio_ids_page(),
     }
+    if extended:
+        pages[0x0B0000] = _seed_settings_page()
+        pages[0x0B1000] = _seed_contact_index_page()
     page_ids = {page: FREE for page in range(READ_RANGE[0], READ_RANGE[1] + 1, PAGE_SIZE)}
     page_ids[0x002000] = SUPERSEDED
     for page, data in pages.items():

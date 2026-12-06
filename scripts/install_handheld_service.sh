@@ -31,6 +31,7 @@ usermod -aG dialout pipboy-handheld
 install -d -m 0755 "$PREPPERCACHE_ROOT/app" "$PREPPERCACHE_DATA_ROOT"
 install -m 0755 "$REPO_ROOT/app/pipboy_handheld.py" "$PREPPERCACHE_ROOT/app/pipboy_handheld.py"
 install -m 0644 "$REPO_ROOT/app/pipboy_dm32.py" "$PREPPERCACHE_ROOT/app/pipboy_dm32.py"
+install -m 0644 "$REPO_ROOT/app/pipboy_uv82_settings.py" "$PREPPERCACHE_ROOT/app/pipboy_uv82_settings.py"
 install -d -m 0700 -o pipboy-handheld -g pipboy-handheld "$HANDHELD_DIR"
 chown -R pipboy-handheld:pipboy-handheld "$HANDHELD_DIR"
 

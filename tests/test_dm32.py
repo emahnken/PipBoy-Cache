@@ -312,9 +312,13 @@ class CheckWriteTests(unittest.TestCase):
             dm.check_outgoing(write_frame(0x020000, page))
 
     def test_writable_ids(self):
-        self.assertEqual(len(dm.WRITABLE_IDS), 57)
-        for block_id in (0x01, 0x02, 0x11, 0x42, 0x43, 0x44, 0x65, 0x67):
+        self.assertEqual(len(dm.WRITABLE_IDS), 62)
+        for block_id in (0x04, 0x0B, 0x12, 0x41, 0x42, 0x44, 0x5C, 0x64, 0x67):
+            self.assertIn(block_id, dm.WRITABLE_IDS)
+        for block_id in (0x01, 0x02, 0x0F, 0x10, 0x11, 0x43, 0x65):
             self.assertNotIn(block_id, dm.WRITABLE_IDS)
+        self.assertEqual(dm.TEMPLATE_IDS, dm.WRITABLE_IDS - {0x04})
+        self.assertEqual((dm.SETTINGS_ID, dm.CONTACT_INDEX_ID, dm.MAX_DMR_ID), (0x04, 0x0B, 16776415))
 
 
 class WritePagesTests(unittest.TestCase):
@@ -361,7 +365,8 @@ class WritePagesTests(unittest.TestCase):
 
     def test_refused_before_sending(self):
         page = edited(0x12, 0x100, 0x00)
-        for pages, expected in (({0x01: b'\xff' * 4095 + b'\x01'}, LIVE_IDS), ({0x44: SEED_PAGES[0x44]}, LIVE_IDS),
+        for pages, expected in (({0x01: b'\xff' * 4095 + b'\x01'}, LIVE_IDS), ({0x43: b'\x00' * 4095 + b'\x43'},
+                                                                                LIVE_IDS | {0x43}),
                                 ({0x12: page[:-1]}, LIVE_IDS), ({0x12: page[:-1] + b'\x13'}, LIVE_IDS),
                                 ({0x12: page}, LIVE_IDS - {0x12})):
             radio = dm.SimulatedDM32()
@@ -419,6 +424,7 @@ class FieldTests(unittest.TestCase):
         self.assertEqual(dm.check_fields({'name': ' A ', 'rx_mhz': '146.52'}),
                          {'name': 'A', 'rx_mhz': '146.52', 'tx_mhz': None, 'receive_only': False, 'scan': False,
                           'power': 'High', 'bandwidth': '25 kHz', 'rx_tone': '', 'tx_tone': ''})
+        self.assertEqual(dm.check_fields({'name': 'A', 'rx_mhz': '146.52', 'mode': 'Analog'})['radio_id'], 1)
 
     def test_errors_in_order(self):
         cases = [({'bogus': 1, 'name': ''}, 'Unknown channel field: bogus.'),
@@ -509,7 +515,7 @@ class EditTests(unittest.TestCase):
         decoded = dm.decode_codeplug(dm.codeplug_from_pages(pages, {}))['channels'][1]
         self.assertEqual((decoded['name'], decoded['power'], decoded['receive_only'], decoded['tx_tone']),
                          ('RPT 2', 'Low', True, None))
-        for number, sentence in ((5, dm.NOT_ANALOG), (4, 'Channel 4 is empty.'), (87, 'Channel 87 is empty.')):
+        for number, sentence in ((4, 'Channel 4 is empty.'), (87, 'Channel 87 is empty.')):
             with self.assertRaises(dm.ChannelError) as ctx:
                 dm.change_channel(SEED_PAGES, number, dict(NEW))
             self.assertEqual(str(ctx.exception), sentence)
@@ -527,8 +533,8 @@ class EditTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(pages[0x12][0:2], 'little'), 86)
         self.assertEqual(zone(pages, 2), zone(SEED_PAGES, 2))
         with self.assertRaises(dm.ChannelError) as ctx:
-            dm.remove_channel(SEED_PAGES, 86)
-        self.assertEqual(str(ctx.exception), dm.NOT_ANALOG)
+            dm.remove_channel(SEED_PAGES, 4)
+        self.assertEqual(str(ctx.exception), 'Channel 4 is empty.')
 
     def test_forbid_tx(self):
         pages = dm.forbid_tx(SEED_PAGES, [1, 5])
@@ -554,6 +560,314 @@ class EditTests(unittest.TestCase):
         with self.assertRaises(dm.ChannelError) as ctx:
             dm.add_zone(full, 'Z29', [1])
         self.assertEqual(str(ctx.exception), dm.NO_ZONE_ROOM)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Phase 7: settings, digital channels, talk groups and radio IDs
+
+EXT_PAGES = dm.page_set(dm.seed_codeplug(extended=True))
+DIGITAL = {'name': 'DMR NEW', 'rx_mhz': '441.0', 'tx_mhz': '446.0', 'mode': 'Digital', 'color_code': 7,
+           'time_slot': 2, 'talk_group': 3, 'power': 'Low'}
+
+
+def settings_by_key(pages):
+    return {entry['key']: entry for entry in dm.decode_settings(pages)}
+
+
+def contacts(pages, number):
+    return pages[0x42][(number - 1) * 2:number * 2]
+
+
+def talk_group(pages, index):
+    offset = 1 + (index - 1) * 24
+    return pages[0x44][offset:offset + 24]
+
+
+class SettingsTests(unittest.TestCase):
+    def tearDown(self):
+        self.assertEqual(EXT_PAGES, dm.page_set(dm.seed_codeplug(extended=True)))
+
+    def test_table(self):
+        self.assertEqual(len(dm.SETTINGS), 26)
+        self.assertEqual([s['key'] for s in dm.SETTINGS][:4], ['boot_screen', 'boot_line1', 'boot_line2',
+                                                              'auto_power_off'])
+        self.assertEqual(dm.SETTINGS[-1]['key'], 'leds_off')
+        tot = dm.SETTINGS_BY_KEY['tot']
+        self.assertEqual((len(tot['choices']), tot['choices'][1], tot['choices'][-1]), (59, '15 s', '300 s'))
+        self.assertEqual(dm.SETTINGS_BY_KEY['menu_exit']['choices'][-1], '60 s')
+        self.assertEqual(dm.SETTINGS_BY_KEY['key_tone']['help'], 'Beeps when you press a key.')
+        for setting in dm.SETTINGS:
+            self.assertIn(setting['kind'], ('choice', 'bool', 'text'))
+            self.assertTrue(setting['help'].endswith('.'))
+
+    def test_decode_extended_seed(self):
+        got = settings_by_key(EXT_PAGES)
+        values = {key: entry['value'] for key, entry in got.items()}
+        self.assertEqual(values, {
+            'boot_screen': 'Picture', 'boot_line1': 'Welcome', 'boot_line2': 'DM-32UV', 'auto_power_off': 'Off',
+            'radio_silent': False, 'key_tone': True, 'sms_alert': True, 'group_call_tone': True,
+            'private_call_tone': True, 'call_end_tone': True, 'talk_permit_tone': True, 'startup_sound': True,
+            'voice_prompt': True, 'battery_low_alert': True, 'roger_tone': 'Off', 'brightness': '5',
+            'backlight_time': '5 s', 'menu_exit': '10 s', 'group_call_match': True, 'private_call_match': True,
+            'tot': '120 s', 'tbst': '1750 Hz', 'tail_noise': '55 Hz', 'power_save': '1:4', 'weather_alarm': True,
+            'leds_off': False})
+        self.assertEqual(set(got['brightness']), {'key', 'group', 'label', 'help', 'kind', 'value', 'raw', 'choices'})
+        self.assertEqual(got['boot_line1']['max_length'], 13)
+        self.assertNotIn('choices', got['key_tone'])
+        self.assertTrue(all(entry['raw'] is None for entry in got.values()))
+        self.assertEqual(dm.decode_settings(SEED_PAGES), [])
+
+    def test_decode_unknown_values(self):
+        page = bytearray(EXT_PAGES[0x04])
+        page[0x31], page[0x21], page[0x01], page[0xA0] = 0x20, 0xF0, 0x80, 0x60
+        got = settings_by_key({0x04: bytes(page)})
+        self.assertEqual((got['backlight_time']['value'], got['backlight_time']['raw']), (None, '0x20'))
+        self.assertEqual((got['roger_tone']['value'], got['roger_tone']['raw']), (None, '0x03'))
+        self.assertEqual((got['tot']['value'], got['tot']['raw']), (None, '0x60'))
+        self.assertIsNone(got['boot_line1']['value'])
+        self.assertEqual(got['boot_line1']['raw'], '0x' + bytes(page[0x01:0x0F]).hex().upper())
+        self.assertEqual(got['voice_prompt']['value'], True)
+
+    def test_apply_each_kind(self):
+        pages = dm.apply_settings(EXT_PAGES, {'boot_screen': 'Custom message', 'boot_line1': '  Hi  ',
+                                              'roger_tone': 'BDC', 'radio_silent': True, 'leds_off': True,
+                                              'tail_noise': 'Off', 'tot': 'Off'})
+        want = bytearray(EXT_PAGES[0x04])
+        want[0x00] = 0x01
+        want[0x01:0x0F] = b'Hi' + b'\x00' * 12
+        want[0x21] = 0xC0 | 0x20
+        want[0x20] = 0xFF
+        want[0xA4] = 0x37
+        want[0xA5] = 0x20
+        want[0xA0] = 0x00
+        self.assertEqual(pages[0x04], bytes(want))
+        self.assertEqual({k: v for k, v in pages.items() if k != 0x04}, {k: v for k, v in EXT_PAGES.items()
+                                                                         if k != 0x04})
+        empty = dm.apply_settings(EXT_PAGES, {'boot_line2': ''})
+        self.assertEqual(empty[0x04][0x0F:0x1D], b'\x00' * 14)
+        back = settings_by_key(dm.apply_settings(EXT_PAGES, {'power_save': '1:1', 'brightness': '1'}))
+        self.assertEqual((back['power_save']['value'], back['brightness']['value']), ('1:1', '1'))
+
+    def test_apply_refusals(self):
+        for pages, changes, sentence in (
+                (SEED_PAGES, {'tot': 'Off'}, dm.NO_SETTINGS),
+                (EXT_PAGES, {}, dm.NO_CHANGES), (EXT_PAGES, ['tot'], dm.NO_CHANGES),
+                (EXT_PAGES, {'volume': 3, 'tot': 'Nope'}, 'Unknown setting: volume.'),
+                (EXT_PAGES, {'tot': 'Nope', 'boot_screen': 'Nope'},
+                 'Choose a value for Power-on screen from the list.'),
+                (EXT_PAGES, {'brightness': 5}, 'Choose a value for Screen brightness from the list.'),
+                (EXT_PAGES, {'key_tone': 1}, 'Key beep must be on or off.'),
+                (EXT_PAGES, {'boot_line1': 'x' * 14},
+                 'Power-on message line 1 can have up to 13 letters, digits, spaces or symbols.'),
+                (EXT_PAGES, {'boot_line2': 'Café'},
+                 'Power-on message line 2 can have up to 13 letters, digits, spaces or symbols.')):
+            with self.assertRaises(dm.SettingsError, msg=repr(changes)) as ctx:
+                dm.apply_settings(pages, changes)
+            self.assertEqual(str(ctx.exception), sentence)
+        self.assertTrue(issubclass(dm.SettingsError, ValueError))
+
+
+class DigitalChannelTests(unittest.TestCase):
+    def tearDown(self):
+        self.assertEqual(EXT_PAGES, dm.page_set(dm.seed_codeplug(extended=True)))
+
+    def test_check_fields_digital(self):
+        got = dm.check_fields({'name': 'D', 'rx_mhz': '441.0', 'mode': 'Digital', 'receive_only': True})
+        self.assertEqual((got['bandwidth'], got['color_code'], got['time_slot'], got['talk_group'], got['radio_id']),
+                         ('12.5 kHz', 1, 1, None, 1))
+        base = {'name': 'D', 'rx_mhz': '441.0'}
+        for change, sentence in (
+                ({'mode': 'FM'}, dm.BAD_MODE), ({'mode': 'Digital', 'color_code': 16}, dm.BAD_COLOR_CODE),
+                ({'mode': 'Digital', 'color_code': True}, dm.BAD_COLOR_CODE),
+                ({'mode': 'Analog', 'time_slot': 3}, dm.BAD_TIME_SLOT),
+                ({'mode': 'Digital', 'talk_group': 170}, dm.BAD_TALK_GROUP),
+                ({'mode': 'Digital', 'radio_id': 0}, dm.BAD_RADIO_ID),
+                ({'mode': 'Digital', 'talk_group': 1, 'tx_tone': '100.0'}, dm.DIGITAL_TONE),
+                ({'mode': 'Digital', 'talk_group': 1, 'bandwidth': '25 kHz'}, dm.DIGITAL_WIDTH),
+                ({'mode': 'Digital'}, dm.NO_TALK_GROUP),
+                ({'power': 'x', 'mode': 'FM'}, dm.BAD_POWER)):
+            with self.assertRaises(dm.ChannelError, msg=repr(change)) as ctx:
+                dm.check_fields(dict(base, **change))
+            self.assertEqual(str(ctx.exception), sentence)
+
+    def test_add_digital_channel(self):
+        pages, number = dm.add_channel(EXT_PAGES, dict(DIGITAL), zone=2)
+        self.assertEqual(number, 87)
+        base, rec = channel(EXT_PAGES, 5), channel(pages, 87)
+        self.assertEqual(rec[0x18], 0x10 | 0x00)
+        self.assertEqual(rec[0x19], base[0x19] & 0x03)
+        self.assertEqual(rec[0x1D], (base[0x1D] & 0xE0) | 0x10 | 7)
+        self.assertEqual(rec[0x2B], 0)
+        self.assertEqual(rec[0x21:0x25], b'\xff' * 4)
+        self.assertEqual(rec[0x1A:0x1D], base[0x1A:0x1D])
+        self.assertEqual(contacts(pages, 87), b'\x01\x03')
+        decoded = dm.decode_codeplug(dm.codeplug_from_pages(pages, {}))['channels'][-1]
+        self.assertEqual((decoded['mode'], decoded['color_code'], decoded['time_slot'], decoded['talk_group'],
+                          decoded['talk_group_index'], decoded['radio_id']), ('Digital', 7, 2, 'Parrot', 3, 1))
+        pages, number = dm.add_channel(EXT_PAGES, {'name': 'RX', 'rx_mhz': '441.0', 'mode': 'Digital',
+                                                   'receive_only': True})
+        self.assertEqual(contacts(pages, number), b'\x01\x00')
+        pages, number = dm.add_channel(EXT_PAGES, {'name': 'FM', 'rx_mhz': '146.52'})
+        self.assertEqual(contacts(pages, number), b'\x00\x00')
+        self.assertEqual(channel(pages, number)[0x18] >> 4, 0)
+
+    def test_page_42_entries(self):
+        groups = bytearray(EXT_PAGES[0x44])
+        offset = 1 + (169 - 1) * 24
+        groups[offset:offset + 24] = b'\x00' + b'TG LAST'.ljust(16, b'\x00') + b'\x00' + (5).to_bytes(3, 'little') \
+            + b'\x04\x00\x00'
+        pages = dict(EXT_PAGES)
+        pages[0x44] = bytes(groups)
+        pages, number = dm.add_channel(pages, dict(DIGITAL, talk_group=169))
+        self.assertEqual(contacts(pages, number), b'\x01\xa9')
+        self.assertEqual({k for k in pages if pages[k] != EXT_PAGES[k]}, {0x12, 0x13, 0x42, 0x44})
+        # Contact ids above 255 keep their high bits in the first byte's top nibble.
+        self.assertEqual(dm._contact_bytes({'mode': 'Digital', 'talk_group': 0x123}), b'\x11\x23')
+        self.assertEqual(dm._contact_bytes({'mode': 'Analog', 'talk_group': 5}), b'\x00\x00')
+
+    def test_digital_refusals(self):
+        no42 = {k: v for k, v in EXT_PAGES.items() if k != 0x42}
+        no67 = {k: v for k, v in EXT_PAGES.items() if k != 0x67}
+        for pages, fields, sentence in ((no42, dict(DIGITAL), dm.NO_CONTACTS), (no67, dict(DIGITAL), dm.NO_CONTACTS),
+                                        (EXT_PAGES, dict(DIGITAL, talk_group=4), dm.BAD_TALK_GROUP),
+                                        (EXT_PAGES, dict(DIGITAL, radio_id=2), dm.BAD_RADIO_ID),
+                                        (EXT_PAGES, dict(DIGITAL, name=''), dm.BAD_NAME)):
+            with self.assertRaises(dm.ChannelError, msg=repr(fields)) as ctx:
+                dm.add_channel(pages, fields)
+            self.assertEqual(str(ctx.exception), sentence)
+        with self.assertRaises(dm.ChannelError) as ctx:
+            dm.change_channel(no42, 5, {'name': 'NOW FM', 'rx_mhz': '441.0'})
+        self.assertEqual(str(ctx.exception), dm.NO_CONTACTS)
+        dm.change_channel(no42, 1, {'name': 'STILL FM', 'rx_mhz': '146.52'})
+        high = dict(EXT_PAGES)
+        high[0x12] = (2047).to_bytes(2, 'little') + EXT_PAGES[0x12][2:]
+        with self.assertRaises(dm.ChannelError) as ctx:
+            dm.add_channel(high, dict(DIGITAL))
+        self.assertEqual(str(ctx.exception), dm.DIGITAL_TOO_HIGH)
+
+    def test_change_and_remove_digital(self):
+        before = channel(EXT_PAGES, 5)
+        pages = dm.change_channel(EXT_PAGES, 5, {'name': 'DMR TG91', 'rx_mhz': '441.0', 'tx_mhz': '446.0',
+                                                 'mode': 'Digital', 'color_code': 2, 'talk_group': 1})
+        rec = channel(pages, 5)
+        self.assertEqual((rec[0x18] >> 4, rec[0x1D] & 0x1F, contacts(pages, 5)), (1, 0x02, b'\x01\x01'))
+        self.assertEqual(rec[0x19] & 0x3F, before[0x19] & 0x3F)
+        pages = dm.change_channel(EXT_PAGES, 5, {'name': 'NOW FM', 'rx_mhz': '441.0'})
+        rec = channel(pages, 5)
+        self.assertEqual((rec[0x18] >> 4, rec[0x1D] & 0x1F, rec[0x2B], contacts(pages, 5)),
+                         (0, 0, before[0x2B], b'\x00\x00'))
+        fixed = dict(EXT_PAGES)
+        page = bytearray(fixed[0x12])
+        page[0x10 + 4 * 48 + 0x18] |= 0x30
+        fixed[0x12] = bytes(page)
+        pages = dm.change_channel(fixed, 5, {'name': 'FIXED FM', 'rx_mhz': '441.0'})
+        self.assertEqual(channel(pages, 5)[0x18] >> 4, 2)
+        pages = dm.remove_channel(EXT_PAGES, 86)
+        self.assertEqual(channel(pages, 86), b'\xff' * 48)
+        self.assertEqual(pages[0x42], EXT_PAGES[0x42])
+        self.assertEqual(int.from_bytes(pages[0x12][0:2], 'little'), 85)
+
+    def test_decoded_contact_fields(self):
+        channels = {c['number']: c for c in dm.decode_codeplug(dm.seed_codeplug())['channels']}
+        self.assertEqual((channels[5]['talk_group_index'], channels[5]['radio_id']), (2, 1))
+        self.assertEqual((channels[86]['talk_group_index'], channels[86]['radio_id']), (None, 1))
+        self.assertEqual((channels[1]['talk_group_index'], channels[1]['radio_id']), (None, None))
+
+
+class TalkGroupTests(unittest.TestCase):
+    def tearDown(self):
+        self.assertEqual(EXT_PAGES, dm.page_set(dm.seed_codeplug(extended=True)))
+
+    def test_add_rebuilds_index(self):
+        pages, index = dm.add_talk_group(EXT_PAGES, ' Bravo ', 3100)
+        self.assertEqual(index, 4)
+        self.assertEqual(talk_group(pages, 4), b'\x00Bravo' + b'\x00' * 12 + (3100).to_bytes(3, 'little')
+                         + b'\x04\x00\x00')
+        index_page = pages[0x0B]
+        self.assertEqual(index_page[0:5], bytes.fromhex('0400030001'))
+        self.assertEqual(index_page[0x10], 0xF0)
+        self.assertEqual(index_page[0x11:0x26], EXT_PAGES[0x0B][0x11:0x26])
+        # Names: Bravo, Local, Parrot, Worldwide; numbers: 2, 91, 3100, 9990.
+        self.assertEqual(index_page[0x100:0x10A], bytes.fromhex('0440 0140 0330 0240 ffff'))
+        self.assertEqual(index_page[0x740:0x74A], bytes.fromhex('0140 0240 0440 0330 ffff'))
+        self.assertEqual(sorted(k for k in pages if pages[k] != EXT_PAGES[k]), [0x0B, 0x44])
+        private, index = dm.add_talk_group(pages, 'Ninety One', 91, 'Private Call')
+        self.assertEqual((index, private[0x0B][2:4]), (5, b'\x03\x00'))
+        self.assertEqual(private[0x0B][0x742:0x748], bytes.fromhex('0240 0530 0440'))
+
+    def test_reuse_existing(self):
+        pages, index = dm.add_talk_group(EXT_PAGES, 'Other name', 91)
+        self.assertEqual((pages, index), (EXT_PAGES, 2))
+        self.assertIsNot(pages, EXT_PAGES)
+        pages, index = dm.add_talk_group(EXT_PAGES, 'Parrot 2', 9990)
+        self.assertEqual(index, 4)
+
+    def test_full_and_refusals(self):
+        groups = bytearray(EXT_PAGES[0x44])
+        for i in range(4, 170):
+            offset = 1 + (i - 1) * 24
+            groups[offset:offset + 24] = (b'\x00' + b'TG'.ljust(16, b'\x00') + b'\x00'
+                                          + (5000 + i).to_bytes(3, 'little') + b'\x04\x00\x00')
+        full = dict(EXT_PAGES)
+        full[0x44] = bytes(groups)
+        full[0x0B] = dm._contact_index(EXT_PAGES[0x0B], full[0x44])
+        self.assertEqual(dm.add_talk_group(full, 'Again', 5169)[1], 169)
+        bad_list = dict(EXT_PAGES)
+        bad_list[0x0B] = EXT_PAGES[0x0B][:0x100] + bytes.fromhex('024001400330') + EXT_PAGES[0x0B][0x106:]
+        for pages, args, sentence in (
+                ({k: v for k, v in EXT_PAGES.items() if k != 0x0B}, ('X', 5), dm.NO_CONTACTS),
+                (EXT_PAGES, ('', 5), dm.BAD_TALK_GROUP_NAME), (EXT_PAGES, ('x' * 17, 5), dm.BAD_TALK_GROUP_NAME),
+                (EXT_PAGES, ('X', 0), dm.BAD_TALK_GROUP_NUMBER), (EXT_PAGES, ('X', True), dm.BAD_TALK_GROUP_NUMBER),
+                (EXT_PAGES, ('X', 16776416), dm.BAD_TALK_GROUP_NUMBER),
+                (EXT_PAGES, ('X', 5, 'All Call'), dm.BAD_CALL_TYPE),
+                (bad_list, ('X', 5), dm.CONTACT_LAYOUT), (full, ('X', 5), dm.TALK_GROUPS_FULL)):
+            with self.assertRaises(dm.ChannelError, msg=repr(args)) as ctx:
+                dm.add_talk_group(pages, *args)
+            self.assertEqual(str(ctx.exception), sentence)
+
+
+class RadioIdTests(unittest.TestCase):
+    def test_set_radio_id(self):
+        pages = dm.set_radio_id(EXT_PAGES, 1, 7654321, '  TEST  ')
+        self.assertEqual(pages[0x67][0x10:0x20], (7654321).to_bytes(3, 'little') + b'TEST'.ljust(12, b'\x00')
+                         + EXT_PAGES[0x67][0x1F:0x20])
+        self.assertEqual(pages[0x67][0], EXT_PAGES[0x67][0])
+        self.assertEqual(dm.decode_codeplug(dm.codeplug_from_pages(pages, {}))['radio_ids'],
+                         [{'index': 1, 'id': 7654321, 'name': 'TEST'}])
+        for pages, args, sentence in (({0x12: b''}, (1, 5, 'X'), dm.NO_RADIO_IDS),
+                                      (EXT_PAGES, (2, 5, 'X'), dm.BAD_RADIO_ID),
+                                      (EXT_PAGES, (True, 5, 'X'), dm.BAD_RADIO_ID),
+                                      (EXT_PAGES, (1, 16776416, 'X'), dm.BAD_DMR_ID),
+                                      (EXT_PAGES, (1, 1234567, 'x' * 13), dm.BAD_RADIO_ID_NAME),
+                                      (EXT_PAGES, (1, 1234567, ' '), dm.BAD_RADIO_ID_NAME)):
+            with self.assertRaises(dm.ChannelError, msg=repr(args)) as ctx:
+                dm.set_radio_id(pages, *args)
+            self.assertEqual(str(ctx.exception), sentence)
+
+
+class ExtendedSeedTests(unittest.TestCase):
+    def test_extended_seed(self):
+        seed, ext = dm.seed_codeplug(), dm.seed_codeplug(extended=True)
+        self.assertEqual(dm.decode_codeplug(ext), dm.decode_codeplug(seed))
+        self.assertEqual((ext['page_ids'][0x0B0000], ext['page_ids'][0x0B1000]), (0x04, 0x0B))
+        self.assertEqual((seed['page_ids'][0x0B0000], seed['page_ids'][0x0B1000]), (0xFF, 0xFF))
+        self.assertEqual({a: i for a, i in ext['page_ids'].items() if a not in (0x0B0000, 0x0B1000)},
+                         {a: i for a, i in seed['page_ids'].items() if a not in (0x0B0000, 0x0B1000)})
+        self.assertEqual({a: p for a, p in ext['pages'].items() if a < 0x0B0000}, seed['pages'])
+        index_page = ext['pages'][0x0B1000]
+        self.assertEqual(index_page, dm._contact_index(index_page, EXT_PAGES[0x44]))
+        self.assertEqual(index_page[0x100:0x106], bytes.fromhex('014003300240'))
+        settings = ext['pages'][0x0B0000]
+        self.assertEqual((settings[0x20], settings[0xA4], settings[0xFFE], settings[0xFFF]), (0x7F, 0x36, 0xFF, 0x04))
+
+    def test_write_settings_to_simulator(self):
+        radio = dm.SimulatedDM32(dm.seed_codeplug(extended=True), relocate=True)
+        pages = dm.page_set(dm.read_codeplug(radio, sleep=no_sleep))
+        changed = dm.apply_settings(pages, {'backlight_time': 'Always on'})
+        changed, _ = dm.add_talk_group(changed, 'TG 3100', 3100)
+        written = dm.write_pages(radio, {k: changed[k] for k in (0x04, 0x0B, 0x44)}, set(pages), sleep=no_sleep)
+        self.assertEqual(written, [0x04, 0x0B, 0x44])
+        self.assertEqual(dm.page_set(dm.read_codeplug(radio, sleep=no_sleep)), changed)
 
 
 if __name__ == '__main__':

@@ -639,13 +639,14 @@ SIGINT_DOWN_ERROR = "The PortaPack service is not running. Check the pipboy-sigi
 PROXY_CHUNK = 65536
 REPEATERS_PATH = re.compile(
     r"/api/repeaters/(status|lists|import/preview|import|lists/delete|repeaters|repeaters/map|repeaters/save"
-    r"|repeaters/delete|freqman|sources|sources/save|sources/update|talkgroups|chirp|chirp/radios)"
+    r"|repeaters/delete|freqman|sources|sources/save|sources/update|talkgroups|chirp|chirp/radios|handheld)"
 )
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000
 REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
-HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32|backups/dm32|templates/import|backups/restore)")
-HANDHELD_MAX_BODY = 4096
+HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32|backups/dm32|templates/import|backups/restore|radio_settings|radio_settings/write|templates/add_channels|templates/talk_group|templates/radio_id)")
+# Up to 200 channels in one templates/add_channels request (phase 7).
+HANDHELD_MAX_BODY = 131072
 HANDHELD_DOWN_ERROR = "The handheld radio service is not running. Check the pipboy-handheld service."
 # RepeaterBook searches run in the portal itself because it holds the unlocked key vault.
 REPEATERBOOK_POST_PATH = re.compile(r"/api/repeaterbook/(token|token/delete|test|search)")

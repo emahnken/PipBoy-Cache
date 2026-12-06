@@ -1431,3 +1431,296 @@ this section changes it.
 - Text only through `textContent`/`createElement`, no `innerHTML`, no
   `localStorage`/`sessionStorage`, works at phone width, `hide()` stops every
   timer.
+
+## Phase 7: radio settings, digital channels and repeaters
+
+Phase 7 adds four things:
+
+1. **Radio settings** for both radios: a settings editor with a plain
+   explanation of every setting, written to the radio by a job that backs up
+   the radio first and reads it back.
+2. **Digital (DMR) channels, talk groups and radio IDs** in DM-32UV templates
+   (`docs/dm32.md` "Phase 7").
+3. **Adding many channels at once** to a template, used by the Repeaters page
+   to put repeaters on a radio (`docs/repeaters.md` "Phase 5").
+4. **Optional transmit.** Channels stay receive only unless the owner chooses
+   otherwise; wherever the owner can turn transmit on, the page shows the
+   legality note `TX_NOTE` (exact text):
+
+   "Transmitting needs a license for that frequency: an amateur radio license
+   (Technician or higher) for ham repeaters, and on DMR your own DMR ID from
+   RadioID.net. These Baofeng radios are not certified for FRS, GMRS, MURS or
+   business channels. This is a guide, not legal advice; you are responsible
+   for how you transmit. Receiving is always allowed."
+
+   The rules check (Phase 5c) still lists issues and offers "Make receive
+   only"; it never blocks a write.
+
+### UV-82 settings (`app/pipboy_uv82_settings.py`)
+
+A new module, standard library only, imported by `pipboy_handheld.py` from its
+own folder like `pipboy_dm32`. It never talks to the radio.
+
+`SETTINGS_ADDRESSES` = `(0x0E20, 0x0E30, 0x0E40, 0x1EE0)`: the radio addresses
+of the 16-byte blocks a settings write may send. The block at radio address
+`A` is at image offset `A + 8` when `A < 0x1800`, else `A - 0x1EC0 + 0x1808`
+(`block_offset(A)`). Nothing else (channels, VFOs, DTMF, band limits,
+calibration at `0x1F00`-`0x1FBF`, the factory message) is ever changed.
+
+`SETTINGS` is a tuple of dicts like the DM-32UV's, in this order. Offsets are
+**image** offsets (as in "Settings (read only)").
+
+| key | group | label | image offset | kind |
+| --- | --- | --- | --- | --- |
+| `squelch` | Basic | Squelch level | `0x0E28` | choice: 0, 1, ... 9 |
+| `battery_saver` | Basic | Battery saver | `0x0E2B` | choice: Off, 1:1, 1:2, 1:3, 1:4 |
+| `beep` | Basic | Key beep | `0x0E30` | bool |
+| `tot` | Basic | Transmit timeout | `0x0E31` | choice: 15 s, 30 s, 45 s, ... 600 s, Off (41 choices; index `v` < 40 is `15 * (v + 1)` s, index 40 is Off) |
+| `voice` | Basic | Voice prompts | `0x0E36` | choice: Off, English, Chinese |
+| `roger` | Basic | Roger beep | `0x0E4F` | bool |
+| `auto_lock` | Basic | Automatic key lock | `0x0E40` | bool |
+| `vox` | Scan and receive | VOX | `0x0E2C` | choice: Off, 1, 2, ... 10 |
+| `dual_watch` | Scan and receive | Dual watch | `0x0E2F` | bool |
+| `scan_resume` | Scan and receive | Scan resume | `0x0E3A` bits 1-0 | choice: Time (TO), Carrier (CO), Search (SE) |
+| `ste` | Scan and receive | Squelch tail elimination | `0x0E4B` | bool |
+| `display_a` | Display | Display mode A | `0x0E3D` | choice: Channel, Name, Frequency |
+| `display_b` | Display | Display mode B | `0x0E3E` | choice: Channel, Name, Frequency |
+| `led_standby` | Display | Standby light color | `0x0E45` | choice: Off, Blue, Orange, Purple |
+| `led_rx` | Display | Receive light color | `0x0E46` | choice: Off, Blue, Orange, Purple |
+| `led_tx` | Display | Transmit light color | `0x0E47` | choice: Off, Blue, Orange, Purple |
+| `power_on_display` | Display | Power-on display | `0x0E4E` | choice: Full, Message |
+| `power_on_line1` | Display | Power-on message line 1 | `0x1828` 7 bytes | text |
+| `power_on_line2` | Display | Power-on message line 2 | `0x182F` 7 bytes | text |
+
+- **choice**: the whole byte (or bits 1-0 for `scan_resume`, other bits kept)
+  is the index. **bool**: the whole byte; 0 is `false`, 1 is `true`, anything
+  else is unknown; writing stores `00` or `01`.
+- **text**: decoded like channel names (`FF`/`00` become spaces, other bytes
+  outside `0x20`-`0x7E` become `?`, then trailing spaces removed); never null.
+  Writing: spaces trimmed at both ends, uppercased, at most 7 characters from
+  the channel-name set (`A`-`Z`, `0`-`9`, space and
+  `!@#$%^&*()+-=[]:";'<>?,./`), stored as ASCII padded with `FF` to 7 bytes.
+- `decode(image) -> list` returns the same shape as the DM-32UV's
+  `decode_settings` (`key`, `group`, `label`, `help`, `kind`, `value`, `raw`,
+  plus `choices` or `max_length` 7); `raw` is `"0x<HH>"` for an unknown byte.
+  `image` is `IMAGE_SIZE` or `LEGACY_IMAGE_SIZE` bytes (else `ValueError`).
+- `apply(image, changes) -> bytes` returns a new image with only those bytes
+  (or bits) changed. `SettingsError(ValueError)` with the DM-32UV checks and
+  sentences, in the same order (without the page check), except the text
+  sentence: "<label> can have up to 7 letters, digits, spaces or these symbols:
+  !@#$%^&*()+-=[]:";'<>?,./"
+- `changed_keys(before, after) -> list` of the keys whose decoded `value`
+  differs between two images, in `SETTINGS` order.
+
+`help` (exact text):
+
+| key | help |
+| --- | --- |
+| `squelch` | How strong a signal must be before you hear it. Higher levels block more noise but can cut off weak stations; 3 to 5 is typical. 0 leaves the squelch open. |
+| `battery_saver` | Lets the receiver sleep between checks for a signal. Higher ratios save more battery but can miss the start of a call. |
+| `beep` | Beeps when you press a key. |
+| `tot` | Stops transmitting after this long if PTT stays pressed, so a stuck button does not keep the radio on the air. 60 to 180 seconds is common. |
+| `voice` | Speaks menu items and channel changes aloud. |
+| `roger` | Sends a short tone when you let go of PTT, so others know you have finished. |
+| `auto_lock` | Locks the keypad after a short time without a key press, so settings are not changed by accident. |
+| `vox` | Transmits by itself when you speak, without pressing PTT. 1 is the most sensitive. Off is safest: VOX can put the radio on the air by accident. |
+| `dual_watch` | Listens to both the A and B channels and switches to whichever has a signal. |
+| `scan_resume` | What scanning does after it stops on a signal: Time waits a few seconds and moves on, Carrier waits until the signal ends, Search stops scanning. |
+| `ste` | Removes the short burst of noise at the end of a transmission. It works only when the other radio or repeater uses it too. |
+| `display_a` | What the top line shows: the channel number, its name or its frequency. |
+| `display_b` | What the bottom line shows: the channel number, its name or its frequency. |
+| `led_standby` | Screen light color while the radio is idle. |
+| `led_rx` | Screen light color while a signal is received. |
+| `led_tx` | Screen light color while transmitting. |
+| `power_on_display` | What the radio shows while it starts: a full screen test, or your power-on message. |
+| `power_on_line1` | First line of the power-on message. Up to 7 letters, digits, spaces or symbols. |
+| `power_on_line2` | Second line of the power-on message. Up to 7 letters, digits, spaces or symbols. |
+
+### UV-82 write protocol (phase 7)
+
+`write_image(port, make_target, progress=None, sleep=time.sleep,
+addresses=WRITE_ADDRESSES)`: step 3 compares only the blocks at `addresses`
+(16 bytes at `block_offset(address)`; for channel addresses that is the same
+image offset `address + 8` as before). Everything else is unchanged.
+`check_outgoing` accepts a `58` write frame for an address in
+`SETTINGS_ADDRESSES` with exactly the rules it has for `WRITE_ADDRESSES`; no
+other address.
+
+### Radio settings API and job
+
+- `GET /api/handheld/radio_settings?id=<backup id>` →
+  `{"backup": meta, "radio", "settings": [...]}`. UV-82 backups use
+  `pipboy_uv82_settings.decode(image)`; DM-32UV backups use
+  `decode_settings(page_set(codeplug))` (`[]` when the backup has no live page
+  `04`). Unknown id: 404 "That backup was not found."; a damaged file: 500
+  "That backup file is damaged."
+- `POST /api/handheld/radio_settings/write` `{"id", "changes"}` → 202
+  `{"job": job}`. Checks in this order: a running job (409, as for writes);
+  unknown backup (404); damaged (500); the `radio` setting is not the backup's
+  radio: 400 "This backup is from the <label>. Choose it under Radio first.";
+  a DM-32UV backup without a live page `04`: 400 "This backup does not have the
+  radio's settings memory. Read the radio again."; `changes` checked by
+  applying them to the backup (`apply` / `apply_settings`; a `SettingsError`
+  answers 400 with its sentence); then the port and backup-room checks of a
+  write.
+- **Settings job** (`kind` `"settings"`, `title` "Changing radio settings",
+  `template_id` and `restore_backup_id` null). The changes are applied to what
+  the radio holds **now**, never to the old backup, so nothing else is undone:
+  - **UV-82:** `write_image(port, make_target, progress,
+    addresses=SETTINGS_ADDRESSES)`. `make_target` saves `before` as a backup
+    with the note "Before changing settings", requires a known UV-82 firmware
+    (the phase 5b sentence), and returns `apply(before, changes)`. Then, as in
+    the phase 5b write job: nothing differed → done "The radio already has
+    these settings. Nothing was written."; otherwise `WRITE_PAUSE`, read back
+    (3 tries), save "After changing settings", and compare the
+    `SETTINGS_ADDRESSES` blocks with the target. Differences: failed "Reading
+    the radio back found differences in the settings. The backup made before
+    writing is <before id>." Otherwise done "Changed <n> settings. Reading the
+    radio back matched." (`n` = `len(changed_keys(before, target))`; "Changed 1
+    setting." for one).
+  - **DM-32UV:** the phase 6b write job steps with the note "Before changing
+    settings" / "After changing settings", where the target is
+    `{0x04: apply_settings(page_set(before), changes)[0x04]}` computed from the
+    before read (page `04` not live: failed with the phase 6b "does not have
+    the memory pages 0x04 that these settings use. Nothing was written."
+    sentence). Same done and failed sentences as the UV-82 (`n` counts the
+    settings whose decoded value differs between the before page and the
+    target page).
+  - Messages, stages, errors, `written` (blocks or pages written) and the
+    before/after backup fields work as for the radio's other write jobs.
+
+### DM-32UV templates (phase 7)
+
+- A new DM-32UV template keeps in `pages` the backup's live pages whose ids are
+  in `TEMPLATE_IDS` (so `0B`, `42`, `44` and `67` are written with the template
+  now) and in `context` its live page `43`. Settings (`04`) are never in a
+  template: a template write never changes settings. Templates made before
+  phase 7 keep their files as they are.
+- The view gains `"contacts_editable"`: true when `pages` has `0B`, `42`, `44`
+  and `67`. Channels carry the new `talk_group_index` and `radio_id`.
+- `tx_warning` also covers digital channels that are not receive only and whose
+  radio ID (the channel's `radio_id` entry in `radio_ids`) is missing or below
+  1000000: "Set your own DMR ID under Radio IDs before transmitting on this
+  channel." When both warnings apply, the band sentence comes first, then one
+  space, then this one.
+- `POST /templates/channel` passes the new digital fields to `check_fields`.
+- **New:** `POST /templates/talk_group` `{"id", "name", "number",
+  "call_type"?}` → the view plus `"talk_group": index` (`add_talk_group`). A
+  UV-82 template: 400 "Talk groups are only on the DM-32UV."
+- **New:** `POST /templates/radio_id` `{"id", "index", "dmr_id", "name"}` →
+  the view (`set_radio_id`). A UV-82 template: 400 "Radio IDs are only on the
+  DM-32UV."
+- `POST /backups/restore`: the target is the backup's live pages whose ids are
+  in `WRITABLE_IDS` (phase 7), so a restore also puts back the settings, talk
+  groups, contact index, TX contacts and radio IDs.
+
+### Adding many channels (`POST /templates/add_channels`)
+
+`{"id", "channels": [...], "zone"?}`; `channels` is a list of 1 to 200 JSON
+objects (else 400 "Choose 1 to 200 channels to add."). All or nothing: when
+anything fails, the template does not change. A channel's error answers 400
+"Channel <i>: <sentence>" (`i` counts from 1).
+
+- **UV-82 template:** each object is `encode_channel` fields. `zone` present:
+  400 "Zones are only on the DM-32UV." The channels go into the lowest empty
+  locations, in order. Too few: 400 "Only <free> more channels fit in this
+  template; <n> would be added." Answer: the view plus `"added": {"count",
+  "locations": [...]}`.
+- **DM-32UV template:** each object is `check_fields` fields, except that
+  `talk_group` may also be an object `{"number", "name", "call_type"?}`: it is
+  replaced by the index from `add_talk_group(pages, name, number, call_type)`
+  (an existing talk group is reused). Then the channels are added in order with
+  `add_channel`. Too few `free_channels`: 400 "Only <free> more channels fit in
+  this DM-32UV template; <n> would be added." `zone` is null or a string: when
+  a string, the channels are put in new zones of up to 64 channels with
+  `add_zone`, named like the phase 6b import (the given text instead of the
+  UV-82 template name; `Repeaters` when nothing is left). Answer: the view plus
+  `"added": {"count", "numbers": [...], "zones": [names], "talk_groups_added":
+  <talk groups newly added>}`.
+
+### Simulate mode (phase 7)
+
+The service's one `SimulatedDM32` starts with `seed_codeplug(extended=True)`
+(still `relocate=True`), so it has settings and the contact index.
+`SimulatedUV82` also accepts writes to `SETTINGS_ADDRESSES` (16 bytes, answers
+`ACK`), like `WRITE_ADDRESSES`.
+
+### Portal and install (phase 7)
+
+`HANDHELD_PATH` also accepts `radio_settings` (GET), `radio_settings/write`,
+`templates/add_channels`, `templates/talk_group` and `templates/radio_id`
+(POST), proxied like the others. Adding up to 200 channels needs bigger
+requests, so the portal's `HANDHELD_MAX_BODY` and the service's `MAX_BODY`
+both become 131072 bytes (larger bodies: 413 as before).
+`scripts/install_handheld_service.sh` also
+installs `app/pipboy_uv82_settings.py` next to `pipboy_handheld.py`
+(`install -m 0644`).
+
+### Page (phase 7)
+
+- **Backups section:** every row (both radios) gains "Change settings", which
+  opens the settings editor in the Backups section with "Back to backups"
+  above it.
+- The read-only settings view (phase 5a) now says "Read only. To change
+  settings, select Change settings next to a backup." instead of "...changing
+  settings comes later."
+- **Settings editor** (`GET /radio_settings`): heading "Radio settings", the
+  line "From the backup of <date>. Change what you need, then select Write
+  settings to radio. Only the settings you change are written. PipBoy-Cache
+  backs up the radio first and checks the result by reading it back." Then one
+  part per `group` (its name as a heading, in the order first seen) and one row
+  per setting: a `<label>` for its control, the control (a select of
+  `choices`; a check box for bool; a text box with `maxlength` = `max_length`),
+  and the `help` text under it. When `value` is null the select starts on an
+  extra option "Unknown (<raw>)" with value `""`, and an unchanged unknown
+  setting is never sent. A changed setting shows "Changed" next to its label.
+  Buttons "Write settings to radio" and "Undo changes" (both disabled while
+  nothing is changed). "Write settings to radio" is also disabled when the
+  selected radio is not the backup's radio, with the line "Choose the <label>
+  under Radio to write these settings." It asks with `confirm()`: "Write <n>
+  changed settings to the radio? PipBoy-Cache backs up the radio first and
+  checks the result by reading it back." ("1 changed setting"), posts only the
+  changed settings (`{"id", "changes"}`), then shows the job panel. When
+  `settings` is empty: "This backup does not have the radio's settings memory.
+  Read the radio again." and no buttons. Text values are compared after
+  trimming spaces.
+- **DM-32UV template editor:**
+  - The Channels table gains the columns Color code, Time slot and Talk group
+    (empty on analog rows). Every row has "Edit" and "Remove" (the "Change with
+    the CPS" text is gone).
+  - The channel form gains "Mode" (Analog, Digital) after "Name". Digital shows
+    "Color code" (a select of 0-15), "Time slot" ("Time slot 1", "Time slot 2"),
+    "Talk group" ("None" and one option per talk group, "<name> (<number>,
+    <call type>)", value the `index`) and "Radio ID" ("<name> (<id>)", value the
+    `index`), and hides Width and both tones; it posts `mode` "Digital",
+    `bandwidth` "12.5 kHz", empty tones, `color_code`, `time_slot`,
+    `talk_group` (null for None) and `radio_id`. Analog posts `mode` "Analog"
+    and none of the digital keys. "Edit" fills the form from the row
+    (`talk_group_index`, `radio_id`).
+  - Whenever "Receive only" is not checked, the form shows `TX_NOTE` under it.
+  - **Talk groups** part: a table (Name, Number, Type), then, when
+    `contacts_editable`, an "Add talk group" form: "Name" (`maxlength` 16),
+    "Number", "Type" (Group Call, Private Call) and "Add talk group" (`POST
+    /templates/talk_group`), which shows "Added the talk group <name>
+    (<number>)." When not `contacts_editable`: "This template was made before
+    talk groups could be changed. Make a new template from a fresh backup to
+    change them."
+  - **Radio IDs** part: the line "Your DMR ID is sent every time you transmit
+    on a digital channel. RadioID.net issues DMR IDs to licensed amateur radio
+    operators." and a table (Name, DMR ID, and when `contacts_editable` an
+    "Edit" button per row that shows a small form "DMR ID", "Name" (`maxlength`
+    12), "Save" and "Cancel", posting `POST /templates/radio_id`).
+  - "Write to radio" asks: "Write the template "<name>" to the DM-32UV? This
+    replaces the radio's channels, zones, talk groups and radio IDs with the
+    ones in this template. PipBoy-Cache backs up the radio first and checks the
+    result by reading it back." (plus the phase 6b rules sentence).
+- **UV-82 channel form:** whenever "Duplex" is not "Receive only", it shows
+  `TX_NOTE` under the Duplex select.
+- "Restore to radio" asks: "Restore the backup from <date> to the DM-32UV? This
+  puts the radio's channels, zones, talk groups, radio IDs and settings back
+  the way they were in this backup. PipBoy-Cache backs up the radio first and
+  checks the result by reading it back."
+- The job panel shows settings jobs like writes (title, three steps, backups).
+- Text only through `textContent`/`createElement`, no `innerHTML`, no
+  `localStorage`/`sessionStorage`, works at phone width, `hide()` stops every
+  timer.
