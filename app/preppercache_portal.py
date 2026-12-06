@@ -625,7 +625,7 @@ def admin_password_required(path: str, password_enabled: bool) -> bool:
     return not password_enabled and path.split("?", 1)[0] in RISKY_POST_PATHS
 
 
-MESH_PATH = re.compile(r"/api/mesh/(status|nodes|nodes/[0-9]{1,10}|tracks|messages|send|settings)")
+MESH_PATH = re.compile(r"/api/mesh/(status|nodes|nodes/[0-9]{1,10}|tracks|messages|send|check|settings)")
 MESH_MAX_BODY = 16384
 # The mesh and sigint services are always local, so never route them through a proxy from the environment.
 MESH_OPENER = request.build_opener(request.ProxyHandler({}))
@@ -6500,7 +6500,9 @@ class PortalHandler(BaseHTTPRequestHandler):
 
     def proxy_mesh(self, method: str, parsed, body: bytes | None) -> None:
         self.proxy_local_json(
-            self.local_service_request(mesh_service_url(), "/api/mesh", method, parsed, body), 5,
+            # A radio check waits up to 15 seconds for the radio to answer.
+            self.local_service_request(mesh_service_url(), "/api/mesh", method, parsed, body),
+            25 if parsed.path.rstrip("/") == "/api/mesh/check" else 5,
             "The mesh service is not running. Turn it on under Mesh radio settings or check the pipboy-mesh service.",
             "The mesh service returned an unexpected response.",
         )

@@ -46,6 +46,8 @@ message log and a browser compose box.
 4. **Map layer** in `web/maps/index.html`: tracked nodes as markers (name, last
    heard, battery, signal), with an optional "Movement history" line for each tracked node. The layer appears
    only when the admin is signed in.
+   While the mesh radio is turned off or not connected, the "Mesh radios" switches
+   are grayed out, the layer is hidden, and a note under them says why.
 5. **Installer** `scripts/install_mesh_service.sh`: installs the package,
    creates the user and data folder, writes the systemd unit.
 
@@ -72,6 +74,7 @@ message log and a browser compose box.
 | GET | `/tracks?node=&since=` | position history for tracked nodes |
 | GET | `/messages?since=&limit=` | message log |
 | POST | `/send` | `{to: "broadcast" or node number, channel, text}`; direct messages only to nodes with `messaging` on; text at most 200 bytes |
+| POST | `/check` | ask the radio to answer (see "Radio check" below) |
 | GET/POST | `/settings` | read or change `settings.json`; a change reconnects |
 
 The portal exposes the same paths under `/api/mesh` (for example
@@ -83,7 +86,8 @@ The portal exposes the same paths under `/api/mesh` (for example
   "target": "host:port" | serial path | null, "local_node": {"num", "id", "long_name",
   "short_name", "hw_model"} | null, "firmware_version", "region",
   "channels": [{"index", "name", "role": "PRIMARY"|"SECONDARY"}], "last_error",
-  "last_connect": epoch | null, "node_count"}`
+  "last_connect": epoch | null, "last_rx": epoch | null, "last_check": check result | null,
+  "node_count"}`
 - `GET /nodes` -> `{"nodes": [{"num", "id": "!hex", "long_name", "short_name",
   "hw_model", "last_heard", "snr", "rssi", "hops_away", "battery", "lat", "lon", "alt",
   "position_time", "tracked", "messaging", "is_local"}]}` (unknown values are null)
@@ -103,7 +107,25 @@ The portal exposes the same paths under `/api/mesh` (for example
   "serial_port": "auto", "retention_days": 30, "show_untracked": false}` (defaults);
   `POST /settings` with any subset -> the full settings; 400 for unknown keys or bad
   values.
+- `POST /check` -> `{"time", "ok": bool, "source": "manual"|"auto", "message", "ms": int | null}`
+  (always 200; `ok` false when not connected or when the radio did not answer).
 - Request bodies above 16 KB get 413.
+
+### Radio check
+
+A Wi-Fi link to the radio can die without the library noticing (for example after
+the radio restarts or leaves Wi-Fi): the status keeps saying "Connected" while the
+library's heartbeat fails with `BrokenPipeError` in the log. The check catches this:
+
+- It asks the radio for its device information (an admin request to the local node,
+  handled by the radio itself and never sent over the air) and waits up to 15 seconds
+  for the answer.
+- If the radio does not answer, the service drops the connection and reconnects, and
+  the reason shows as the last error.
+- The **Check radio** button on the Mesh page runs it on demand. The service also runs
+  it on its own when nothing has come from the radio for 5 minutes.
+- The page shows "Last heard from radio" (any packet, or an answered check) and the
+  last check result. The portal allows the check 25 seconds instead of the usual 5.
 
 ## Security rules
 

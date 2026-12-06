@@ -105,6 +105,12 @@ class MeshProxyTests(unittest.TestCase):
         for name in ("cookie", "authorization", "x-extra"):
             self.assertNotIn(name, names)
 
+    def test_radio_check_is_forwarded(self):
+        status, payload = self.call("POST", "/api/mesh/check", {})
+        self.assertEqual((status, payload["path"], payload["method"]), (200, "/check", "POST"))
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("POST", "/api/mesh/check", {})[0], 401)
+
     def test_upstream_status_and_errors_pass_through(self):
         FakeMesh.reply_status = 403
         FakeMesh.reply_body = b'{"error": "Messaging is off for that node."}'

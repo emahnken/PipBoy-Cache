@@ -264,6 +264,79 @@ class SecretChannelTests(ServiceCase):
         self.assertNotIn(b'SECRET', db)
 
 
+class CheckTests(ServiceCase):
+    def test_not_connected(self):
+        result = self.service.check()
+        self.assertFalse(result['ok'])
+        self.assertIn('turned off', result['message'])
+        self.assertIsNone(result['ms'])
+        self.assertEqual(self.service.status()['last_check']['ok'], False)
+
+    def test_answer_records_firmware_and_last_heard(self):
+        class Answers:
+            def ping(self, timeout):
+                return '2.7.22'
+        self.service.iface, self.service.connected = Answers(), True
+        result = self.service.check()
+        self.assertTrue(result['ok'])
+        status = self.service.status()
+        self.assertEqual(status['firmware_version'], '2.7.22')
+        self.assertIsNotNone(status['last_rx'])
+        self.assertFalse(self.service._lost)
+
+    def test_no_answer_drops_the_connection(self):
+        for error_class, words in ((TimeoutError, 'did not answer'), (BrokenPipeError, 'BrokenPipeError')):
+            with self.subTest(error=error_class.__name__):
+                class Silent:
+                    def ping(self, timeout):
+                        raise error_class('x')
+                iface = Silent()
+                self.service.iface, self.service.connected, self.service._lost = iface, True, False
+                result = self.service.check()
+                self.assertFalse(result['ok'])
+                self.assertIn(words, result['message'])
+                self.assertTrue(self.service._lost)
+                self.assertIn('Reconnecting', self.service._lost_reason)
+
+    def test_closed_connection_ends_the_reader(self):
+        replies = [b'x', b'']
+        iface = SimpleNamespace(_readBytes=lambda length: replies.pop(0))
+        mesh._guard_reads(iface)
+        self.assertEqual(iface._readBytes(1), b'x')
+        with self.assertRaises(ConnectionResetError):
+            iface._readBytes(1)
+        quiet = SimpleNamespace(_readBytes=lambda length: None)
+        mesh._guard_reads(quiet)
+        self.assertIsNone(quiet._readBytes(1))
+
+    def test_real_probe_reads_metadata_reply(self):
+        import sys
+        sent = []
+
+        class AdminMessage:
+            get_device_metadata_request = False
+
+        class Node:
+            def _sendAdmin(self, request, wantResponse=True, onResponse=None):
+                sent.append(request.get_device_metadata_request)
+                onResponse({'decoded': {'portnum': 'ADMIN_APP', 'admin': {
+                    'getDeviceMetadataResponse': {'firmwareVersion': '2.7.22.abc'}}}})
+        pkg, sub = type(sys)('meshtastic'), type(sys)('meshtastic.protobuf')
+        sub.admin_pb2 = SimpleNamespace(AdminMessage=AdminMessage)
+        pkg.protobuf = sub
+        old = {k: sys.modules.get(k) for k in ('meshtastic', 'meshtastic.protobuf')}
+        sys.modules.update({'meshtastic': pkg, 'meshtastic.protobuf': sub})
+        try:
+            firmware = mesh.MeshService._probe(SimpleNamespace(localNode=Node()), 1)
+        finally:
+            for key, value in old.items():
+                if value is None:
+                    sys.modules.pop(key, None)
+                else:
+                    sys.modules[key] = value
+        self.assertEqual((firmware, sent), ('2.7.22.abc', [True]))
+
+
 class HttpSimulateTests(ServiceCase):
     simulate = True
     sim_interval = 0.2
@@ -327,6 +400,23 @@ class HttpSimulateTests(ServiceCase):
         self.assertEqual(self.call('POST', '/send', raw=b'[1]')[0], 400)
         self.assertEqual(self.call('POST', '/send', raw=b'{bad')[0], 400)
         self.assertEqual(self.call('POST', '/send', raw=b'x' * (17 * 1024))[0], 413)
+
+    def test_check_endpoint(self):
+        self.assertEqual(self.call('GET', '/check')[0], 405)
+        status, body = self.call('POST', '/check', {})
+        self.assertEqual((status, body['ok'], body['source']), (200, True, 'manual'))
+        status = self.call('GET', '/status')[1]
+        self.assertTrue(status['last_check']['ok'])
+        self.assertIsNotNone(status['last_rx'])
+
+    def test_quiet_link_is_checked_and_reconnected(self):
+        first = self.service.iface
+        first._stop.set()  # the simulated link goes dead: no packets, and writes fail
+        old = mesh.AUTO_CHECK_INTERVAL
+        mesh.AUTO_CHECK_INTERVAL = 0.5
+        self.addCleanup(setattr, mesh, 'AUTO_CHECK_INTERVAL', old)
+        self.wait_for(lambda: self.service.iface is not None and self.service.iface is not first, timeout=20)
+        self.assertEqual(self.service.last_check['source'], 'auto')
 
     def test_reconnect_on_settings_change(self):
         first = self.service.iface

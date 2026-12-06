@@ -251,6 +251,8 @@
     }
 
     input[type="checkbox"] { width: auto; margin-right: 8px; }
+    label:has(input:disabled) { opacity: 0.55; }
+    .source-note { margin: 0 0 8px 24px; }
     .maplibregl-popup-content { background: var(--bg-card, var(--panel)); color: var(--text); border: 1px solid var(--border); }
     .maplibregl-popup-anchor-top .maplibregl-popup-tip { border-bottom-color: var(--bg-card, var(--panel)); }
     .maplibregl-popup-anchor-bottom .maplibregl-popup-tip { border-top-color: var(--bg-card, var(--panel)); }
@@ -391,8 +393,10 @@
         <p id="obstacles-note" class="muted" hidden>Towers and obstacles are not installed for this map. Add them in Settings, under Maps.</p>
         <div class="field" id="mesh-layer-field" hidden><label><input id="layer-mesh" type="checkbox" checked>Mesh radios</label></div>
         <div class="field" id="mesh-trails-field" hidden style="padding-left: 24px;"><label><input id="layer-mesh-trails" type="checkbox">Movement history</label></div>
+        <p id="mesh-layer-note" class="muted source-note" role="status" hidden></p>
         <div class="field" id="aircraft-layer-field" hidden><label><input id="layer-aircraft" type="checkbox" checked>Aircraft</label></div>
         <div class="field" id="aircraft-paths-field" hidden style="padding-left: 24px;"><label><input id="layer-aircraft-paths" type="checkbox">Flight paths</label></div>
+        <p id="aircraft-layer-note" class="muted source-note" role="status" hidden></p>
         <div class="field" id="repeaters-layer-field" hidden><label><input id="layer-repeaters" type="checkbox" checked>Repeaters</label></div>
         <div class="field" id="repeaters-analog-field" hidden style="padding-left: 24px;"><label><input id="layer-repeaters-analog" type="checkbox" checked>Analog (FM)</label></div>
         <div class="field" id="repeaters-digital-field" hidden style="padding-left: 24px;"><label><input id="layer-repeaters-digital" type="checkbox" checked>Digital</label></div>
@@ -672,7 +676,19 @@
     const meshControl = document.getElementById("layer-mesh");
     const meshTrailsControl = document.getElementById("layer-mesh-trails");
     const meshFocusNode = Number.parseInt(new URLSearchParams(window.location.search).get("node") || "", 10);
-    const mesh = { ready: null, active: false, settings: null, nodes: [], tracks: {}, tracksLoaded: false, focused: false };
+    const mesh = { ready: null, active: false, live: false, settings: null, nodes: [], tracks: {}, tracksLoaded: false, focused: false };
+    const meshNote = document.getElementById("mesh-layer-note");
+    // Mesh radio off or not connected: grey out the switches, hide the layer and say why.
+    function meshApplyStatus(status) {
+      let reason = "";
+      if (status?.enabled === false && !status?.simulate) reason = "The mesh radio is turned off (Settings, Comms, Mesh).";
+      else if (status?.connected !== true) reason = "Mesh radio not connected. Positions come back when it reconnects.";
+      mesh.live = !reason;
+      meshNote.textContent = reason;
+      meshNote.hidden = !reason;
+      meshControl.disabled = !mesh.live;
+      meshTrailsControl.disabled = !mesh.live;
+    }
     async function meshFetch(path) {
       const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
       if (!response.ok) throw Object.assign(new Error("The mesh radio request failed."), { status: response.status });
@@ -681,11 +697,12 @@
     async function meshCheck() {
       const session = await meshFetch("/api/admin/session");
       if (session?.authenticated !== true || session?.enabled !== true) throw new Error("Not signed in.");
-      const [settings, nodes] = await Promise.all([meshFetch("/api/mesh/settings"), meshFetch("/api/mesh/nodes")]);
+      const [settings, nodes, status] = await Promise.all([meshFetch("/api/mesh/settings"), meshFetch("/api/mesh/nodes"), meshFetch("/api/mesh/status")]);
       if (!Array.isArray(nodes?.nodes)) throw new Error("Unexpected mesh node list.");
       mesh.settings = settings || {};
       mesh.nodes = nodes.nodes;
       mesh.active = true;
+      meshApplyStatus(status);
       document.getElementById("mesh-layer-field").hidden = false;
       document.getElementById("mesh-trails-field").hidden = false;
     }
@@ -742,8 +759,8 @@
       try {
         map.getSource("mesh-nodes")?.setData(meshNodeData());
         map.getSource("mesh-tracks")?.setData(meshTrackData());
-        if (map.getLayer("mesh-nodes-points")) map.setLayoutProperty("mesh-nodes-points", "visibility", meshControl.checked ? "visible" : "none");
-        if (map.getLayer("mesh-tracks-lines")) map.setLayoutProperty("mesh-tracks-lines", "visibility", meshControl.checked && meshTrailsControl.checked ? "visible" : "none");
+        if (map.getLayer("mesh-nodes-points")) map.setLayoutProperty("mesh-nodes-points", "visibility", mesh.live && meshControl.checked ? "visible" : "none");
+        if (map.getLayer("mesh-tracks-lines")) map.setLayoutProperty("mesh-tracks-lines", "visibility", mesh.live && meshControl.checked && meshTrailsControl.checked ? "visible" : "none");
       } catch (_error) { /* The map may be rebuilding; the next load adds the layers again. */ }
     }
     function addMeshLayers(map) {
@@ -751,9 +768,9 @@
       const colors = meshColors(), halo = mapLayerColors().halo;
       map.addSource("mesh-tracks", { type: "geojson", data: meshTrackData() });
       map.addSource("mesh-nodes", { type: "geojson", data: meshNodeData() });
-      map.addLayer({ id: "mesh-tracks-lines", type: "line", source: "mesh-tracks", layout: { visibility: meshControl.checked && meshTrailsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
+      map.addLayer({ id: "mesh-tracks-lines", type: "line", source: "mesh-tracks", layout: { visibility: mesh.live && meshControl.checked && meshTrailsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
         paint: { "line-color": colors.trail, "line-width": 2.5, "line-opacity": 0.75 } });
-      map.addLayer({ id: "mesh-nodes-points", type: "circle", source: "mesh-nodes", layout: { visibility: meshControl.checked ? "visible" : "none" },
+      map.addLayer({ id: "mesh-nodes-points", type: "circle", source: "mesh-nodes", layout: { visibility: mesh.live && meshControl.checked ? "visible" : "none" },
         paint: { "circle-radius": ["case", ["get", "local"], 8, 7], "circle-color": ["case", ["get", "local"], colors.local, colors.node],
           "circle-opacity": ["case", ["get", "stale"], 0.35, 1], "circle-stroke-color": halo, "circle-stroke-width": 2, "circle-stroke-opacity": ["case", ["get", "stale"], 0.35, 1] } });
       map.on("click", "mesh-nodes-points", event => meshPopup(map, event));
@@ -770,6 +787,7 @@
       mesh.ready = null;
       document.getElementById("mesh-layer-field").hidden = true;
       document.getElementById("mesh-trails-field").hidden = true;
+      meshNote.hidden = true;
       try {
         for (const id of ["mesh-nodes-points", "mesh-tracks-lines"]) if (mapInstance?.getLayer(id)) mapInstance.removeLayer(id);
         for (const id of ["mesh-nodes", "mesh-tracks"]) if (mapInstance?.getSource(id)) mapInstance.removeSource(id);
@@ -788,10 +806,15 @@
     }
     async function refreshMeshNodes() {
       try {
-        const data = await meshFetch("/api/mesh/nodes");
+        const [data, status] = await Promise.all([meshFetch("/api/mesh/nodes"), meshFetch("/api/mesh/status")]);
         if (Array.isArray(data?.nodes)) mesh.nodes = data.nodes;
+        meshApplyStatus(status);
         syncMeshLayers();
-      } catch (error) { if (error.status === 401 || error.status === 403) stopMeshOverlay(); }
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) return stopMeshOverlay();
+        meshApplyStatus(null);
+        syncMeshLayers();
+      }
     }
     async function refreshMeshTracks() {
       try {
@@ -804,14 +827,37 @@
     }
     meshControl.addEventListener("change", () => { syncMeshLayers(); if (meshControl.checked) refreshMeshNodes(); });
     meshTrailsControl.addEventListener("change", () => { syncMeshLayers(); if (meshTrailsControl.checked) refreshMeshTracks(); });
-    window.setInterval(() => { if (mesh.active && meshControl.checked && !document.hidden) refreshMeshNodes(); }, 15000);
+    window.setInterval(() => { if (mesh.active && (meshControl.checked || !mesh.live) && !document.hidden) refreshMeshNodes(); }, 15000);
     window.setInterval(() => { if (mesh.active && meshControl.checked && meshTrailsControl.checked && !document.hidden) refreshMeshTracks(); }, 60000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && mesh.active && meshControl.checked) refreshMeshNodes(); });
     // Aircraft overlay (ADS-B from the PortaPack): shown only to a signed-in admin while the sigint service answers.
     const aircraftControl = document.getElementById("layer-aircraft");
     const aircraftPathsControl = document.getElementById("layer-aircraft-paths");
     const aircraftFocus = (new URLSearchParams(window.location.search).get("aircraft") || "").trim().toLowerCase();
-    const aircraft = { ready: null, active: false, list: [], tracks: {}, tracksLoaded: false, focused: false };
+    const aircraft = { ready: null, active: false, live: false, list: [], tracks: {}, tracksLoaded: false, focused: false };
+    const aircraftNote = document.getElementById("aircraft-layer-note");
+    const ADSB_QUIET_SECONDS = 300;
+    // PortaPack off, not connected, or aircraft import off: grey out the switches, hide the layer and say why.
+    // No new ADS-B data only adds a note: a quiet sky looks the same as the ADS-B app not running.
+    function aircraftApplyStatus(status, imported) {
+      let reason = "", note = "";
+      if (status?.enabled === false && !status?.simulate) reason = "The PortaPack is turned off (Settings, Sigint).";
+      else if (status?.connected !== true) reason = "PortaPack not connected.";
+      else if (imported?.enabled === false) reason = "Aircraft import is off (Settings, Sigint).";
+      else if (imported?.error) note = imported.error;
+      else {
+        const last = typeof imported?.last_import === "number" ? imported.last_import : null;
+        const quiet = last === null ? null : Date.now() / 1000 - last;
+        if (quiet === null || quiet > ADSB_QUIET_SECONDS) {
+          note = "No aircraft heard " + (quiet === null ? "yet" : "for " + Math.floor(quiet / 60) + " min") + ". Is ADS-B running on the PortaPack?";
+        }
+      }
+      aircraft.live = !reason;
+      aircraftNote.textContent = reason || note;
+      aircraftNote.hidden = !(reason || note);
+      aircraftControl.disabled = !aircraft.live;
+      aircraftPathsControl.disabled = !aircraft.live;
+    }
     const aircraftBands = ["low", "mid", "high", "unknown"];
     async function aircraftFetch(path) {
       const response = await fetch(path, { credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10000) });
@@ -821,10 +867,11 @@
     async function aircraftCheck() {
       const session = await aircraftFetch("/api/admin/session");
       if (session?.authenticated !== true || session?.enabled !== true) throw new Error("Not signed in.");
-      const data = await aircraftFetch("/api/sigint/aircraft");
+      const [data, status] = await Promise.all([aircraftFetch("/api/sigint/aircraft"), aircraftFetch("/api/sigint/status")]);
       if (!Array.isArray(data?.aircraft)) throw new Error("Unexpected aircraft list.");
       aircraft.list = data.aircraft;
       aircraft.active = true;
+      aircraftApplyStatus(status, data.import);
       document.getElementById("aircraft-layer-field").hidden = false;
       document.getElementById("aircraft-paths-field").hidden = false;
     }
@@ -919,8 +966,8 @@
       try {
         map.getSource("aircraft")?.setData(aircraftData());
         map.getSource("aircraft-tracks")?.setData(aircraftTrackData());
-        if (map.getLayer("aircraft-points")) map.setLayoutProperty("aircraft-points", "visibility", aircraftControl.checked ? "visible" : "none");
-        if (map.getLayer("aircraft-tracks-lines")) map.setLayoutProperty("aircraft-tracks-lines", "visibility", aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none");
+        if (map.getLayer("aircraft-points")) map.setLayoutProperty("aircraft-points", "visibility", aircraft.live && aircraftControl.checked ? "visible" : "none");
+        if (map.getLayer("aircraft-tracks-lines")) map.setLayoutProperty("aircraft-tracks-lines", "visibility", aircraft.live && aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none");
         if (map.getSource("aircraft")) focusAircraft(map);
       } catch (_error) { /* The map may be rebuilding; the next load adds the layers again. */ }
     }
@@ -930,9 +977,9 @@
       registerAircraftImages(map);
       map.addSource("aircraft-tracks", { type: "geojson", data: aircraftTrackData() });
       map.addSource("aircraft", { type: "geojson", data: aircraftData() });
-      map.addLayer({ id: "aircraft-tracks-lines", type: "line", source: "aircraft-tracks", layout: { visibility: aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
+      map.addLayer({ id: "aircraft-tracks-lines", type: "line", source: "aircraft-tracks", layout: { visibility: aircraft.live && aircraftControl.checked && aircraftPathsControl.checked ? "visible" : "none", "line-join": "round", "line-cap": "round" },
         paint: { "line-color": colors.path, "line-width": 2, "line-opacity": 0.7, "line-dasharray": [2, 1.5] } });
-      map.addLayer({ id: "aircraft-points", type: "symbol", source: "aircraft", layout: { visibility: aircraftControl.checked ? "visible" : "none",
+      map.addLayer({ id: "aircraft-points", type: "symbol", source: "aircraft", layout: { visibility: aircraft.live && aircraftControl.checked ? "visible" : "none",
           "icon-image": ["concat", "aircraft-", ["get", "band"]], "icon-size": 0.8, "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map",
           "icon-allow-overlap": true, "icon-ignore-placement": true,
           "text-field": ["get", "label"], "text-font": ["Noto Sans Medium"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 1.2], "text-optional": true },
@@ -948,6 +995,7 @@
       aircraft.ready = null;
       document.getElementById("aircraft-layer-field").hidden = true;
       document.getElementById("aircraft-paths-field").hidden = true;
+      aircraftNote.hidden = true;
       try {
         for (const id of ["aircraft-points", "aircraft-tracks-lines"]) if (mapInstance?.getLayer(id)) mapInstance.removeLayer(id);
         for (const id of ["aircraft", "aircraft-tracks"]) if (mapInstance?.getSource(id)) mapInstance.removeSource(id);
@@ -956,8 +1004,9 @@
     function aircraftRefreshFailed(error) {
       // Signed out or the service route is gone: remove the overlay. Service down (502/503) or offline:
       // keep quiet; aircraft fade and drop off after 5 minutes without updates.
-      if ([401, 403, 404].includes(error?.status)) stopAircraftOverlay();
-      else syncAircraftLayers();
+      if ([401, 403, 404].includes(error?.status)) return stopAircraftOverlay();
+      aircraftApplyStatus(null, null);
+      syncAircraftLayers();
     }
     async function installAircraftOverlay(map) {
       try {
@@ -972,8 +1021,9 @@
     }
     async function refreshAircraft() {
       try {
-        const data = await aircraftFetch("/api/sigint/aircraft");
+        const [data, status] = await Promise.all([aircraftFetch("/api/sigint/aircraft"), aircraftFetch("/api/sigint/status")]);
         if (Array.isArray(data?.aircraft)) aircraft.list = data.aircraft;
+        aircraftApplyStatus(status, data?.import);
         syncAircraftLayers();
       } catch (error) { aircraftRefreshFailed(error); }
     }
@@ -988,7 +1038,7 @@
     }
     aircraftControl.addEventListener("change", () => { syncAircraftLayers(); if (aircraftControl.checked) refreshAircraft(); });
     aircraftPathsControl.addEventListener("change", () => { syncAircraftLayers(); if (aircraftPathsControl.checked) refreshAircraftPaths(); });
-    window.setInterval(() => { if (aircraft.active && aircraftControl.checked && !document.hidden) refreshAircraft(); }, 5000);
+    window.setInterval(() => { if (aircraft.active && (aircraftControl.checked || !aircraft.live) && !document.hidden) refreshAircraft(); }, 5000);
     window.setInterval(() => { if (aircraft.active && aircraftControl.checked && aircraftPathsControl.checked && !document.hidden) refreshAircraftPaths(); }, 30000);
     document.addEventListener("visibilitychange", () => { if (!document.hidden && aircraft.active && aircraftControl.checked) refreshAircraft(); });
     // Repeaters overlay (the admin's imported repeater lists): shown only to a signed-in admin while the repeaters service answers.
