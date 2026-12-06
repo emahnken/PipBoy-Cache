@@ -1,11 +1,12 @@
 // PrepperCache
 // Copyright (c) 2026 Aaron Morris / A2ThreeD.
 // Settings > Comms > Handheld: read a Baofeng UV-82 or DM-32UV, keep the raw memory as backups, build templates
-// and write them to the radio (UV-82 channels; DM-32UV analog channels and zones), or restore a DM-32UV backup.
+// and write them to the radio (UV-82 channels; DM-32UV channels, zones, talk groups and radio IDs), change either
+// radio's settings, or restore a DM-32UV backup.
 // The service does the writing: it backs up the radio first and reads it back to check the result.
 //
 // The file is in parts: constants, state, helpers, building the page, layout, requests, status and cable,
-// jobs, backups, templates, the UV-82 editor, the DM-32UV editor, then show() and hide().
+// jobs, backups, the settings editor, templates, the UV-82 editor, the DM-32UV editor, then show() and hide().
 (() => {
   // ---- Constants
 
@@ -40,9 +41,14 @@
   const DM32_CHANNEL_COLUMNS = ["Number", "Name", "Mode", "Receive", "Transmit", "Receive tone", "Transmit tone", "Power", "Width",
     "Color code", "Time slot", "Talk group", "Forbid TX"];
   const DM32_TEMPLATE_COLUMNS = ["Number", "Name", "Mode", "Receive", "Transmit", "Receive tone", "Transmit tone", "Power", "Width",
-    "Scan", "Forbid TX", ""];
-  // PipBoy-Cache changes only these DM-32UV channel modes; digital channels are changed with the CPS.
-  const ANALOG_MODES = ["Analog", "Fixed Analog"];
+    "Color code", "Time slot", "Talk group", "Scan", "Forbid TX", ""];
+  // The legality note, shown wherever transmit can be turned on (docs/handheld.md, Phase 7, item 4).
+  const TX_NOTE = "Transmitting needs a license for that frequency: an amateur radio license (Technician or higher) for ham repeaters, and on DMR your own DMR ID from RadioID.net. These Baofeng radios are not certified for FRS, GMRS, MURS or business channels. This is a guide, not legal advice; you are responsible for how you transmit. Receiving is always allowed.";
+  const SETTINGS_INTRO = ". Change what you need, then select Write settings to radio. Only the settings you change are written. PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+  const NO_SETTINGS = "This backup does not have the radio's settings memory. Read the radio again.";
+  const CALL_TYPES = [["Group Call", "Group Call"], ["Private Call", "Private Call"]];
+  const TALK_GROUPS_LOCKED = "This template was made before talk groups could be changed. Make a new template from a fresh backup to change them.";
+  const RADIO_IDS_LINE = "Your DMR ID is sent every time you transmit on a digital channel. RadioID.net issues DMR IDs to licensed amateur radio operators.";
   const TONES = [
     "67.0", "69.3", "71.9", "74.4", "77.0", "79.7", "82.5", "85.4", "88.5", "91.5", "94.8", "97.4", "100.0",
     "103.5", "107.2", "110.9", "114.8", "118.8", "123.0", "127.3", "131.8", "136.5", "141.3", "146.2", "151.4",
@@ -73,7 +79,8 @@
     dtcs: 23, rx_dtcs: 23, dtcs_polarity: "NN", cross_mode: "Tone->Tone", power: "High", mode: "FM", scan: true, bcl: false
   };
   const DM32_DEFAULTS = {
-    name: "", rx_mhz: "", tx_mhz: "", receive_only: false, scan: false, power: "High", bandwidth: "25 kHz", rx_tone: "", tx_tone: ""
+    name: "", rx_mhz: "", tx_mhz: "", receive_only: false, scan: false, power: "High", bandwidth: "25 kHz", rx_tone: "", tx_tone: "",
+    mode: "Analog", color_code: 1, time_slot: 1, talk_group: null, radio_id: 1
   };
   const STYLE = `
     #comms-handheld-root [hidden] { display: none !important; }
@@ -121,7 +128,16 @@
     #comms-handheld-root .hh-rules { min-width: 680px; }
     #comms-handheld-root .hh-table-wrap td.hh-reason { white-space: normal; min-width: 260px; }
     #comms-handheld-root .hh-template-channels { min-width: 980px; }
-    #comms-handheld-root .hh-dm-template-channels { min-width: 1120px; }
+    #comms-handheld-root .hh-dm-template-channels { min-width: 1400px; }
+    #comms-handheld-root .hh-fields .hh-tx-note { grid-column: 1 / -1; margin: 8px 0 0; max-width: 680px; }
+    #comms-handheld-root .hh-setting { padding: 10px 0; border-bottom: 1px solid var(--border); }
+    #comms-handheld-root .hh-setting select, #comms-handheld-root .hh-setting input[type="text"] { display: block; width: 100%; max-width: 420px; box-sizing: border-box; margin-top: 6px; }
+    #comms-handheld-root .hh-setting .hh-check { margin: 0; }
+    #comms-handheld-root .hh-setting .muted { margin: 4px 0 0; }
+    #comms-handheld-root .hh-changed { margin-left: 8px; font-weight: bold; color: var(--accent, #006e68); }
+    #comms-handheld-root .hh-unknown { margin-left: 8px; }
+    #comms-handheld-root .hh-small-form { margin: 12px 0; padding: 12px 14px; border: 1px solid var(--border); }
+    #comms-handheld-root .hh-small-form h4 { margin: 0; }
     #comms-handheld-root .hh-table-wrap td.hh-row-actions { white-space: nowrap; }
     #comms-handheld-root td.hh-row-actions .button { min-width: 0; width: auto; padding: 4px 10px; margin: 0 4px 0 0; }
     #comms-handheld-root .hh-table-wrap td.hh-tx-warning { white-space: normal; color: var(--status-warning, #916000); }
@@ -181,12 +197,17 @@
   let dmViewSeq = 0;
   let dmViewBackupId = "";
   let dmViewBackup = null;
+  let editSettingsSeq = 0;
+  let editSettingsId = "";       // the backup whose settings the editor shows, or ""
+  let editSettingsRadio = "uv82";
+  let settingRows = [];          // the editor's settings: { item, control, changed, touched }
   let templatesSeq = 0;
   let openView = null;
   let templateSeq = 0;
   let templateBusy = false;
   let editLocation = null;       // UV-82 channel form: the location being edited, or null when adding
   let editNumber = null;         // DM-32UV channel form: the channel number being edited, or null when adding
+  let editRadioIndex = null;     // DM-32UV radio ID form: the index being edited, or null when closed
   let writeTemplateName = "";
   let dm32Seq = 0;
   let dm32Busy = false;
@@ -226,6 +247,16 @@
   }
   function selectOf(options) {
     return make("select", {}, options.map(([value, text]) => make("option", { value, text })));
+  }
+  function textInput(maxLength, props) {
+    const node = make("input", { type: "text", autocomplete: "off", spellcheck: "false", ...(props || {}) });
+    node.maxLength = maxLength;
+    return node;
+  }
+  // A typed whole number goes as a number; anything else goes as typed, so the service answers with its sentence.
+  function numberOrText(text) {
+    const value = String(text || "").trim();
+    return /^\d{1,9}$/.test(value) ? Number(value) : value;
   }
   function headRow(headers) {
     return make("thead", {}, [make("tr", {}, headers.map(text => make("th", { scope: "col", text })))]);
@@ -452,7 +483,8 @@
       make("div", { className: "actions hh-back" }, [button("Back to backups", closeBackupView)]),
       buildChannelsView(),
       buildSettingsView(),
-      buildDmView()
+      buildDmView(),
+      buildSettingsEditor()
     ]);
     return make("div", {}, [ui.backupsList, ui.backupView]);
   }
@@ -486,7 +518,7 @@
     ui.settingsStatus = make("p", { className: "status", role: "status" });
     ui.settingsCard = make("section", { className: "card", hidden: true }, [
       make("h2", { text: "Radio settings" }),
-      make("p", { text: "Read only. Compare these with the radio's menu; changing settings comes later." }),
+      make("p", { text: "Read only. To change settings, select Change settings next to a backup." }),
       ui.settingsSummary,
       ui.settingsNote,
       ui.settingsGroups,
@@ -514,6 +546,27 @@
       ui.dmBody
     ]);
     return ui.dmCard;
+  }
+  // The settings editor of one backup (either radio); its rows are drawn into ui.seGroups.
+  function buildSettingsEditor() {
+    ui.seIntro = make("p");
+    ui.seGroups = make("div");
+    ui.seEmpty = make("p", { text: NO_SETTINGS, hidden: true });
+    ui.seWrite = button("Write settings to radio", writeSettings, { disabled: true });
+    ui.seUndo = button("Undo changes", undoSettings, { disabled: true });
+    ui.seActions = make("div", { className: "actions", hidden: true }, [ui.seWrite, ui.seUndo]);
+    ui.seRadioLine = make("p", { className: "muted", hidden: true });
+    ui.seStatus = make("p", { className: "status", role: "status" });
+    ui.seCard = make("section", { className: "card", hidden: true }, [
+      make("h2", { text: "Radio settings" }),
+      ui.seIntro,
+      ui.seGroups,
+      ui.seEmpty,
+      ui.seActions,
+      ui.seRadioLine,
+      ui.seStatus
+    ]);
+    return ui.seCard;
   }
   // Templates: the list, or the open template's editor with "Back to templates" above it.
   function buildTemplatesSection() {
@@ -648,6 +701,7 @@
       scan: make("input", { type: "checkbox" }),
       bcl: make("input", { type: "checkbox" })
     };
+    ui.uvTxNote = make("p", { className: "muted hh-tx-note", text: TX_NOTE });
     ui.fields = {
       location: formField("Location", f.location, "hh-ch-location"),
       offset: formField("Offset (MHz)", f.offset, "hh-ch-offset"),
@@ -669,6 +723,7 @@
         formField("Name", f.name, "hh-ch-name"),
         formField("Receive (MHz)", f.rx, "hh-ch-rx"),
         formField("Duplex", f.duplex, "hh-ch-duplex"),
+        ui.uvTxNote,
         ui.fields.offset,
         ui.fields.tx,
         formField("Tone mode", f.toneMode, "hh-ch-tone-mode"),
@@ -714,9 +769,52 @@
       buildDmForm(),
       make("h3", { text: "Channels" }),
       tableWrap("hh-channels hh-dm-template-channels", DM32_TEMPLATE_COLUMNS, ui.dmChannelsBody),
-      ui.dmZones
+      ui.dmZones,
+      buildTalkGroupsPart(),
+      buildRadioIdsPart()
     ]);
     return ui.dmEditor;
+  }
+  // Talk groups of the open DM-32UV template: the table and the Add talk group form.
+  function buildTalkGroupsPart() {
+    ui.tgTable = make("div");
+    ui.tgName = textInput(16);
+    ui.tgNumber = textInput(8, { inputmode: "numeric", placeholder: "91" });
+    ui.tgType = selectOf(CALL_TYPES);
+    ui.tgForm = make("form", { className: "hh-small-form", hidden: true }, [
+      make("h4", { text: "Add talk group" }),
+      make("div", { className: "hh-fields" }, [
+        formField("Name", ui.tgName, "hh-tg-name"),
+        formField("Number", ui.tgNumber, "hh-tg-number"),
+        formField("Type", ui.tgType, "hh-tg-type")
+      ]),
+      make("div", { className: "actions" }, [make("button", { className: "button", type: "submit", text: "Add talk group" })])
+    ]);
+    ui.tgForm.addEventListener("submit", addTalkGroup);
+    ui.tgLocked = make("p", { text: TALK_GROUPS_LOCKED, hidden: true });
+    ui.tgStatus = make("p", { className: "status", role: "status" });
+    return make("div", {}, [make("h3", { text: "Talk groups" }), ui.tgTable, ui.tgForm, ui.tgLocked, ui.tgStatus]);
+  }
+  // Radio IDs of the open DM-32UV template: the line, the table and the small Edit form.
+  function buildRadioIdsPart() {
+    ui.ridTable = make("div");
+    ui.ridTitle = make("h4");
+    ui.ridDmrId = textInput(8, { inputmode: "numeric", placeholder: "1234567" });
+    ui.ridName = textInput(12);
+    ui.ridForm = make("form", { className: "hh-small-form", hidden: true }, [
+      ui.ridTitle,
+      make("div", { className: "hh-fields" }, [
+        formField("DMR ID", ui.ridDmrId, "hh-rid-dmr-id"),
+        formField("Name", ui.ridName, "hh-rid-name")
+      ]),
+      make("div", { className: "actions" }, [
+        make("button", { className: "button", type: "submit", text: "Save" }),
+        button("Cancel", closeRadioIdForm)
+      ])
+    ]);
+    ui.ridForm.addEventListener("submit", saveRadioId);
+    ui.ridStatus = make("p", { className: "status", role: "status" });
+    return make("div", {}, [make("h3", { text: "Radio IDs" }), make("p", { text: RADIO_IDS_LINE }), ui.ridTable, ui.ridForm, ui.ridStatus]);
   }
   function buildImportSection() {
     ui.importSelect = make("select", { id: "hh-import-from" });
@@ -737,10 +835,16 @@
     ]);
   }
   // The DM-32UV channel form: the fields of check_fields, plus the zone when adding.
+  // Digital channels show the color code, time slot, talk group and radio ID instead of the width and tones.
   function buildDmForm() {
     const d = ui.dmForm = {
       number: make("input", { type: "text", readonly: "readonly" }),
       name: make("input", { type: "text", maxlength: "15", autocomplete: "off", spellcheck: "false" }),
+      mode: selectOf([["Analog", "Analog"], ["Digital", "Digital"]]),
+      colorCode: selectOf(Array.from({ length: 16 }, (_, code) => [String(code), String(code)])),
+      timeSlot: selectOf([["1", "Time slot 1"], ["2", "Time slot 2"]]),
+      talkGroup: make("select"),
+      radioId: make("select"),
       rx: make("input", { type: "text", inputmode: "decimal", maxlength: "11", autocomplete: "off", placeholder: "146.520" }),
       tx: make("input", { type: "text", inputmode: "decimal", maxlength: "11", autocomplete: "off", placeholder: "146.520" }),
       receiveOnly: make("input", { type: "checkbox" }),
@@ -752,6 +856,16 @@
       zone: make("select")
     };
     ui.dmZoneField = formField("Zone", d.zone, "hh-dm-zone");
+    ui.dmTxNote = make("p", { className: "muted hh-tx-note", text: TX_NOTE });
+    ui.dmFields = {
+      bandwidth: formField("Width", d.bandwidth, "hh-dm-width"),
+      rxTone: formField("Receive tone", d.rxTone, "hh-dm-rx-tone"),
+      txTone: formField("Transmit tone", d.txTone, "hh-dm-tx-tone"),
+      colorCode: formField("Color code", d.colorCode, "hh-dm-color-code"),
+      timeSlot: formField("Time slot", d.timeSlot, "hh-dm-time-slot"),
+      talkGroup: formField("Talk group", d.talkGroup, "hh-dm-talk-group"),
+      radioId: formField("Radio ID", d.radioId, "hh-dm-radio-id")
+    };
     ui.dmFormTitle = make("h3", { text: "Add channel" });
     ui.dmFormError = make("p", { className: "hh-error", role: "alert", hidden: true });
     ui.dmFormSave = make("button", { className: "button", type: "submit", text: "Save channel" });
@@ -760,19 +874,26 @@
       make("div", { className: "hh-fields" }, [
         formField("Number", d.number, "hh-dm-number"),
         formField("Name", d.name, "hh-dm-name"),
+        formField("Mode", d.mode, "hh-dm-mode"),
         formField("Receive (MHz)", d.rx, "hh-dm-rx"),
         formField("Transmit (MHz)", d.tx, "hh-dm-tx", "Leave empty to transmit on the receive frequency."),
         checkField("Receive only", d.receiveOnly, "hh-dm-receive-only"),
+        ui.dmTxNote,
         checkField("Scan", d.scan, "hh-dm-scan"),
         formField("Power", d.power, "hh-dm-power"),
-        formField("Width", d.bandwidth, "hh-dm-width"),
-        formField("Receive tone", d.rxTone, "hh-dm-rx-tone"),
-        formField("Transmit tone", d.txTone, "hh-dm-tx-tone"),
+        ui.dmFields.bandwidth,
+        ui.dmFields.rxTone,
+        ui.dmFields.txTone,
+        ui.dmFields.colorCode,
+        ui.dmFields.timeSlot,
+        ui.dmFields.talkGroup,
+        ui.dmFields.radioId,
         ui.dmZoneField
       ]),
       ui.dmFormError,
       make("div", { className: "actions" }, [ui.dmFormSave, button("Cancel", closeDmForm)])
     ]);
+    for (const control of [d.mode, d.receiveOnly]) control.addEventListener("change", updateDmFormFields);
     ui.dmChannelForm.addEventListener("submit", saveDmChannel);
     return ui.dmChannelForm;
   }
@@ -796,7 +917,8 @@
     ui.channelsCard.hidden = !shownBackupId;
     ui.settingsCard.hidden = !settingsBackupId;
     ui.dmCard.hidden = !dmViewBackupId;
-    const dm = !!openView && viewRadio(openView) === "dm32";
+    ui.seCard.hidden = !editSettingsId;
+    const dm =!!openView && viewRadio(openView) === "dm32";
     ui.templatesList.hidden = !!openView;
     ui.templateEditor.hidden = !openView;
     ui.templateCard.hidden = !openView || dm;
@@ -1090,13 +1212,14 @@
     }
   }
 
-  // ---- Jobs: one runs at a time (a read, a write or a restore), followed with the same 1-second poll
+  // ---- Jobs: one runs at a time (a read, a write, a restore or a settings change), followed with the same 1-second poll
 
   function jobRunning(job) {
     return !!job && job.state === "running";
   }
+  // Settings jobs are shown like writes: three steps and the backups before and after.
   function isWriteJob(job) {
-    return !!job && (job.kind === "write" || job.kind === "restore");
+    return !!job && (job.kind === "write" || job.kind === "restore" || job.kind === "settings");
   }
   function jobPanelVisible() {
     const job = status?.job;
@@ -1113,6 +1236,7 @@
     ui.dmWriteLine.hidden = radio === "dm32";
     // Restoring works only with the DM-32UV chosen.
     ui.root.querySelectorAll("[data-hh-restore]").forEach(node => { node.disabled = busy || radio !== "dm32"; });
+    renderSettingsButtons();
   }
   function renderJob(job) {
     const running = jobRunning(job);
@@ -1142,6 +1266,7 @@
   }
   function jobTitle(job) {
     if (job.title) return String(job.title);
+    if (job.kind === "settings") return "Changing radio settings";
     if (job.kind === "restore") return "Restoring backup " + String(job.restore_backup_id || "");
     if (job.kind === "write") return "Writing " + jobTemplateName(job);
     return "Reading the radio";
@@ -1314,8 +1439,16 @@
       firmware.append(make("span", { className: "muted", text: dm32 ? "Not a tested DM-32UV firmware" : "Not a known UV-82 version" }));
     }
     cell(row, Number(backup.channel_count || 0).toLocaleString("en-US"), "hh-nowrap");
-    row.append(make("td", {}, dm32 ? dm32BackupButtons(backup) : uv82BackupButtons(backup)));
+    const buttons = dm32 ? dm32BackupButtons(backup) : uv82BackupButtons(backup);
+    // "Change settings" goes before Delete.
+    buttons.splice(buttons.length - 1, 0, changeSettingsButton(backup));
+    row.append(make("td", {}, buttons));
     return row;
+  }
+  function changeSettingsButton(backup) {
+    const when = dateText(backup.created);
+    return button("Change settings", () => { closeBackupView(); showSettingsEditor(String(backup.id)); },
+      { "aria-label": "Change settings from the backup from " + when });
   }
   function uv82BackupButtons(backup) {
     const when = dateText(backup.created);
@@ -1350,7 +1483,7 @@
       await request("/api/handheld/backups/delete", { id: backup.id });
       ui.backupsStatus.textContent = "Deleted the backup from " + when + ".";
       const id = String(backup.id);
-      if (shownBackupId === id || settingsBackupId === id || dmViewBackupId === id) closeBackupView();
+      if (shownBackupId === id || settingsBackupId === id || dmViewBackupId === id || editSettingsId === id) closeBackupView();
       backups = backups.filter(item => item.id !== backup.id);
       renderBackups();
       await loadBackups();
@@ -1363,19 +1496,20 @@
   function restoreBackup(backup, statusNode) {
     if (currentRadio() !== "dm32" || starting || jobRunning(status?.job)) return;
     const when = dateText(backup.created);
-    if (!window.confirm("Restore the backup from " + when + " to the DM-32UV? This puts the radio's channels and zones back the way they were in this backup. PipBoy-Cache backs up the radio first and checks the result by reading it back.")) return;
+    if (!window.confirm("Restore the backup from " + when + " to the DM-32UV? This puts the radio's channels, zones, talk groups, radio IDs and settings back the way they were in this backup. PipBoy-Cache backs up the radio first and checks the result by reading it back.")) return;
     startJob("/api/handheld/backups/restore", { id: backup.id }, statusNode, "Starting the restore…");
   }
 
   // ---- One backup's view (replaces the list until "Back to backups")
 
   function backupViewOpen() {
-    return !!(shownBackupId || settingsBackupId || dmViewBackupId);
+    return !!(shownBackupId || settingsBackupId || dmViewBackupId || editSettingsId);
   }
   function closeBackupView() {
     hideChannels();
     hideSettings();
     hideDmView();
+    hideSettingsEditor();
     renderLayout();
   }
   // Opens a backup in the Backups section: a DM-32UV backup's view, or a UV-82 backup's channels and settings.
@@ -1627,6 +1761,167 @@
     return dmPart("Radio IDs", "No radio IDs.", "hh-dmv-small", ["Name", "ID"], ids.map(item => [item.name, item.id]));
   }
 
+  // ---- Settings editor: a backup's settings, changed here and written by a settings job
+  // A row's value is null while an unknown setting is left as it is; such a setting is never sent.
+
+  function hideSettingsEditor() {
+    ++editSettingsSeq;
+    editSettingsId = "";
+    settingRows = [];
+    ui.seIntro.textContent = "";
+    ui.seGroups.replaceChildren();
+    ui.seEmpty.hidden = ui.seActions.hidden = true;
+    ui.seStatus.textContent = "";
+    renderSettingsButtons();
+  }
+  async function showSettingsEditor(id) {
+    const sequence = ++editSettingsSeq;
+    editSettingsId = id;
+    renderLayout();
+    ui.seStatus.textContent = "Loading settings…";
+    try {
+      const data = await request("/api/handheld/radio_settings?id=" + encodeURIComponent(id));
+      if (sequence !== editSettingsSeq) return;
+      ui.seStatus.textContent = "";
+      renderSettingsEditor(data, id);
+      scrollToBackupView();
+    } catch (error) {
+      if (sequence !== editSettingsSeq) return;
+      settingRows = [];
+      ui.seGroups.replaceChildren();
+      ui.seEmpty.hidden = ui.seActions.hidden = true;
+      renderSettingsButtons();
+      if (!error.access) ui.seStatus.textContent = error.message;
+      if (error.status === 404) loadBackups();
+    }
+  }
+  function renderSettingsEditor(data, id) {
+    const backup = data.backup || findBackup(id) || {};
+    const settings = listOf(data.settings);
+    editSettingsRadio = data.radio === "dm32" || data.radio === "uv82" ? data.radio : backupRadio(backup);
+    ui.seIntro.textContent = "From the backup of " + dateText(backup.created) + SETTINGS_INTRO;
+    // One part per group, in the order the groups are first seen.
+    const groups = new Map();
+    for (const item of settings) {
+      const group = String(item.group || "Other");
+      if (!groups.has(group)) groups.set(group, []);
+      groups.get(group).push(item);
+    }
+    settingRows = [];
+    ui.seGroups.replaceChildren();
+    for (const [group, items] of groups) {
+      ui.seGroups.append(make("h3", { className: "hh-settings-group", text: group }));
+      for (const item of items) ui.seGroups.append(settingRow(item));
+    }
+    ui.seEmpty.hidden = !!settings.length;
+    ui.seActions.hidden = !settings.length;
+    renderSettingsButtons();
+  }
+  function isUnknown(item) {
+    return item.value === null || item.value === undefined;
+  }
+  function unknownText(item) {
+    return "Unknown (" + String(item.raw ?? "") + ")";
+  }
+  // A select of the choices (starting on "Unknown (<raw>)" when unknown), a check box, or a text box.
+  function settingControl(item) {
+    if (item.kind === "bool") return make("input", { type: "checkbox" });
+    if (item.kind === "text") {
+      const input = textInput(Number(item.max_length) || 7);
+      if (isUnknown(item)) input.placeholder = unknownText(item);
+      return input;
+    }
+    const options = (Array.isArray(item.choices) ? item.choices : []).map(choice => [String(choice), String(choice)]);
+    if (isUnknown(item)) options.unshift(["", unknownText(item)]);
+    return selectOf(options);
+  }
+  // One setting: its label (with "Changed" next to it), its control and its help text under it.
+  function settingRow(item) {
+    const id = "hh-set-" + String(item.key || settingRows.length).replace(/[^A-Za-z0-9_-]/g, "");
+    const control = settingControl(item);
+    control.id = id;
+    const row = { item, control, changed: make("span", { className: "hh-changed", text: "Changed", hidden: true }), touched: false };
+    const label = String(item.label || item.key || "");
+    const head = item.kind === "bool"
+      ? make("div", {}, [make("label", { className: "hh-check", for: id }, [control, label]), row.changed])
+      : make("div", {}, [make("label", { for: id, text: label }), row.changed]);
+    if (item.kind === "bool" && isUnknown(item)) head.append(make("span", { className: "muted hh-unknown", text: unknownText(item) }));
+    const node = make("div", { className: "hh-setting" }, [head]);
+    if (item.kind !== "bool") node.append(control);
+    if (item.help) {
+      control.setAttribute("aria-describedby", id + "-help");
+      node.append(make("p", { className: "muted", id: id + "-help", text: String(item.help) }));
+    }
+    resetSettingRow(row);
+    const changed = () => {
+      row.touched = true;
+      renderSettingsButtons();
+    };
+    control.addEventListener(item.kind === "text" ? "input" : "change", changed);
+    settingRows.push(row);
+    return node;
+  }
+  function resetSettingRow(row) {
+    const { item, control } = row;
+    row.touched = false;
+    if (item.kind === "bool") {
+      control.checked = item.value === true;
+      control.indeterminate = isUnknown(item);
+    } else control.value = isUnknown(item) ? "" : String(item.value);
+  }
+  // The control's value as the service wants it: a choice, true or false, or the trimmed text.
+  function settingRowValue(row) {
+    const { item, control } = row;
+    if (item.kind === "bool") return control.indeterminate ? null : control.checked;
+    if (item.kind === "text") return control.value.trim();
+    if (control.value === "") return null;
+    const choices = Array.isArray(item.choices) ? item.choices : [];
+    return choices.find(choice => String(choice) === control.value) ?? control.value;
+  }
+  function settingRowChanged(row) {
+    const value = settingRowValue(row);
+    if (value === null) return false;
+    // An unknown text counts as changed once it has been typed in.
+    if (isUnknown(row.item)) return row.item.kind === "text" ? row.touched : true;
+    if (row.item.kind === "text") return value !== String(row.item.value).trim();
+    return String(value) !== String(row.item.value);
+  }
+  function changedSettingRows() {
+    return settingRows.filter(settingRowChanged);
+  }
+  // The Changed markers, and the buttons: both need a change; writing also needs the backup's radio and no job.
+  function renderSettingsButtons() {
+    if (!ui.seWrite) return;
+    const changed = changedSettingRows();
+    for (const row of settingRows) row.changed.hidden = !changed.includes(row);
+    const wrongRadio = currentRadio() !== editSettingsRadio;
+    const busy = jobRunning(status?.job) || starting;
+    ui.seUndo.disabled = !changed.length;
+    ui.seWrite.disabled = !changed.length || wrongRadio || busy;
+    ui.seRadioLine.textContent = "Choose the " + (RADIO_LABELS[editSettingsRadio] || DEFAULT_RADIO) + " under Radio to write these settings.";
+    ui.seRadioLine.hidden = !settingRows.length || !wrongRadio;
+  }
+  function undoSettings() {
+    settingRows.forEach(resetSettingRow);
+    ui.seStatus.textContent = "";
+    renderSettingsButtons();
+  }
+  function settingsConfirmText(count) {
+    const ending = " to the radio? PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+    if (count === 1) return "Write 1 changed setting" + ending;
+    return "Write " + countText(count) + " changed settings to the radio? PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+  }
+  // Posts only the changed settings; the job panel follows the settings job.
+  function writeSettings() {
+    const id = editSettingsId;
+    const changed = changedSettingRows();
+    if (!id || !changed.length || currentRadio() !== editSettingsRadio || starting || jobRunning(status?.job)) return;
+    if (!window.confirm(settingsConfirmText(changed.length))) return;
+    const changes = {};
+    for (const row of changed) changes[row.item.key] = settingRowValue(row);
+    startJob("/api/handheld/radio_settings/write", { id: findBackup(id)?.id ?? id, changes }, ui.seStatus, "Starting the write…");
+  }
+
   // ---- Templates list
 
   async function loadTemplates() {
@@ -1673,14 +1968,14 @@
     ]));
     return row;
   }
-  // Runs one template request at a time; errors go to statusNode.
+  // Runs one template request at a time; errors go to statusNode. Without doneText, a text that work returns is shown.
   async function templateAction(statusNode, work, doneText) {
     if (templateBusy) return;
     templateBusy = true;
     statusNode.textContent = "Working…";
     try {
-      await work();
-      statusNode.textContent = doneText || "";
+      const text = await work();
+      statusNode.textContent = doneText || (typeof text === "string" ? text : "");
     } catch (error) {
       statusNode.textContent = error.access ? "" : error.message;
       if (error.status === 404) loadTemplates();
@@ -1781,9 +2076,12 @@
   function resetEditors() {
     closeChannelForm();
     closeDmForm();
+    closeRadioIdForm();
+    ui.tgName.value = ui.tgNumber.value = "";
     resetExport();
     clearImport();
     ui.templateStatus.textContent = ui.dmEditStatus.textContent = ui.rulesStatus.textContent = "";
+    ui.tgStatus.textContent = ui.ridStatus.textContent = "";
   }
   // The rules check moves into the open editor; a DM-32UV template's issues name channel numbers.
   function placeRules() {
@@ -2135,12 +2433,14 @@
     f.bcl.checked = !!fields.bcl;
   }
   // Shows the offset only for + and -, the transmit frequency only for Split, and the tone fields the tone mode uses.
+  // TX_NOTE shows whenever the channel can transmit.
   function updateFormFields() {
     const f = ui.form;
     const duplex = f.duplex.value;
     const mode = f.toneMode.value;
     const cross = mode === "Cross";
     const [tx, rx] = cross ? f.cross.value.split("->") : ["", ""];
+    ui.uvTxNote.hidden = duplex === "off";
     ui.fields.offset.hidden = duplex !== "+" && duplex !== "-";
     ui.fields.tx.hidden = duplex !== "split";
     ui.fields.cross.hidden = !cross;
@@ -2250,17 +2550,32 @@
       ui.dmChannelsBody.append(row);
     }
     ui.dmZones.replaceChildren(...dmZonesPart(listOf(openView.zones), channels));
+    renderTalkGroups();
+    renderRadioIds();
   }
+  function isDigital(channel) {
+    return channel.digital === true || /Digital/.test(String(channel.mode || ""));
+  }
+  // The talk group a digital channel transmits to: its name, or the name of its talk_group_index.
+  function channelTalkGroup(channel) {
+    const text = talkGroupText(channel.talk_group);
+    if (text !== null && text !== undefined && text !== "") return text;
+    const index = channel.talk_group_index;
+    if (index === null || index === undefined) return null;
+    const group = listOf(openView?.talk_groups).find(item => Number(item.index) === Number(index));
+    return group ? group.name : "#" + index;
+  }
+  // Color code, time slot and talk group are empty on analog rows.
   function dmTemplateValues(channel) {
+    const digital = isDigital(channel);
     return [
       channel.number, channel.name, channel.mode, channel.rx_mhz, channel.tx_mhz, channel.rx_tone, channel.tx_tone,
-      channel.power, channel.bandwidth, channel.scan ? "Yes" : "No", channel.receive_only ? "Yes" : "No"
+      channel.power, channel.bandwidth, digital ? channel.color_code : null, digital ? timeSlotText(channel.time_slot) : null,
+      digital ? channelTalkGroup(channel) : null, channel.scan ? "Yes" : "No", channel.receive_only ? "Yes" : "No"
     ];
   }
-  // Analog channels can be edited and removed here; digital channels only with the CPS.
   function dmChannelActions(channel) {
     const number = Number(channel.number);
-    if (!ANALOG_MODES.includes(channel.mode)) return [make("span", { className: "muted", text: "Change with the CPS" })];
     return [
       button("Edit", () => openDmForm(channel), { "aria-label": "Edit channel " + number }),
       button("Remove", () => removeDmChannel(channel), { "aria-label": "Remove channel " + number })
@@ -2285,10 +2600,83 @@
       "Removed channel " + number + ".");
   }
   function dmWriteConfirmText(view) {
-    const lines = ["Write the template \"" + String(view.template?.name || "") + "\" to the DM-32UV? This replaces the radio's channels and zones with the ones in this template. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
+    const lines = ["Write the template \"" + String(view.template?.name || "") + "\" to the DM-32UV? This replaces the radio's channels, zones, talk groups and radio IDs with the ones in this template. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
     const issues = issuesConfirmLine(view);
     if (issues) lines.push(issues);
     return lines.join("\n\n");
+  }
+
+  // Talk groups
+  function renderTalkGroups() {
+    const groups = listOf(openView.talk_groups);
+    const editable = !!openView.contacts_editable;
+    ui.tgTable.replaceChildren(groups.length
+      ? dmTable("hh-dmv-small", ["Name", "Number", "Type"], groups.map(group => [group.name, group.number, group.call_type]))
+      : make("p", { text: "No talk groups." }));
+    ui.tgForm.hidden = !editable;
+    ui.tgLocked.hidden = editable;
+  }
+  function addTalkGroup(event) {
+    event.preventDefault();
+    if (!openView) return;
+    const id = openView.template.id;
+    const body = { id, name: ui.tgName.value, number: numberOrText(ui.tgNumber.value), call_type: ui.tgType.value };
+    templateAction(ui.tgStatus, async () => {
+      const view = await postTemplate("/api/handheld/templates/talk_group", body);
+      // An existing talk group with the same number and type is reused, so name the one the service answers with.
+      const group = listOf(view.talk_groups).find(item => Number(item.index) === Number(view.talk_group));
+      if (isOpen(id)) ui.tgName.value = ui.tgNumber.value = "";
+      return "Added the talk group " + String(group ? group.name : body.name.trim()) + " (" + String(group ? group.number : body.number) + ").";
+    });
+  }
+
+  // Radio IDs
+  function radioIdText(item) {
+    return item.dmr_id ?? item.id;
+  }
+  function renderRadioIds() {
+    const ids = listOf(openView.radio_ids);
+    const editable = !!openView.contacts_editable;
+    if (editRadioIndex !== null && (!editable || !ids.some(item => Number(item.index) === editRadioIndex))) closeRadioIdForm();
+    if (!ids.length) {
+      ui.ridTable.replaceChildren(make("p", { text: "No radio IDs." }));
+      return;
+    }
+    const rows = ids.map(item => {
+      const row = make("tr", {}, [textCell(item.name), textCell(radioIdText(item))]);
+      if (editable) {
+        row.append(make("td", { className: "hh-row-actions" }, [
+          button("Edit", () => openRadioIdForm(item), { "aria-label": "Edit the radio ID " + String(item.name || item.index) })
+        ]));
+      }
+      return row;
+    });
+    ui.ridTable.replaceChildren(tableWrap("hh-dmv-small", editable ? ["Name", "DMR ID", ""] : ["Name", "DMR ID"], make("tbody", {}, rows)));
+  }
+  function openRadioIdForm(item) {
+    editRadioIndex = Number(item.index);
+    ui.ridTitle.textContent = "Radio ID " + editRadioIndex;
+    ui.ridDmrId.value = String(radioIdText(item) ?? "");
+    ui.ridName.value = String(item.name || "");
+    ui.ridStatus.textContent = "";
+    ui.ridForm.hidden = false;
+    ui.ridForm.scrollIntoView({ block: "nearest" });
+    ui.ridDmrId.focus();
+  }
+  function closeRadioIdForm() {
+    editRadioIndex = null;
+    ui.ridForm.hidden = true;
+  }
+  function saveRadioId(event) {
+    event.preventDefault();
+    if (!openView || editRadioIndex === null) return;
+    const id = openView.template.id;
+    const index = editRadioIndex;
+    const body = { id, index, dmr_id: numberOrText(ui.ridDmrId.value), name: ui.ridName.value };
+    templateAction(ui.ridStatus, async () => {
+      await postTemplate("/api/handheld/templates/radio_id", body);
+      if (isOpen(id)) closeRadioIdForm();
+    }, "Saved radio ID " + index + ".");
   }
 
   // Add channels from a UV-82 template
@@ -2349,11 +2737,34 @@
       power: ["Low", "Medium", "High"].includes(channel.power) ? channel.power : "High",
       bandwidth: channel.bandwidth === "12.5 kHz" ? "12.5 kHz" : "25 kHz",
       rx_tone: String(channel.rx_tone || ""),
-      tx_tone: String(channel.tx_tone || "")
+      tx_tone: String(channel.tx_tone || ""),
+      mode: isDigital(channel) ? "Digital" : "Analog",
+      color_code: channel.color_code ?? DM32_DEFAULTS.color_code,
+      time_slot: channel.time_slot ?? DM32_DEFAULTS.time_slot,
+      talk_group: channel.talk_group_index ?? null,
+      radio_id: channel.radio_id ?? DM32_DEFAULTS.radio_id
     };
+  }
+  // "None" and every talk group, and every radio ID, of the open template.
+  function fillDigitalChoices() {
+    const d = ui.dmForm;
+    d.talkGroup.replaceChildren(
+      make("option", { value: "", text: "None" }),
+      ...listOf(openView?.talk_groups).map(group => make("option", {
+        value: String(group.index), text: String(group.name || "") + " (" + String(group.number) + ", " + String(group.call_type || "") + ")"
+      }))
+    );
+    d.radioId.replaceChildren(...listOf(openView?.radio_ids).map(item => make("option", {
+      value: String(item.index), text: String(item.name || "") + " (" + String(radioIdText(item) ?? "") + ")"
+    })));
   }
   function fillDmForm(fields) {
     const d = ui.dmForm;
+    setSelect(d.mode, fields.mode, "Analog");
+    setSelect(d.colorCode, fields.color_code, "1");
+    setSelect(d.timeSlot, fields.time_slot, "1");
+    setSelect(d.talkGroup, fields.talk_group ?? "", "");
+    setSelect(d.radioId, fields.radio_id, d.radioId.options.length ? d.radioId.options[0].value : "");
     d.name.value = fields.name;
     d.rx.value = fields.rx_mhz;
     d.tx.value = fields.tx_mhz;
@@ -2375,7 +2786,9 @@
   function openDmForm(channel) {
     if (!openView) return;
     editNumber = channel ? Number(channel.number) : null;
+    fillDigitalChoices();
     fillDmForm(channel ? dmChannelFields(channel) : DM32_DEFAULTS);
+    updateDmFormFields();
     ui.dmForm.number.value = channel ? String(editNumber) : "New channel";
     ui.dmZoneField.hidden = !!channel;
     if (!channel) fillZoneChoices();
@@ -2390,18 +2803,36 @@
     ui.dmChannelForm.hidden = true;
     ui.dmFormError.hidden = true;
   }
+  // Digital shows its four fields instead of Width and the tones; TX_NOTE shows unless Receive only is checked.
+  function updateDmFormFields() {
+    const digital = ui.dmForm.mode.value === "Digital";
+    for (const key of ["bandwidth", "rxTone", "txTone"]) ui.dmFields[key].hidden = digital;
+    for (const key of ["colorCode", "timeSlot", "talkGroup", "radioId"]) ui.dmFields[key].hidden = !digital;
+    ui.dmTxNote.hidden = ui.dmForm.receiveOnly.checked;
+  }
+  // Digital posts 12.5 kHz, no tones and the digital keys; Analog posts none of the digital keys.
   function collectDmFields() {
     const d = ui.dmForm;
-    return {
+    const digital = d.mode.value === "Digital";
+    const fields = {
       name: d.name.value,
       rx_mhz: d.rx.value.trim(),
       tx_mhz: d.tx.value.trim() || null,
       receive_only: d.receiveOnly.checked,
       scan: d.scan.checked,
       power: d.power.value,
-      bandwidth: d.bandwidth.value,
-      rx_tone: d.rxTone.value,
-      tx_tone: d.txTone.value
+      mode: digital ? "Digital" : "Analog",
+      bandwidth: digital ? "12.5 kHz" : d.bandwidth.value,
+      rx_tone: digital ? "" : d.rxTone.value,
+      tx_tone: digital ? "" : d.txTone.value
+    };
+    if (!digital) return fields;
+    return {
+      ...fields,
+      color_code: Number(d.colorCode.value),
+      time_slot: Number(d.timeSlot.value),
+      talk_group: d.talkGroup.value ? Number(d.talkGroup.value) : null,
+      radio_id: d.radioId.value ? Number(d.radioId.value) : DM32_DEFAULTS.radio_id
     };
   }
   async function saveDmChannel(event) {

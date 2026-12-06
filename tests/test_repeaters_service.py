@@ -720,6 +720,302 @@ RADIOID = {
 }
 
 
+HANDHELD_LIST = chirp(
+    '1,W7AAA,146.940000,-,0.600000,Tone,162.2,88.5,023,NN,FM,5.00,,,,,',
+    '2,K7BBB,449.500000,-,5.000000,TSQL,88.5,100.0,023,NN,FM,5.00,,,,,',
+    '3,N7CCC,147.120000,+,0.600000,DTCS,88.5,88.5,023,RR,FM,5.00,,,,,',
+    '4,CALLING,146.520000,,0.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '5,AIR GUARD,121.500000,,0.000000,,88.5,88.5,023,NN,AM,5.00,,,,,',
+    '6,K7DMR,441.000000,+,5.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,',
+    '7,W7XBX,145.500000,split,435.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '8,W7TXO,146.000000,split,225.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '9,K7TEN,29.620000,-,0.100000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '10,K7UHF,479.000000,+,5.000000,,88.5,88.5,023,NN,NFM,5.00,,,,,',
+    '11,K7DMR2,442.000000,+,5.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,',
+    '12,K7DMR3,443.000000,,0.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,',
+    '13,K7ODD,146.943000,,0.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '14,Été Peak Relay,146.580000,,0.000000,,88.5,88.5,023,NN,FM,5.00,,,,,',
+    '15,Mountain Top Repeater Site,445.000000,+,5.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,',
+    '16,K7DMR6,446.000000,+,5.000000,,88.5,88.5,023,NN,DMR,5.00,,,,,')
+HANDHELD_ORDER = ('W7AAA', 'K7BBB', 'N7CCC', 'CALLING', 'AIR GUARD', 'K7DMR', 'W7XBX', 'W7TXO', 'K7TEN', 'K7UHF',
+                  'K7DMR2', 'K7DMR3', 'K7ODD', 'Été Peak Relay', 'Mountain Top Repeater Site', 'K7DMR6')
+UV82_DEFAULT_TONES = {'tone_mode': '', 'rtone': 88.5, 'ctone': 88.5, 'dtcs': 23, 'rx_dtcs': 23, 'dtcs_polarity': 'NN',
+                      'cross_mode': 'Tone->Tone'}
+
+
+def uv82_channel(name, rx, duplex, offset='0', tx=None, mode='FM', **tones):
+    return dict(UV82_DEFAULT_TONES, name=name, rx_mhz=rx, duplex=duplex, offset_mhz=offset, tx_mhz=tx, power='High',
+                mode=mode, scan=True, bcl=False, **tones)
+
+
+def dm32_analog(name, rx, tx=None, receive_only=True, rx_tone='', tx_tone='', bandwidth='25 kHz'):
+    return {'name': name, 'rx_mhz': rx, 'tx_mhz': tx, 'receive_only': receive_only, 'scan': False, 'power': 'High',
+            'bandwidth': bandwidth, 'rx_tone': rx_tone, 'tx_tone': tx_tone, 'mode': 'Analog'}
+
+
+def dm32_digital(name, rx, color_code, time_slot, tx=None, talk_group=None):
+    return {'name': name, 'mode': 'Digital', 'rx_mhz': rx, 'tx_mhz': tx, 'receive_only': tx is None, 'scan': False,
+            'power': 'High', 'bandwidth': '12.5 kHz', 'rx_tone': '', 'tx_tone': '', 'color_code': color_code,
+            'time_slot': time_slot, 'talk_group': talk_group, 'radio_id': 1}
+
+
+class HandheldValueTests(unittest.TestCase):
+    def test_radios_and_tables(self):
+        self.assertEqual(list(rep.HANDHELD_RADIOS), ['uv82', 'dm32'])
+        self.assertEqual(rep.HANDHELD_RADIOS['uv82']['label'], 'Baofeng UV-82')
+        self.assertEqual(rep.HANDHELD_RADIOS['dm32']['label'], 'Baofeng DM-32UV')
+        self.assertEqual((rep.HANDHELD_RADIOS['uv82']['name_length'], rep.HANDHELD_RADIOS['dm32']['name_length']), (7, 15))
+        self.assertEqual(len(rep.HANDHELD_TONES), 50)
+        self.assertEqual((rep.HANDHELD_TONES[0], rep.HANDHELD_TONES[-1]), (67.0, 254.1))
+        self.assertEqual(len(rep.HANDHELD_DCS), 105)
+        self.assertEqual(list(rep.HANDHELD_DCS), sorted(rep.HANDHELD_DCS))
+        self.assertEqual((rep.HANDHELD_DCS[0], rep.HANDHELD_DCS[-1]), (23, 754))
+
+    def test_names_and_tones(self):
+        entry = {'callsign': None, 'location': '  Ünïon Hill   (North)  Relay ', 'output_mhz': 146.52}
+        self.assertEqual(rep.handheld_name(entry, 'uv82'), 'UNION H')
+        self.assertEqual(rep.handheld_name(entry, 'dm32'), 'Union Hill (Nor')
+        self.assertEqual(rep.handheld_name(entry, 'dm32', ' TS2'), 'Union Hill TS2')
+        self.assertEqual(rep.handheld_name({'callsign': None, 'location': None, 'output_mhz': 146.52}, 'uv82'), '146.520')
+        self.assertTrue(rep.handheld_tone_ok(None))
+        self.assertTrue(rep.handheld_tone_ok('100.0'))
+        self.assertTrue(rep.handheld_tone_ok('D754I'))
+        self.assertFalse(rep.handheld_tone_ok('69.4'))
+        self.assertFalse(rep.handheld_tone_ok('D017N'))
+
+
+class HandheldApiTests(unittest.TestCase):
+    def setUp(self):
+        self.api = Api(self)
+        status, payload = self.call('POST', '/import', {'name': 'Test list', 'credit': 'My credit',
+                                                        'text': HANDHELD_LIST, 'format': 'chirp'})
+        self.assertEqual(status, 200, payload)
+        # Only imports set talk groups and color codes; put them straight into SQLite like the fetcher would.
+        db = sqlite3.connect(str(self.api.store.db_path))
+        many = [{'tg': 100 + i, 'slot': 2} for i in range(20)]
+        db.execute("UPDATE repeaters SET color_code = 1, talkgroups = ? WHERE callsign = 'K7DMR'",
+                   (json.dumps([{'tg': 91, 'slot': 1}, {'tg': 3100, 'slot': 2}, {'tg': 9, 'slot': None}]),))
+        db.execute("UPDATE repeaters SET color_code = 3, talkgroups = ? WHERE callsign = 'K7DMR2'", (json.dumps(many),))
+        db.execute("UPDATE repeaters SET color_code = 7 WHERE callsign = 'K7DMR3'")
+        db.execute("UPDATE repeaters SET color_code = 5 WHERE location = 'Mountain Top Repeater Site'")
+        db.execute("UPDATE repeaters SET tone_up = 'D023N', tone_down = '100.0' WHERE callsign = 'W7XBX'")
+        db.executemany("INSERT INTO talkgroups (id, name, network) VALUES (?, ?, 'BrandMeister')",
+                       [(91, 'Worldwide'), (3100, 'USA Été Nationwide Talkgroup'), (100, '')])
+        db.commit()
+        db.close()
+        reps = self.call('GET', '/repeaters')[1]['repeaters']
+        self.ids = {r['callsign'] or r['location']: r['id'] for r in reps}
+        self.all_ids = [self.ids[key] for key in HANDHELD_ORDER] + [999999]
+
+    def call(self, *args, **kwargs):
+        return self.api.call(*args, **kwargs)
+
+    def channels(self, body):
+        status, payload = self.call('POST', '/handheld', body)
+        self.assertEqual(status, 200, payload)
+        self.assertEqual(list(payload), ['radio', 'label', 'channels', 'count', 'skipped'])
+        self.assertEqual(payload['count'], len(payload['channels']))
+        return payload
+
+    def skip(self, key, reason):
+        return {'id': self.ids[key] if key in self.ids else key, 'reason': reason}
+
+    def test_uv82_receive_only_by_default(self):
+        payload = self.channels({'radio': 'uv82', 'ids': self.all_ids})
+        self.assertEqual((payload['radio'], payload['label']), ('uv82', 'Baofeng UV-82'))
+        self.assertEqual(payload['channels'], [
+            uv82_channel('W7AAA', '146.940000', 'off'),
+            uv82_channel('K7BBB', '449.500000', 'off', tone_mode='TSQL', rtone=100.0, ctone=100.0),
+            uv82_channel('N7CCC', '147.120000', 'off', tone_mode='DTCS', dtcs_polarity='RR'),
+            uv82_channel('CALLING', '146.520000', 'off'),
+            uv82_channel('W7XBX', '145.500000', 'off', tone_mode='TSQL', rtone=100.0, ctone=100.0),
+            uv82_channel('W7TXO', '146.000000', 'off'),
+            uv82_channel('K7UHF', '479.000000', 'off', mode='NFM'),
+            uv82_channel('ETE PEA', '146.580000', 'off')])
+        self.assertEqual(payload['skipped'], [
+            self.skip('AIR GUARD', 'The Baofeng UV-82 cannot use AM.'),
+            self.skip('K7DMR', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip('K7TEN', 'The Baofeng UV-82 cannot receive 29.620 MHz.'),
+            self.skip('K7DMR2', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip('K7DMR3', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip('K7ODD', '146.9430 MHz is not on a 2.5 or 6.25 kHz step.'),
+            self.skip('Mountain Top Repeater Site', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip('K7DMR6', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip(999999, 'That repeater does not exist.')])
+        self.assertEqual(self.channels({'radio': 'uv82', 'ids': self.all_ids, 'receive_only': True}), payload)
+
+    def test_uv82_transmit(self):
+        payload = self.channels({'radio': 'uv82', 'ids': self.all_ids, 'receive_only': False})
+        self.assertEqual(payload['channels'], [
+            uv82_channel('W7AAA', '146.940000', '-', '0.600000', tone_mode='Tone', rtone=162.2),
+            uv82_channel('K7BBB', '449.500000', '-', '5.000000', tone_mode='TSQL', rtone=100.0, ctone=100.0),
+            uv82_channel('N7CCC', '147.120000', '+', '0.600000', tone_mode='DTCS', dtcs_polarity='RR'),
+            uv82_channel('CALLING', '146.520000', ''),
+            uv82_channel('W7XBX', '145.500000', 'split', tx='435.000000', tone_mode='Cross', cross_mode='DTCS->Tone',
+                         ctone=100.0),
+            uv82_channel('K7UHF', '479.000000', '+', '5.000000', mode='NFM'),
+            uv82_channel('ETE PEA', '146.580000', '')])
+        self.assertEqual(payload['skipped'][:4], [
+            self.skip('AIR GUARD', 'The Baofeng UV-82 cannot use AM.'),
+            self.skip('K7DMR', 'The Baofeng UV-82 cannot use DMR.'),
+            self.skip('W7TXO', 'The Baofeng UV-82 cannot transmit on 225.000 MHz. Add it as receive only.'),
+            self.skip('K7TEN', 'The Baofeng UV-82 cannot receive 29.620 MHz.')])
+        self.assertEqual(len(payload['skipped']), 10)
+
+    def test_dm32_receive_only(self):
+        payload = self.channels({'radio': 'dm32', 'ids': self.all_ids})
+        self.assertEqual((payload['radio'], payload['label']), ('dm32', 'Baofeng DM-32UV'))
+        self.assertEqual(payload['channels'], [
+            dm32_analog('W7AAA', '146.94000'),
+            dm32_analog('K7BBB', '449.50000', rx_tone='100.0'),
+            dm32_analog('N7CCC', '147.12000', rx_tone='D023I'),
+            dm32_analog('CALLING', '146.52000'),
+            dm32_digital('K7DMR TS1', '441.00000', 1, 1),
+            dm32_digital('K7DMR TS2', '441.00000', 1, 2),
+            dm32_analog('W7XBX', '145.50000', rx_tone='100.0'),
+            dm32_analog('W7TXO', '146.00000'),
+            dm32_analog('K7UHF', '479.00000', bandwidth='12.5 kHz'),
+            dm32_digital('K7DMR2 TS2', '442.00000', 3, 2),
+            dm32_digital('K7DMR3 TS1', '443.00000', 7, 1),
+            dm32_digital('K7DMR3 TS2', '443.00000', 7, 2),
+            dm32_analog('Ete Peak Relay', '146.58000'),
+            dm32_digital('Mountain To TS1', '445.00000', 5, 1),
+            dm32_digital('Mountain To TS2', '445.00000', 5, 2)])
+        self.assertEqual(payload['skipped'], [
+            self.skip('AIR GUARD', 'The Baofeng DM-32UV cannot use AM.'),
+            self.skip('K7TEN', 'The Baofeng DM-32UV cannot receive 29.620 MHz.'),
+            self.skip('K7ODD', '146.9430 MHz is not on a 2.5 or 6.25 kHz step.'),
+            self.skip('K7DMR6', 'The color code of this DMR repeater is not known.'),
+            self.skip(999999, 'That repeater does not exist.')])
+
+    def test_dm32_transmit(self):
+        payload = self.channels({'radio': 'dm32', 'ids': self.all_ids, 'receive_only': False})
+        k7dmr = [
+            dm32_digital('K7DMR 91', '441.00000', 1, 1, '446.00000',
+                         {'number': 91, 'name': 'Worldwide', 'call_type': 'Group Call'}),
+            dm32_digital('K7DMR 3100', '441.00000', 1, 2, '446.00000',
+                         {'number': 3100, 'name': 'USA Ete Nationwi', 'call_type': 'Group Call'}),
+            dm32_digital('K7DMR 9', '441.00000', 1, 1, '446.00000',
+                         {'number': 9, 'name': 'TG 9', 'call_type': 'Group Call'})]
+        k7dmr2 = [dm32_digital('K7DMR2 %d' % tg, '442.00000', 3, 2, '447.00000',
+                               {'number': tg, 'name': 'TG %d' % tg, 'call_type': 'Group Call'})
+                  for tg in range(100, 116)]
+        self.assertEqual(payload['channels'], [
+            dm32_analog('W7AAA', '146.94000', '146.34000', False, tx_tone='162.2'),
+            dm32_analog('K7BBB', '449.50000', '444.50000', False, '100.0', '100.0'),
+            dm32_analog('N7CCC', '147.12000', '147.72000', False, 'D023I', 'D023I'),
+            dm32_analog('CALLING', '146.52000', None, False),
+            *k7dmr,
+            dm32_analog('W7XBX', '145.50000', '435.00000', False, '100.0', 'D023N'),
+            *k7dmr2,
+            dm32_analog('Ete Peak Relay', '146.58000', None, False)])
+        self.assertEqual(payload['count'], 4 + 3 + 1 + 16 + 1)
+        self.assertEqual(payload['skipped'], [
+            self.skip('AIR GUARD', 'The Baofeng DM-32UV cannot use AM.'),
+            self.skip('W7TXO', 'The Baofeng DM-32UV cannot transmit on 225.000 MHz. Add it as receive only.'),
+            self.skip('K7TEN', 'The Baofeng DM-32UV cannot receive 29.620 MHz.'),
+            self.skip('K7UHF', 'The Baofeng DM-32UV cannot transmit on 484.000 MHz. Add it as receive only.'),
+            self.skip('K7DMR3', 'This DMR repeater has no input frequency. Add it as receive only.'),
+            self.skip('K7ODD', '146.9430 MHz is not on a 2.5 or 6.25 kHz step.'),
+            self.skip('Mountain Top Repeater Site', 'No talk groups are listed for this DMR repeater, so there is '
+                                                    'nothing to call. Add it as receive only.'),
+            self.skip('K7DMR6', 'The color code of this DMR repeater is not known.'),
+            self.skip(999999, 'That repeater does not exist.')])
+
+    def test_merged_repeater_once(self):
+        self.call('POST', '/import', {'name': 'Second', 'credit': '', 'format': 'chirp', 'text': chirp(
+            '1,W7AAA,146.940000,-,0.600000,,88.5,88.5,023,NN,FM,5.00,,,,,')})
+        reps = self.call('GET', '/repeaters')[1]['repeaters']
+        both = next(r['ids'] for r in reps if r['callsign'] == 'W7AAA')
+        self.assertEqual(len(both), 2)
+        payload = self.channels({'radio': 'uv82', 'ids': both + both})
+        self.assertEqual([c['name'] for c in payload['channels']], ['W7AAA'])
+        self.assertEqual(payload['skipped'], [])
+
+    def test_entries(self):
+        entries = [{'output_mhz': 444.1, 'input_mhz': 449.1, 'mode': 'DMR', 'callsign': 'KE7RB', 'location': 'Mesa',
+                    'color_code': 2, 'tone_up': None, 'tone_down': None, 'ignored': 'x', 'notes': 7,
+                    'talkgroups': [{'tg': 91, 'slot': 1}]},
+                   {'output_mhz': 146.76, 'input_mhz': 146.16, 'mode': 'FM', 'callsign': 'W7RB', 'tone_up': '100.0',
+                    'tone_down': '100.0'},
+                   {'mode': 'FM', 'callsign': 'BAD'},
+                   {'output_mhz': 444.2, 'mode': 'DMR', 'callsign': 'KE7NC'}]
+        payload = self.channels({'radio': 'dm32', 'entries': entries, 'credit': 'Data courtesy of RepeaterBook.com'})
+        self.assertEqual(payload['channels'], [
+            dm32_digital('KE7RB TS1', '444.10000', 2, 1), dm32_digital('KE7RB TS2', '444.10000', 2, 2),
+            dm32_analog('W7RB', '146.76000', rx_tone='100.0')])
+        self.assertEqual(payload['skipped'], [
+            {'index': 2, 'reason': 'Enter the output frequency (MHz).'},
+            {'index': 3, 'reason': 'The color code of this DMR repeater is not known.'}])
+        payload = self.channels({'radio': 'dm32', 'receive_only': False, 'entries': entries[:2]})
+        self.assertEqual(payload['skipped'], [{'index': 0, 'reason': 'No talk groups are listed for this DMR repeater, '
+                                                                     'so there is nothing to call. Add it as receive only.'}])
+        self.assertEqual(payload['channels'], [dm32_analog('W7RB', '146.76000', '146.16000', False, '100.0', '100.0')])
+        payload = self.channels({'radio': 'uv82', 'entries': entries[1:2], 'receive_only': False})
+        self.assertEqual(payload['channels'], [
+            uv82_channel('W7RB', '146.760000', '-', '0.600000', tone_mode='TSQL', rtone=100.0, ctone=100.0)])
+        self.assertEqual(self.call('GET', '/repeaters')[1]['total'], len(HANDHELD_ORDER))
+
+    def test_rule_order_and_tones(self):
+        entries = [{'output_mhz': 146.52, 'input_mhz': 146.5205, 'tone_up': '69.4'},
+                   {'output_mhz': 146.52, 'tone_up': '69.4'},
+                   {'output_mhz': 146.52, 'tone_down': 'D017N'},
+                   {'output_mhz': 146.52, 'input_mhz': 225.0, 'tone_up': '69.4'},
+                   {'output_mhz': 146.52, 'input_mhz': 225.0, 'tone_up': '69.3'},
+                   {'output_mhz': 146.52, 'input_mhz': 146.52, 'tone_up': 'D754N', 'tone_down': '254.1'},
+                   {'output_mhz': 446.00625, 'mode': 'NFM'}]
+        for radio, label in (('uv82', 'Baofeng UV-82'), ('dm32', 'Baofeng DM-32UV')):
+            with self.subTest(radio=radio):
+                payload = self.channels({'radio': radio, 'entries': entries, 'receive_only': False})
+                self.assertEqual(payload['skipped'], [
+                    {'index': 0, 'reason': '146.5205 MHz is not on a 2.5 or 6.25 kHz step.'},
+                    {'index': 1, 'reason': 'The tone 69.4 cannot be used on the %s.' % label},
+                    {'index': 2, 'reason': 'The tone D017N cannot be used on the %s.' % label},
+                    {'index': 3, 'reason': 'The tone 69.4 cannot be used on the %s.' % label},
+                    {'index': 4, 'reason': 'The %s cannot transmit on 225.000 MHz. Add it as receive only.' % label}])
+                self.assertEqual(payload['count'], 2)
+                payload = self.channels({'radio': radio, 'entries': entries})
+                self.assertEqual(payload['skipped'],
+                                 [{'index': 2, 'reason': 'The tone D017N cannot be used on the %s.' % label}])
+        payload = self.channels({'radio': 'uv82', 'entries': entries[5:], 'receive_only': False})
+        self.assertEqual(payload['channels'], [
+            uv82_channel('146.520', '146.520000', '', tone_mode='Cross', cross_mode='DTCS->Tone', dtcs=754,
+                         ctone=254.1),
+            uv82_channel('446.006', '446.006250', '', mode='NFM')])
+        payload = self.channels({'radio': 'dm32', 'entries': entries[5:], 'receive_only': False})
+        self.assertEqual(payload['channels'], [
+            dm32_analog('146.520', '146.52000', None, False, '254.1', 'D754N'),
+            dm32_analog('446.006', '446.00625', None, False, bandwidth='12.5 kHz')])
+
+    def test_refusals(self):
+        bad = [({'radio': 'x', 'ids': [1]}, 'Choose a radio: uv82 or dm32.'),
+               ({'radio': 'chirp', 'ids': [1]}, 'Choose a radio: uv82 or dm32.'),
+               ({'ids': [1]}, 'Choose a radio: uv82 or dm32.'),
+               ({'radio': 'uv82', 'ids': [1], 'receive_only': 'yes'}, 'receive_only must be true or false.'),
+               ({'radio': 'uv82', 'ids': [1], 'receive_only': 0}, 'receive_only must be true or false.'),
+               ({'radio': 'uv82', 'ids': [1], 'entries': [{}]}, 'Send either ids or entries, not both.'),
+               ({'radio': 'uv82'}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'ids': []}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'ids': list(range(1, 502))}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'ids': 'all'}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'ids': [0]}, 'Each id must be a positive whole number.'),
+               ({'radio': 'uv82', 'ids': [True]}, 'Each id must be a positive whole number.'),
+               ({'radio': 'uv82', 'entries': []}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'entries': [{'output_mhz': 146.52}] * 501}, 'Choose from 1 to 500 repeaters.'),
+               ({'radio': 'uv82', 'entries': ['146.52']}, 'Each entry must be an object.'),
+               ({'radio': 'uv82', 'ids': [1], 'credit': 'x' * 121},
+                'The credit line can be at most 120 characters with no control characters.'),
+               ({'radio': 'uv82', 'ids': [1], 'credit': 5},
+                'The credit line can be at most 120 characters with no control characters.')]
+        for body, sentence in bad:
+            with self.subTest(body=str(body)[:60]):
+                self.assertEqual(self.call('POST', '/handheld', body), (400, {'error': sentence}))
+        self.assertEqual(self.call('POST', '/handheld', raw=b'[1]')[0], 400)
+        self.assertEqual(self.call('GET', '/handheld')[0], 405)
+        self.assertIn('/handheld', rep.POST_ROUTES)
+        self.assertNotIn('/handheld', rep.GET_ROUTES)
+
+
 class OnlineParserTests(unittest.TestCase):
     def test_overpass(self):
         entries = rep.parse_overpass(OVERPASS, AREA)

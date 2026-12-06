@@ -159,6 +159,29 @@ class RepeatersProxyTests(unittest.TestCase):
                     self.assertEqual((status, payload), (404, {"error": "Not found"}))
         self.assertEqual(FakeRepeaters.seen, [])
 
+    def test_handheld_path_is_forwarded(self):
+        body = {"radio": "uv82", "template_id": "20261203-101500-ab12", "receive_only": True, "ids": [3, 4]}
+        status, payload = self.call("POST", "/api/repeaters/handheld", body, {"X-Extra": "1"})
+        self.assertEqual((status, payload), (200, {"path": "/handheld", "method": "POST"}))
+        request = FakeRepeaters.seen[-1]
+        self.assertEqual(json.loads(request["body"]), body)
+        self.assertEqual(request["headers"].get("Content-Type"), "application/json")
+        names = {name.lower() for name in request["headers"]}
+        for name in ("cookie", "authorization", "x-extra"):
+            self.assertNotIn(name, names)
+
+    def test_handheld_path_needs_admin_and_exact_match(self):
+        self.state.admin_access.authenticated = False
+        self.assertEqual(self.call("POST", "/api/repeaters/handheld", {"radio": "uv82", "ids": [1]})[0], 401)
+        self.state.admin_access.authenticated = True
+        for path in ("/api/repeaters/handheldx", "/api/repeaters/handheld/1", "/api/repeaters/handheld/",
+                     "/api/repeaters/handhelds", "/api/repeaters/hand", "/api/repeaters/handheld/../status"):
+            for method in ("GET", "POST"):
+                with self.subTest(method=method, path=path):
+                    status, payload = self.call(method, path, {} if method == "POST" else None)
+                    self.assertEqual((status, payload), (404, {"error": "Not found"}))
+        self.assertEqual(FakeRepeaters.seen, [])
+
     def test_online_source_paths_need_admin(self):
         self.state.admin_access.authenticated = False
         self.assertEqual(self.call("GET", "/api/repeaters/sources")[0], 401)

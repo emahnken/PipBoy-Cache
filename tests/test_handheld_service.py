@@ -1029,7 +1029,8 @@ class WriteAllowlistTests(unittest.TestCase):
         for addr in (0x0000, 0x0340, 0x07F0, 0x1000, 0x17F0):
             data = bytes([0x58, addr >> 8, addr & 0xFF, 0x10]) + D16
             self.assertEqual(hh.check_outgoing(data), data)
-        for data in [b'X\x08\x00\x10' + D16, b'X\x0e\x20\x10' + D16, b'X\x0f\xf0\x10' + D16, b'X\x18\x00\x10' + D16,
+        # 0x0E20 is a settings block since phase 7 (Phase7ProtocolTests); its neighbors stay refused.
+        for data in [b'X\x08\x00\x10' + D16, b'X\x0e\x10\x10' + D16, b'X\x0f\xf0\x10' + D16, b'X\x18\x00\x10' + D16,
                      b'X\x1e\xc0\x10' + D16, b'X\x1f\x00\x10' + D16, b'X\x00\x08\x10' + D16, b'X\x00\x00\x40' + D16 * 4,
                      b'X\x00\x00\x10' + D16[:15], b'X\x00\x00\x10' + D16 + b'\x00', b'X\x00\x00\x10',
                      b'X\x0b\x00\x10' + D16, b'X\x0e\x00\x10' + D16, b'S\x00\x00\x10' + D16]:
@@ -1799,10 +1800,11 @@ class Dm32ReadServiceTests(unittest.TestCase):
         uv_id = self.read_uv82()
         job = self.read_dm32()
         self.assertEqual((job['state'], job['done'], job['total'], job['error'], job['message']),
-                         ('done', 207, 207, None, 'Saved a backup with 7 channels.'))
+                         ('done', 209, 209, None, 'Saved a backup with 7 channels.'))
         bid = job['backup_id']
         self.assertNotEqual(bid, uv_id)
-        dump = dm32.dump_codeplug(dm32.seed_codeplug())
+        # Phase 7: simulate mode uses the extended seed (two more live pages: settings 04 and contact index 0B).
+        dump = dm32.dump_codeplug(dm32.seed_codeplug(extended=True))
         path = self.folder / (bid + '.dm32')
         self.assertEqual(path.read_bytes(), dump)
         self.assertFalse((self.folder / (bid + '.img')).exists())
@@ -2018,7 +2020,6 @@ DM32_WRITE = dm32.write_pages
 SEED_VIEW = json.loads(json.dumps(dm32.decode_codeplug(dm32.seed_codeplug())))
 NUMBER = 'Choose a channel number from 1 to 4000.'
 WRITE_FOR_DM32 = 'This template is for the Baofeng DM-32UV. Choose it under Radio first.'
-NOT_ANALOG = 'PipBoy-Cache changes only analog channels. Change digital channels with the DM-32 CPS.'
 FRS_UV82 = 'FRS and GMRS need a radio certified for those services (FCC Part 95). The UV-82 is not certified for them.'
 
 
@@ -2077,9 +2078,12 @@ class Dm32TemplateTests(unittest.TestCase):
         self.assertEqual(view['rules'], {'license': 'amateur', 'issues': []})
         # Channel 5 (digital) transmits on 446 MHz, inside 70 cm; the NOAA channel 3 is receive only.
         self.assertEqual([c['number'] for c in view['channels'] if c['tx_warning']], [])
+        # Phase 7: the backup's live TEMPLATE_IDS pages (never the settings page 04); context only page 43, which
+        # the seed does not have.
         saved = json.loads((Path(self.tmp.name) / 'handheld' / 'templates' / (self.tid + '.json')).read_text())
         self.assertEqual((sorted(saved['pages']), sorted(saved['context']), saved['radio'], saved['firmware']),
-                         (['12', '13', '5C'], ['42', '44', '67'], 'dm32', 'DM32.NRFB.01.050'))
+                         (['0B', '12', '13', '42', '44', '5C', '67'], [], 'dm32', 'DM32.NRFB.01.050'))
+        self.assertIs(view['contacts_editable'], True)
         self.assertEqual(saved['pages']['12'], dm32.page_set(dm32.seed_codeplug())[0x12].hex())
         self.assertEqual(self.call('GET', '/templates/get?id=' + self.tid), (200, view))
         listed = self.call('GET', '/templates')[1]['templates']
@@ -2137,7 +2141,8 @@ class Dm32TemplateTests(unittest.TestCase):
             ({'number': 2, 'channel': new, 'zone': None}, 'A zone can be chosen only for a new channel.'),
             ({'channel': new, 'zone': '1'}, 'Choose a zone from the list.'),
             ({'channel': new, 'zone': 9}, 'Choose a zone from the list.'),
-            ({'number': 5, 'channel': new}, NOT_ANALOG),
+            ({'channel': dict(new, mode='Digital')}, 'Choose a talk group for a digital channel that can transmit.'),
+            ({'channel': dict(new, mode='Digital', color_code=16)}, 'A color code must be from 0 to 15.'),
             ({'number': 4, 'channel': new}, 'Channel 4 is empty.'),
             ({'channel': dict(new, rx_mhz='500.000')},
              'The receive frequency must be from 136 to 174 MHz or from 400 to 480 MHz.'),
@@ -2159,7 +2164,7 @@ class Dm32TemplateTests(unittest.TestCase):
         status, view = self.call('POST', '/templates/remove', {'id': self.tid, 'number': 87})
         self.assertEqual((status, 87 in by_number(view), view['free_channels']), (200, False, 83))
         self.assertEqual(view['zones'][0]['channels'], [1, 2, 3, 5])
-        for number, sentence in ((86, NOT_ANALOG), (4, 'Channel 4 is empty.'), ('1', NUMBER), (None, NUMBER)):
+        for number, sentence in ((4, 'Channel 4 is empty.'), ('1', NUMBER), (None, NUMBER)):
             with self.subTest(number=number):
                 self.assertEqual(self.call('POST', '/templates/remove', {'id': self.tid, 'number': number}),
                                  (400, {'error': sentence}))
@@ -2516,6 +2521,579 @@ class Dm32WriteJobTests(unittest.TestCase):
         text = '\n'.join(logs.output)
         for secret in ('SIMPLEX 2M', 'PIPBOY', '1234567', 'Home'):
             self.assertNotIn(secret, text)
+
+
+# Phase 7: radio settings, digital channels, talk groups, radio IDs and adding many channels (docs/handheld.md,
+# Phase 7)
+
+uvset = hh.pipboy_uv82_settings
+UV82_WRITE, UV82_DOWNLOAD = hh.write_image, hh.download_image
+BACKUP_FOR_UV82 = 'This backup is from the Baofeng UV-82. Choose it under Radio first.'
+BACKUP_FOR_DM32 = 'This backup is from the Baofeng DM-32UV. Choose it under Radio first.'
+NO_SETTINGS = "This backup does not have the radio's settings memory. Read the radio again."
+SETTINGS_SAME = 'The radio already has these settings. Nothing was written.'
+DMR_ID_WARNING = 'Set your own DMR ID under Radio IDs before transmitting on this channel.'
+NO_CONTACTS = "This template does not have the radio's contact memory. Make a new template from a fresh backup."
+ADD_COUNT = 'Choose 1 to 200 channels to add.'
+
+
+def quick_uv82_write(port, make_target, progress=None, addresses=hh.WRITE_ADDRESSES):
+    """write_image without its pauses."""
+    return UV82_WRITE(port, make_target, progress, sleep=lambda s: None, addresses=addresses)
+
+
+def quick_uv82_download(port, progress=None):
+    """download_image without its pauses."""
+    return UV82_DOWNLOAD(port, progress, sleep=lambda s: None)
+
+
+def quick_radios(test):
+    """Patch every radio protocol function with its pause-free version for one test."""
+    for module, name, quick in ((dm32, 'read_codeplug', quick_read), (dm32, 'write_pages', quick_write),
+                                (hh, 'write_image', quick_uv82_write), (hh, 'download_image', quick_uv82_download)):
+        patcher = mock.patch.object(module, name, quick)
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
+class ForgetfulUV82(hh.SimulatedUV82):
+    """Answers ACK to writes but keeps nothing."""
+
+    def write(self, data):
+        kept = bytes(self.memory)
+        size = super().write(data)
+        if bytes(data[:1]) == b'\x58':
+            self.memory[:] = kept
+        return size
+
+
+class Phase7ProtocolTests(unittest.TestCase):
+    def test_constants(self):
+        self.assertEqual(hh.MAX_BODY, 131072)
+        self.assertEqual(hh.SETTINGS_ADDRESSES, (0x0E20, 0x0E30, 0x0E40, 0x1EE0))
+        self.assertEqual(hh.WRITE_KINDS, ('write', 'restore', 'settings'))
+
+    def test_settings_blocks_allowed(self):
+        for addr in hh.SETTINGS_ADDRESSES + (0x0000, 0x17F0):
+            data = bytes([0x58, addr >> 8, addr & 0xFF, 0x10]) + D16
+            self.assertEqual(hh.check_outgoing(data), data)
+        for addr in (0x0E10, 0x0E28, 0x0E50, 0x1ED0, 0x1EE8, 0x1EF0, 0x1F00, 0x1828):
+            with self.subTest(addr=hex(addr)):
+                with self.assertRaises(hh.ForbiddenBytes):
+                    hh.check_outgoing(bytes([0x58, addr >> 8, addr & 0xFF, 0x10]) + D16)
+        for data in (b'X\x0e\x20\x10' + D16[:15], b'X\x0e\x20\x10' + D16 + b'\x00', b'X\x0e\x20\x20' + D16 * 2):
+            with self.assertRaises(hh.ForbiddenBytes):
+                hh.check_outgoing(data)
+
+    def test_write_settings_blocks(self):
+        image = hh.seed_image()
+        radio = hh.SimulatedUV82(image)
+        target = bytearray(uvset.apply(image, {'beep': False, 'power_on_line1': 'test'}))
+        target[8] ^= 0xFF  # a channel byte: not a settings block, so never written
+        before, got, written = hh.write_image(radio, lambda before: bytes(target), sleep=lambda s: None,
+                                              addresses=hh.SETTINGS_ADDRESSES)
+        self.assertEqual((before, got, written), (image, bytes(target), [0x0E20, 0x1EE0]))
+        want = bytearray(image)
+        want[0x0E30], want[0x1828:0x182F] = 0, b'TEST\xff\xff\xff'
+        self.assertEqual(radio.image(), bytes(want))
+        for data in radio.writes:
+            hh.check_outgoing(data)
+        # The default is still the channel blocks: the settings difference is not written.
+        radio = hh.SimulatedUV82(image)
+        self.assertEqual(hh.write_image(radio, lambda before: bytes(target), sleep=lambda s: None)[2], [0x0000])
+
+    def test_simulators(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        service = hh.HandheldService(folder.name, simulate=True, sigint_url=NOBODY, mesh_url=NOBODY)
+        self.assertTrue({0x04, 0x0B} <= set(dm32.page_set(service.sim_dm32.codeplug())))
+        self.assertTrue(service.sim_dm32.relocate)
+
+    def test_dm32_tx_warning(self):
+        ids = [{'index': 1, 'id': 1234567, 'name': 'TEST'}, {'index': 2, 'id': 999, 'name': 'LOW'}]
+        digital = {'receive_only': False, 'digital': True, 'tx_mhz': '446.00000', 'radio_id': 1}
+        self.assertIsNone(hh.dm32_tx_warning(digital, ids))
+        self.assertEqual(hh.dm32_tx_warning(dict(digital, radio_id=2), ids), DMR_ID_WARNING)
+        self.assertEqual(hh.dm32_tx_warning(dict(digital, radio_id=3), ids), DMR_ID_WARNING)
+        self.assertEqual(hh.dm32_tx_warning(dict(digital, radio_id=2, tx_mhz='462.56250'), ids),
+                         hh.TX_WARNING % '462.5625' + ' ' + DMR_ID_WARNING)
+        self.assertIsNone(hh.dm32_tx_warning(dict(digital, radio_id=2, receive_only=True), ids))
+        analog = {'receive_only': False, 'digital': False, 'tx_mhz': '446.00000', 'radio_id': None}
+        self.assertIsNone(hh.dm32_tx_warning(analog, []))
+
+
+class RadioSettingsServiceTests(unittest.TestCase):
+    """GET /radio_settings, POST /radio_settings/write and the settings job for both radios, over HTTP."""
+    call, wait_job = ServiceTests.call, ServiceTests.wait_job
+
+    def setUp(self):
+        ServiceTests.setUp(self)
+        quick_radios(self)
+        self.folder = Path(self.tmp.name) / 'handheld' / 'backups'
+
+    def tearDown(self):
+        ServiceTests.tearDown(self)
+
+    def read(self, radio):
+        self.call('POST', '/settings', {'radio': radio})
+        self.call('POST', '/download', {})
+        return self.wait_job()['backup_id']
+
+    def notes(self, job):
+        notes = {meta['id']: meta['note'] for meta in self.call('GET', '/backups')[1]['backups']}
+        return notes[job['before_backup_id']], notes[job['after_backup_id']]
+
+    def pages(self, backup_id):
+        return dm32.page_set(dm32.load_codeplug((self.folder / (backup_id + '.dm32')).read_bytes()))
+
+    def test_uv82_settings_and_job(self):
+        backup = self.read('uv82')
+        image = (self.folder / (backup + '.img')).read_bytes()
+        status, r = self.call('GET', '/radio_settings?id=' + backup)
+        self.assertEqual((status, r['radio'], r['backup']['id']), (200, 'uv82', backup))
+        self.assertEqual(r['settings'], json.loads(json.dumps(uvset.decode(image))))
+        changes = {'beep': False, 'squelch': '5', 'power_on_line1': 'test'}
+        status, r = self.call('POST', '/radio_settings/write', {'id': backup, 'changes': changes})
+        self.assertEqual(status, 202)
+        self.assertEqual({k: r['job'][k] for k in ('kind', 'radio', 'title', 'template_id', 'restore_backup_id',
+                                                   'stage')},
+                         {'kind': 'settings', 'radio': 'uv82', 'title': 'Changing radio settings', 'template_id': None,
+                          'restore_backup_id': None, 'stage': 'before'})
+        job = self.wait_job()
+        # Squelch and key beep share the block at 0x0E20; the message line is in the block at 0x1EE0.
+        self.assertEqual((job['state'], job['message'], job['written'], job['stage']),
+                         ('done', 'Changed 3 settings. Reading the radio back matched.', 2, 'check'))
+        self.assertEqual(self.notes(job), ('Before changing settings', 'After changing settings'))
+        self.assertEqual(job['backup_id'], job['after_backup_id'])
+        target = uvset.apply(image, changes)
+        self.assertEqual((self.folder / (job['after_backup_id'] + '.img')).read_bytes(), target)
+        self.assertEqual(self.service.sim_image, target)
+        # The next change is applied to what the radio holds now, so the earlier ones stay.
+        self.call('POST', '/radio_settings/write', {'id': backup, 'changes': {'voice': 'Off'}})
+        job = self.wait_job()
+        self.assertEqual((job['message'], job['written']), ('Changed 1 setting. Reading the radio back matched.', 1))
+        self.assertEqual(uvset.changed_keys(target, self.service.sim_image), ['voice'])
+        self.call('POST', '/radio_settings/write', {'id': backup, 'changes': {'voice': 'Off'}})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['message'], job['written'], job['after_backup_id']),
+                         ('done', SETTINGS_SAME, 0, None))
+
+    def test_dm32_settings_job_and_restore(self):
+        backup = self.read('dm32')
+        pages = self.pages(backup)
+        status, r = self.call('GET', '/radio_settings?id=' + backup)
+        self.assertEqual((status, r['radio'], r['backup']['id']), (200, 'dm32', backup))
+        self.assertEqual(r['settings'], json.loads(json.dumps(dm32.decode_settings(pages))))
+        changes = {'key_tone': False, 'brightness': '2', 'boot_line1': 'TEST'}
+        status, r = self.call('POST', '/radio_settings/write', {'id': backup, 'changes': changes})
+        self.assertEqual((status, r['job']['kind'], r['job']['radio'], r['job']['title'], r['job']['stage']),
+                         (202, 'settings', 'dm32', 'Changing radio settings', 'before'))
+        self.assertEqual(self.call('POST', '/radio_settings/write', {'id': backup, 'changes': changes}),
+                         (409, {'error': 'A write to the radio is running.'}))
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['message'], job['written']),
+                         ('done', 'Changed 3 settings. Reading the radio back matched.', 1))
+        self.assertEqual(self.notes(job), ('Before changing settings', 'After changing settings'))
+        before, after = self.pages(job['before_backup_id']), self.pages(job['after_backup_id'])
+        self.assertEqual(after[0x04], dm32.apply_settings(before, changes)[0x04])
+        self.assertEqual({block for block in set(before) | set(after) if before.get(block) != after.get(block)},
+                         {0x04})
+        self.assertEqual([data[-1] for data in self.service.sim_dm32.writes if data[:1] == b'\x57'], [0x04])
+        self.call('POST', '/radio_settings/write', {'id': backup, 'changes': changes})
+        job = self.wait_job()
+        self.assertEqual((job['message'], job['written'], job['after_backup_id']), (SETTINGS_SAME, 0, None))
+        # Phase 7: a restore writes every live WRITABLE_IDS page of the backup, so the settings come back too.
+        self.call('POST', '/backups/restore', {'id': backup})
+        job = self.wait_job()
+        self.assertEqual((job['state'], job['message'], job['written']),
+                         ('done', 'Wrote 1 memory pages. Reading the radio back matched the backup.', 1))
+        self.assertEqual(self.pages(job['after_backup_id'])[0x04], pages[0x04])
+
+    def test_refusals(self):
+        uv, dm = self.read('uv82'), self.read('dm32')  # the radio setting is now dm32
+        last = self.call('GET', '/job')[1]['job']['id']
+        good = {'beep': False}
+        with mock.patch.object(self.service, '_open_port', side_effect=AssertionError('opened')):
+            for path in ('/radio_settings?id=20990101-000000', '/radio_settings?id=../x', '/radio_settings'):
+                with self.subTest(path=path):
+                    self.assertEqual(self.call('GET', path), (404, {'error': 'That backup was not found.'}))
+            for body, answer in (
+                    ({'id': '20990101-000000', 'changes': good}, (404, 'That backup was not found.')),
+                    ({'id': None, 'changes': good}, (404, 'That backup was not found.')),
+                    ({'id': uv, 'changes': good}, (400, BACKUP_FOR_UV82)),
+                    ({'id': uv, 'changes': {'nope': 1}}, (400, BACKUP_FOR_UV82)),
+                    ({'id': dm, 'changes': {'nope': 1}}, (400, 'Unknown setting: nope.')),
+                    ({'id': dm, 'changes': {}}, (400, 'Choose at least one setting to change.')),
+                    ({'id': dm}, (400, 'Choose at least one setting to change.')),
+                    ({'id': dm, 'changes': {'brightness': '9'}},
+                     (400, 'Choose a value for Screen brightness from the list.')),
+                    ({'id': dm, 'changes': good, 'x': 1}, (400, 'Unknown field: x.'))):
+                with self.subTest(body=body):
+                    status, r = self.call('POST', '/radio_settings/write', body)
+                    self.assertEqual((status, r.get('error')), answer)
+            self.call('POST', '/settings', {'radio': 'uv82'})
+            for body, answer in (
+                    ({'id': dm, 'changes': {'key_tone': False}}, (400, BACKUP_FOR_DM32)),
+                    ({'id': uv, 'changes': {'beep': 1}}, (400, 'Key beep must be on or off.')),
+                    ({'id': uv, 'changes': {'power_on_line1': 'TOO LONG'}},
+                     (400, 'Power-on message line 1 can have up to 7 letters, digits, spaces or these symbols: '
+                           '!@#$%^&*()+-=[]:";\'<>?,./')),
+                    ({'id': uv, 'changes': None}, (400, 'Choose at least one setting to change.'))):
+                with self.subTest(body=body):
+                    status, r = self.call('POST', '/radio_settings/write', body)
+                    self.assertEqual((status, r.get('error')), answer)
+            self.assertEqual(self.call('GET', '/job')[1]['job']['id'], last)  # no job was started
+            # A running job comes first.
+            self.service.job = {'id': 99, 'state': 'running', 'kind': 'read'}
+            self.assertEqual(self.call('POST', '/radio_settings/write', {'id': 'nope', 'changes': good}),
+                             (409, {'error': 'A download is already running.'}))
+            self.service.job = {'id': 99, 'state': 'running', 'kind': 'settings'}
+            self.assertEqual(self.call('POST', '/radio_settings/write', {'id': 'nope', 'changes': good}),
+                             (409, {'error': 'A write to the radio is running.'}))
+            self.service.job = None
+            # Room for two backups.
+            for i in range(97):
+                (self.folder / ('20260101-000000-%d.json' % (i + 2))).write_text(json.dumps({'radio': 'dm32'}))
+            self.assertEqual(self.call('POST', '/radio_settings/write', {'id': uv, 'changes': good}),
+                             (400, {'error': 'Writing makes two backups. Delete some backups first.'}))
+        self.assertIsNone(self.service.job)
+
+    def test_missing_and_damaged(self):
+        dm = self.read('dm32')
+        # A DM-32UV backup without the settings page (made before phase 7).
+        (self.folder / (dm + '.dm32')).write_bytes(dm32.dump_codeplug(dm32.seed_codeplug()))
+        self.assertEqual(self.call('GET', '/radio_settings?id=' + dm)[1]['settings'], [])
+        self.assertEqual(self.call('POST', '/radio_settings/write', {'id': dm, 'changes': {}}),
+                         (400, {'error': NO_SETTINGS}))
+        (self.folder / (dm + '.dm32')).write_bytes(b'{')
+        for method, path, body in (('GET', '/radio_settings?id=' + dm, None),
+                                   ('POST', '/radio_settings/write', {'id': dm, 'changes': {'nope': 1}})):
+            self.assertEqual(self.call(method, path, body), (500, {'error': 'That backup file is damaged.'}))
+        uv = self.read('uv82')
+        (self.folder / (uv + '.img')).write_bytes(b'x' * 10)
+        self.call('POST', '/settings', {'radio': 'dm32'})  # damaged is checked before the radio
+        for method, path, body in (('GET', '/radio_settings?id=' + uv, None),
+                                   ('POST', '/radio_settings/write', {'id': uv, 'changes': {'beep': True}})):
+            self.assertEqual(self.call(method, path, body), (500, {'error': 'That backup file is damaged.'}))
+
+
+class SettingsJobTests(unittest.TestCase):
+    """The settings job in-process: missing settings memory, read-back differences, firmware and the radio check."""
+
+    frames = Dm32WriteJobTests.frames
+
+    def setUp(self):
+        Dm32WriteJobTests.setUp(self)
+        quick_radios(self)
+
+    def run_settings(self, ports, changes, radio='dm32'):
+        ports = list(ports)
+
+        def open_port(device, which='uv82'):
+            self.assertEqual((device, which), ('simulated', radio))
+            port = ports.pop(0)
+            self.opened.append((time.monotonic(), port))
+            return port
+
+        self.service.settings['radio'] = radio
+        job = self.service._new_job('settings', 'Reading.', total=200, radio=radio, title=hh.SETTINGS_TITLE)
+        run = self.service._run_dm32_settings if radio == 'dm32' else self.service._run_uv82_settings
+        with mock.patch.object(self.service, '_open_port', open_port):
+            run(job, 'simulated', changes)
+        return job
+
+    def test_dm32_without_settings_memory(self):
+        job = self.run_settings([RecordingPort(dm32.SimulatedDM32(), log=self.sent)], {'key_tone': False})
+        self.assertEqual((job['state'], job['error']),
+                         ('failed', 'The radio does not have the memory pages 0x04 that these settings use. Nothing '
+                                    'was written.'))
+        self.assertEqual((self.frames(), len(self.opened)), ([], 1))
+        self.assertEqual(self.service._read_meta(job['before_backup_id'])['note'], 'Before changing settings')
+
+    def test_dm32_read_back_differs(self):
+        class Forgetful(dm32.SimulatedDM32):
+            def _answer_write(self, data):
+                return b'\x06'
+
+        radio = Forgetful(dm32.seed_codeplug(extended=True))
+        job = self.run_settings([RecordingPort(radio, log=self.sent) for _ in range(3)], {'key_tone': False})
+        self.assertEqual(job['error'], 'Reading the radio back found differences in the settings. The backup made '
+                                       'before writing is %s.' % job['before_backup_id'])
+        self.assertEqual((job['written'], [frame[-1] for frame in self.frames()]), (1, [0x04]))
+        self.assertTrue(job['after_backup_id'])
+
+    def test_dm32_radio_setting_checked_again(self):
+        job = self.service._new_job('settings', 'Reading.', total=200, radio='dm32', title=hh.SETTINGS_TITLE)
+        self.service.settings['radio'] = 'uv82'
+        with mock.patch.object(self.service, '_open_port', side_effect=AssertionError('opened')):
+            self.service._run_dm32_settings(job, 'simulated', {'key_tone': False})
+        self.assertEqual((job['state'], job['error']), ('failed', BACKUP_FOR_DM32))
+
+    def test_uv82_read_back_differs_and_fails(self):
+        radio = ForgetfulUV82()
+        job = self.run_settings([radio] * 2, {'beep': False}, 'uv82')
+        self.assertEqual(job['error'], 'Reading the radio back found differences in the settings. The backup made '
+                                       'before writing is %s.' % job['before_backup_id'])
+        self.assertEqual(job['written'], 1)
+        job = self.run_settings([hh.SimulatedUV82()] + [SilentPort() for _ in range(3)], {'beep': False}, 'uv82')
+        self.assertEqual((job['state'], job['written'], job['error']), ('failed', 1, hh.DM32_READBACK_FAILED))
+
+    def test_uv82_unknown_firmware(self):
+        image = bytearray(hh.seed_image())
+        image[hh.FIRMWARE_OFFSET:hh.FIRMWARE_OFFSET + 5] = b'XYZ99'
+        radio = hh.SimulatedUV82(bytes(image))
+        job = self.run_settings([radio], {'beep': False}, 'uv82')
+        self.assertEqual(job['error'], hh.WRITE_UNKNOWN_FIRMWARE % 'XYZ99')
+        self.assertFalse(any(data[:1] == b'\x58' for data in radio.writes))
+        self.assertEqual(self.service._read_meta(job['before_backup_id'])['note'], 'Before changing settings')
+
+
+class Dm32Phase7TemplateTests(unittest.TestCase):
+    """DM-32UV templates with digital channels, talk groups and radio IDs, and adding many channels to a template."""
+    call, wait_job = ServiceTests.call, ServiceTests.wait_job
+    setUp, tearDown = Dm32TemplateTests.setUp, Dm32TemplateTests.tearDown
+    uv82_template = Dm32TemplateTests.uv82_template
+
+    def pages(self, tid=None):
+        return self.service._load_template(tid or self.tid)['pages']
+
+    def old_layout(self):
+        """Make the template look like one made before phase 7: contacts read only, no contact index."""
+        path = Path(self.tmp.name) / 'handheld' / 'templates' / (self.tid + '.json')
+        saved = json.loads(path.read_text())
+        saved['context'] = {key: saved['pages'].pop(key) for key in ('42', '44', '67')}
+        del saved['pages']['0B']
+        path.write_text(json.dumps(saved))
+
+    def test_talk_groups(self):
+        uv = self.uv82_template('UV', [])
+        self.assertEqual(self.call('POST', '/templates/talk_group', {'id': uv, 'name': 'TEST TG', 'number': 3100}),
+                         (400, {'error': 'Talk groups are only on the DM-32UV.'}))
+        want, index = dm32.add_talk_group(self.pages(), 'TEST TG', 3100)
+        status, view = self.call('POST', '/templates/talk_group', {'id': self.tid, 'name': 'TEST TG', 'number': 3100})
+        self.assertEqual((status, index, view['talk_group']), (200, 4, 4))
+        self.assertEqual(self.pages(), want)
+        self.assertEqual(view['talk_groups'][-1], {'index': 4, 'name': 'TEST TG', 'number': 3100,
+                                                   'call_type': 'Group Call'})
+        self.assertIs(view['contacts_editable'], True)
+        # The same number and call type again: found, nothing added.
+        status, view = self.call('POST', '/templates/talk_group', {'id': self.tid, 'name': 'OTHER', 'number': 3100})
+        self.assertEqual((status, view['talk_group'], len(view['talk_groups']), self.pages()), (200, 4, 4, want))
+        status, view = self.call('POST', '/templates/talk_group', {'id': self.tid, 'name': 'TEST PC', 'number': 3100,
+                                                                   'call_type': 'Private Call'})
+        self.assertEqual((status, view['talk_group'], view['talk_groups'][-1]['call_type']), (200, 5, 'Private Call'))
+        before = self.pages()
+        for body, sentence in (
+                ({'name': ' ', 'number': 1}, 'A talk group name can have 1 to 16 letters, digits, spaces or symbols.'),
+                ({'number': 1}, 'A talk group name can have 1 to 16 letters, digits, spaces or symbols.'),
+                ({'name': 'X', 'number': 0}, 'A talk group number must be from 1 to 16776415.'),
+                ({'name': 'X', 'number': True}, 'A talk group number must be from 1 to 16776415.'),
+                ({'name': 'X', 'number': 1, 'call_type': 'All Call'},
+                 'The call type must be Group Call or Private Call.'),
+                ({'name': 'X', 'number': 1, 'call_type': None}, 'The call type must be Group Call or Private Call.'),
+                ({'name': 'X', 'number': 1, 'bogus': 1}, 'Unknown field: bogus.')):
+            with self.subTest(body=body):
+                self.assertEqual(self.call('POST', '/templates/talk_group', dict(body, id=self.tid)),
+                                 (400, {'error': sentence}))
+        self.assertEqual(self.pages(), before)
+        self.assertEqual(self.call('POST', '/templates/talk_group', {'id': 't20990101-000000', 'name': 'X',
+                                                                     'number': 1}),
+                         (404, {'error': 'That template was not found.'}))
+
+    def test_radio_ids(self):
+        uv = self.uv82_template('UV', [])
+        self.assertEqual(self.call('POST', '/templates/radio_id', {'id': uv, 'index': 1, 'dmr_id': 1234567,
+                                                                   'name': 'TEST'}),
+                         (400, {'error': 'Radio IDs are only on the DM-32UV.'}))
+        want = dm32.set_radio_id(self.pages(), 1, 1234567, 'TEST')
+        status, view = self.call('POST', '/templates/radio_id', {'id': self.tid, 'index': 1, 'dmr_id': 1234567,
+                                                                 'name': ' TEST '})
+        self.assertEqual((status, view['radio_ids'], self.pages()),
+                         (200, [{'index': 1, 'id': 1234567, 'name': 'TEST'}], want))
+        self.assertNotIn('talk_group', view)
+        for body, sentence in (
+                ({'index': 2, 'dmr_id': 1234567, 'name': 'TEST'}, 'Choose a radio ID from the list.'),
+                ({'index': '1', 'dmr_id': 1234567, 'name': 'TEST'}, 'Choose a radio ID from the list.'),
+                ({'index': 1, 'dmr_id': 0, 'name': 'TEST'}, 'A DMR ID must be from 1 to 16776415.'),
+                ({'index': 1, 'dmr_id': 16776416, 'name': 'TEST'}, 'A DMR ID must be from 1 to 16776415.'),
+                ({'index': 1, 'dmr_id': 1234567}, 'A radio ID name can have 1 to 12 letters, digits, spaces or symbols.'),
+                ({'index': 1, 'dmr_id': 1234567, 'name': 'X', 'zone': 1}, 'Unknown field: zone.')):
+            with self.subTest(body=body):
+                self.assertEqual(self.call('POST', '/templates/radio_id', dict(body, id=self.tid)),
+                                 (400, {'error': sentence}))
+        self.assertEqual(self.pages(), want)
+
+    def test_digital_channels(self):
+        dig = {'name': 'DMR TEST', 'rx_mhz': '441.000', 'tx_mhz': '446.000', 'mode': 'Digital', 'color_code': 3,
+               'time_slot': 2, 'talk_group': 1, 'radio_id': 1}
+        want, number = dm32.add_channel(self.pages(), dict(dig))
+        status, view = self.call('POST', '/templates/channel', {'id': self.tid, 'channel': dig})
+        self.assertEqual((status, number, self.pages()), (200, 87, want))
+        channel = by_number(view)[87]
+        self.assertEqual({k: channel[k] for k in ('mode', 'color_code', 'time_slot', 'talk_group_index', 'radio_id',
+                                                  'bandwidth', 'tx_warning')},
+                         {'mode': 'Digital', 'color_code': 3, 'time_slot': 2, 'talk_group_index': 1, 'radio_id': 1,
+                          'bandwidth': '12.5 kHz', 'tx_warning': None})
+        # The seed's digital channel 5 can be changed now (phase 6b refused it) ...
+        status, view = self.call('POST', '/templates/channel', {'id': self.tid, 'number': 5, 'channel': dict(
+            dig, name='DMR TG91', talk_group=3, time_slot=1)})
+        channel = by_number(view)[5]
+        self.assertEqual((status, channel['mode'], channel['talk_group_index'], channel['time_slot']),
+                         (200, 'Digital', 3, 1))
+        # ... turned into an analog channel ...
+        status, view = self.call('POST', '/templates/channel', {'id': self.tid, 'number': 86, 'channel': {
+            'name': 'CH86', 'rx_mhz': '434.000'}})
+        channel = by_number(view)[86]
+        self.assertEqual((status, channel['mode'], channel['talk_group_index'], channel['radio_id']),
+                         (200, 'Analog', None, None))
+        # ... and removed, which takes it out of every zone.
+        status, view = self.call('POST', '/templates/remove', {'id': self.tid, 'number': 5})
+        self.assertEqual((status, 5 in by_number(view)), (200, False))
+        self.assertEqual([zone['channels'] for zone in view['zones']], [[1, 2, 3], [86]])
+        self.assertEqual(self.call('POST', '/templates/channel', {'id': self.tid, 'channel': dict(dig, talk_group=9)}),
+                         (400, {'error': 'Choose a talk group from the list.'}))
+
+    def test_dmr_id_warning(self):
+        dig = {'name': 'DMR TEST', 'rx_mhz': '441.000', 'tx_mhz': '446.000', 'mode': 'Digital', 'talk_group': 1}
+        self.call('POST', '/templates/channel', {'id': self.tid, 'channel': dig})
+        self.call('POST', '/templates/channel', {'id': self.tid, 'channel': dict(dig, name='FAR',
+                                                                                 tx_mhz='462.5625')})
+        self.call('POST', '/templates/channel', {'id': self.tid, 'channel': dict(dig, name='RX', receive_only=True)})
+        status, view = self.call('POST', '/templates/radio_id', {'id': self.tid, 'index': 1, 'dmr_id': 999,
+                                                                 'name': 'TEST'})
+        warnings = {channel['number']: channel['tx_warning'] for channel in view['channels'] if channel['tx_warning']}
+        self.assertEqual(warnings, {5: DMR_ID_WARNING, 86: DMR_ID_WARNING, 87: DMR_ID_WARNING,
+                                    88: hh.TX_WARNING % '462.5625' + ' ' + DMR_ID_WARNING})
+        self.assertEqual(view['template']['tx_warnings'], 4)
+        status, view = self.call('POST', '/templates/radio_id', {'id': self.tid, 'index': 1, 'dmr_id': 1234567,
+                                                                 'name': 'TEST'})
+        self.assertEqual({c['number']: c['tx_warning'] for c in view['channels'] if c['tx_warning']},
+                         {88: hh.TX_WARNING % '462.5625'})
+
+    def test_old_template_contacts_read_only(self):
+        self.old_layout()
+        status, view = self.call('GET', '/templates/get?id=' + self.tid)
+        self.assertEqual((status, view['contacts_editable']), (200, False))
+        self.assertEqual((view['talk_groups'], view['radio_ids']), (SEED_VIEW['talk_groups'], SEED_VIEW['radio_ids']))
+        dig = {'name': 'D', 'rx_mhz': '441.000', 'mode': 'Digital', 'receive_only': True}
+        for path, body, sentence in (
+                ('/templates/talk_group', {'name': 'TEST TG', 'number': 3100}, NO_CONTACTS),
+                ('/templates/radio_id', {'index': 1, 'dmr_id': 1234567, 'name': 'TEST'},
+                 'This template does not have the radio ID memory. Make a new template from a fresh backup.'),
+                ('/templates/channel', {'channel': dig}, NO_CONTACTS),
+                ('/templates/channel', {'number': 5, 'channel': {'name': 'A', 'rx_mhz': '441.000'}}, NO_CONTACTS)):
+            with self.subTest(path=path, body=body):
+                self.assertEqual(self.call('POST', path, dict(body, id=self.tid)), (400, {'error': sentence}))
+        # Analog channels still work.
+        self.assertEqual(self.call('POST', '/templates/channel', {'id': self.tid, 'channel': {
+            'name': 'A', 'rx_mhz': '147.000'}})[0], 200)
+
+    def test_add_channels_uv82(self):
+        uid = self.uv82_template('UV adds', [(1, {'name': 'KEEP', 'rx_mhz': '146.520'})])
+        channels = [{'name': 'RPT%d' % k, 'rx_mhz': '%.3f' % (146.6 + k * 0.015)} for k in range(3)]
+        for body, sentence in (
+                ({'channels': []}, ADD_COUNT), ({'channels': channels * 67}, ADD_COUNT), ({'channels': 'x'}, ADD_COUNT),
+                ({}, ADD_COUNT), ({'channels': [channels[0], 'x']}, ADD_COUNT),
+                ({'channels': channels, 'zone': 'Z'}, 'Zones are only on the DM-32UV.'),
+                ({'channels': channels, 'zone': None}, 'Zones are only on the DM-32UV.'),
+                ({'channels': channels, 'number': 1}, 'Unknown field: number.')):
+            with self.subTest(body=body):
+                self.assertEqual(self.call('POST', '/templates/add_channels', dict(body, id=uid)),
+                                 (400, {'error': sentence}))
+        status, view = self.call('POST', '/templates/add_channels', {'id': uid, 'channels': channels})
+        self.assertEqual((status, view['added']), (200, {'count': 3, 'locations': [0, 2, 3]}))
+        self.assertEqual([(c['location'], c['name']) for c in view['channels']],
+                         [(0, 'RPT0'), (1, 'KEEP'), (2, 'RPT1'), (3, 'RPT2')])
+        records = self.service._load_template(uid)['records']
+        self.assertEqual(records[2], hh.encode_channel(channels[1]))
+        big = [{'name': 'B%d' % k, 'rx_mhz': '%.3f' % (440 + k * 0.025)} for k in range(120)]
+        status, view = self.call('POST', '/templates/add_channels', {'id': uid, 'channels': big})
+        self.assertEqual((status, view['added']['locations']), (200, list(range(4, 124))))
+        self.assertEqual(self.call('POST', '/templates/add_channels', {'id': uid, 'channels': channels * 4}),
+                         (400, {'error': 'Only 4 more channels fit in this template; 12 would be added.'}))
+        self.assertEqual(self.call('POST', '/templates/add_channels', {'id': uid, 'channels': [
+            channels[0], {'name': 'X', 'rx_mhz': '1'}]}),
+                         (400, {'error': 'Channel 2: The receive frequency must be from 136 to 174 MHz or from 400 to '
+                                         '520 MHz.'}))
+        self.assertEqual(self.call('GET', '/templates/get?id=' + uid)[1]['template']['channel_count'], 124)
+
+    def test_add_channels_dm32(self):
+        channels = [
+            {'name': 'RPT A', 'rx_mhz': '146.940', 'tx_mhz': '146.340', 'tx_tone': '100.0', 'receive_only': True},
+            {'name': 'DMR A TS1', 'rx_mhz': '442.000', 'tx_mhz': '447.000', 'mode': 'Digital', 'time_slot': 1,
+             'talk_group': {'number': 91, 'name': 'Worldwide'}},
+            {'name': 'DMR A 3101', 'rx_mhz': '442.000', 'tx_mhz': '447.000', 'mode': 'Digital', 'time_slot': 2,
+             'talk_group': {'number': 3101, 'name': 'TEST TG', 'call_type': 'Group Call'}},
+            {'name': 'DMR B 3101', 'rx_mhz': '443.000', 'tx_mhz': '448.000', 'mode': 'Digital',
+             'talk_group': {'number': 3101, 'name': 'TEST TG'}},
+        ]
+        want, numbers = self.pages(), []
+        for channel in channels:
+            channel = dict(channel)
+            if 'talk_group' in channel:
+                group = channel['talk_group']
+                want, channel['talk_group'] = dm32.add_talk_group(want, group['name'], group['number'])
+            want, number = dm32.add_channel(want, channel)
+            numbers.append(number)
+        want, _ = dm32.add_zone(want, 'Rptrs', numbers)
+        status, view = self.call('POST', '/templates/add_channels', {'id': self.tid, 'channels': channels,
+                                                                     'zone': '  Rptrs  '})
+        self.assertEqual((status, view['added']), (200, {'count': 4, 'numbers': [87, 88, 89, 90], 'zones': ['Rptrs'],
+                                                         'talk_groups_added': 1}))
+        self.assertEqual(self.pages(), want)
+        got = by_number(view)
+        self.assertEqual([got[n]['talk_group_index'] for n in (88, 89, 90)], [2, 4, 4])
+        self.assertEqual(view['zones'][-1], {'number': 3, 'name': 'Rptrs', 'channels': [87, 88, 89, 90]})
+        # Without a zone (null or absent) no zone is made.
+        for extra in ({'zone': None}, {}):
+            status, view = self.call('POST', '/templates/add_channels', dict(extra, id=self.tid,
+                                                                             channels=channels[:1]))
+            self.assertEqual((status, view['added']['zones'], len(view['zones'])), (200, [], 3))
+        # More than 64 channels make two zones; an empty name becomes Repeaters.
+        many = [{'name': 'M%d' % k, 'rx_mhz': '%.3f' % (146 + k * 0.005)} for k in range(70)]
+        status, view = self.call('POST', '/templates/add_channels', {'id': self.tid, 'channels': many, 'zone': ' é '})
+        self.assertEqual((status, view['added']['zones'], view['added']['numbers'][0]),
+                         (200, ['Repeaters', 'Repeater 2'], 93))
+        zones = {zone['name']: zone['channels'] for zone in view['zones']}
+        self.assertEqual((zones['Repeaters'], zones['Repeater 2']), (list(range(93, 157)), list(range(157, 163))))
+        free = view['free_channels']
+        before = self.pages()
+        for body, sentence in (
+                ({'channels': []}, ADD_COUNT),
+                ({'channels': many[:free + 1]},
+                 'Only %d more channels fit in this DM-32UV template; %d would be added.' % (free, free + 1)),
+                ({'channels': many[:1], 'zone': 5}, 'Choose a zone from the list.'),
+                ({'channels': [many[0], {'name': 'BAD', 'rx_mhz': '999.000'}]},
+                 'Channel 2: The receive frequency must be from 136 to 174 MHz or from 400 to 480 MHz.'),
+                ({'channels': [dict(channels[1], talk_group={'number': 0, 'name': 'X'})]},
+                 'Channel 1: A talk group number must be from 1 to 16776415.'),
+                ({'channels': [dict(channels[1], talk_group={'number': 3102, 'name': 'NEW TG'}), many[0],
+                               dict(many[1], bogus=1)]}, 'Channel 3: Unknown channel field: bogus.')):
+            with self.subTest(body=body):
+                self.assertEqual(self.call('POST', '/templates/add_channels', dict(body, id=self.tid)),
+                                 (400, {'error': sentence}))
+        with mock.patch.object(dm32, 'free_zones', return_value=0):
+            self.assertEqual(self.call('POST', '/templates/add_channels', {'id': self.tid, 'channels': many[:1],
+                                                                           'zone': 'Z'}),
+                             (400, {'error': 'There is no room for another zone in this DM-32UV template.'}))
+        self.assertEqual(self.pages(), before)
+
+    def test_write_phase7_template(self):
+        self.call('POST', '/templates/talk_group', {'id': self.tid, 'name': 'TEST TG', 'number': 3100})
+        self.call('POST', '/templates/radio_id', {'id': self.tid, 'index': 1, 'dmr_id': 1234567, 'name': 'TEST'})
+        self.call('POST', '/templates/add_channels', {'id': self.tid, 'channels': [
+            {'name': 'DMR TEST', 'rx_mhz': '441.000', 'tx_mhz': '446.000', 'mode': 'Digital', 'talk_group': 4}]})
+        final = self.call('GET', '/templates/get?id=' + self.tid)[1]
+        self.call('POST', '/templates/write', {'id': self.tid})
+        job = self.wait_job()
+        # The channel count (12), channel 87 (13), the contact index (0B), TX contacts (42), talk groups (44) and
+        # radio IDs (67); never the settings page 04.
+        self.assertEqual((job['state'], job['written']), ('done', 6))
+        sent = sorted(data[-1] for data in self.service.sim_dm32.writes if data[:1] == b'\x57')
+        self.assertEqual(sent, [0x0B, 0x12, 0x13, 0x42, 0x44, 0x67])
+        after = self.call('GET', '/backups/dm32?id=' + job['after_backup_id'])[1]
+        for key in ('channels', 'zones', 'talk_groups', 'radio_ids'):
+            self.assertEqual(after[key], strip_warnings(final[key]) if key == 'channels' else final[key])
 
 
 if __name__ == '__main__':

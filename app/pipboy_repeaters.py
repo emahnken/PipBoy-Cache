@@ -178,6 +178,28 @@ CHIRP_NAME_RE = re.compile(r"[^A-Z0-9 ./-]")
 CHIRP_NEAR_HZ = 50000000
 MAX_CHIRP_ITEMS = 500
 
+# Repeaters to the handheld radios (phase 5). Only channel fields are built here; the handheld service writes them.
+HANDHELD_RADIOS = {
+    "uv82": {"label": "Baofeng UV-82", "name_length": 7, "ranges": ((136.0, 174.0), (400.0, 520.0)),
+             "modes": ("FM", "NFM")},
+    "dm32": {"label": "Baofeng DM-32UV", "name_length": 15, "ranges": ((136.0, 174.0), (400.0, 480.0)),
+             "modes": ("FM", "NFM", "DMR")},
+}
+# Copied as literals: the repeater service does not import the handheld service.
+HANDHELD_TONES = (67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9,
+                  114.8, 118.8, 123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9,
+                  171.3, 173.8, 177.3, 179.9, 183.5, 186.2, 189.9, 192.8, 196.6, 199.5, 203.5, 206.5, 210.7, 218.1,
+                  225.7, 229.1, 233.6, 241.8, 250.3, 254.1)
+HANDHELD_DCS = (23, 25, 26, 31, 32, 36, 43, 47, 51, 53, 54, 65, 71, 72, 73, 74, 114, 115, 116, 122, 125, 131, 132, 134,
+                143, 145, 152, 155, 156, 162, 165, 172, 174, 205, 212, 223, 225, 226, 243, 244, 245, 246, 251, 252, 255,
+                261, 263, 265, 266, 271, 274, 306, 311, 315, 325, 331, 332, 343, 346, 351, 356, 364, 365, 371, 411, 412,
+                413, 423, 431, 432, 445, 446, 452, 454, 455, 462, 464, 465, 466, 503, 506, 516, 523, 526, 532, 546, 565,
+                606, 612, 624, 627, 631, 632, 645, 654, 662, 664, 703, 712, 723, 731, 732, 734, 743, 754)
+HANDHELD_ENTRY_FIELDS = CHIRP_ENTRY_FIELDS + ("color_code",)
+HANDHELD_NAME_RE = re.compile(r"[^\x20-\x7e]")
+MAX_DMR_TALKGROUPS = 16
+TALK_GROUP_NAME = 16
+
 
 class ApiError(Exception):
     def __init__(self, status, message):
@@ -771,6 +793,121 @@ def chirp_csv(rows):
     writer.writerow(CHIRP_COLUMNS)
     writer.writerows(rows)
     return out.getvalue()
+
+
+# Repeaters to the handheld radios (phase 5): pure functions that turn one repeater into channel fields or a skip reason
+
+
+def handheld_fold(text, radio_id):
+    """A name folded to ASCII: uppercase A-Z 0-9 - . / and space for uv82, printable ASCII for dm32; spaces collapsed."""
+    text = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    if radio_id == "uv82":
+        text = CHIRP_NAME_RE.sub("", text.upper())
+    else:
+        text = HANDHELD_NAME_RE.sub("", text)
+    return " ".join(text.split())
+
+
+def handheld_name(entry, radio_id, suffix=""):
+    text = entry.get("callsign") or entry.get("location") or "%.3f" % entry["output_mhz"]
+    length = HANDHELD_RADIOS[radio_id]["name_length"] - len(suffix)
+    return handheld_fold(text, radio_id)[:length].strip() + suffix
+
+
+def handheld_tone_ok(tone):
+    if tone is None:
+        return True
+    if tone.startswith("D"):
+        return int(tone[1:4]) in HANDHELD_DCS
+    return any(abs(float(tone) - known) < 0.05 for known in HANDHELD_TONES)
+
+
+def handheld_check(entry, radio_id, receive_only):
+    """The reason this repeater cannot be added to the radio, or None (rules 1-5 and the DMR rules, in order)."""
+    radio = HANDHELD_RADIOS[radio_id]
+    mode, output = entry["mode"], hz(entry["output_mhz"])
+    tx = None if entry.get("input_mhz") is None else hz(entry["input_mhz"])
+    if mode not in radio["modes"]:
+        return "The %s cannot use %s." % (radio["label"], mode)
+    if not in_ranges(output, radio["ranges"]):
+        return "The %s cannot receive %.3f MHz." % (radio["label"], entry["output_mhz"])
+    # A DMR channel with transmit always sends on the input; an analog one only when it differs from the output.
+    uses_input = not receive_only and tx is not None and (mode == "DMR" or tx != output)
+    for mhz in (entry["output_mhz"], entry["input_mhz"]) if uses_input else (entry["output_mhz"],):
+        if hz(mhz) % 2500 and hz(mhz) % 6250:
+            return "%.4f MHz is not on a 2.5 or 6.25 kHz step." % mhz
+    if mode != "DMR":
+        for tone in (entry.get("tone_down"),) if receive_only else (entry.get("tone_up"), entry.get("tone_down")):
+            if not handheld_tone_ok(tone):
+                return "The tone %s cannot be used on the %s." % (tone, radio["label"])
+    if not receive_only and tx is not None and tx != output and not in_ranges(tx, radio["ranges"]):
+        return "The %s cannot transmit on %.3f MHz. Add it as receive only." % (radio["label"], entry["input_mhz"])
+    if mode == "DMR":
+        if entry.get("color_code") is None:
+            return "The color code of this DMR repeater is not known."
+        if not receive_only and tx is None:
+            return "This DMR repeater has no input frequency. Add it as receive only."
+        if not receive_only and not entry_talkgroups(entry):
+            return ("No talk groups are listed for this DMR repeater, so there is nothing to call. "
+                    "Add it as receive only.")
+    return None
+
+
+def entry_talkgroups(entry):
+    return clean_talkgroups(entry.get("talkgroups")) or []
+
+
+def uv82_channel(entry, receive_only):
+    """encode_channel fields for an analog repeater that passed handheld_check."""
+    ranges = HANDHELD_RADIOS["uv82"]["ranges"]
+    output = hz(entry["output_mhz"])
+    tx = None if entry.get("input_mhz") is None else hz(entry["input_mhz"])
+    channel = {"name": handheld_name(entry, "uv82"), "rx_mhz": mhz_text(output), "duplex": "", "offset_mhz": "0",
+               "tx_mhz": None}
+    if receive_only:
+        channel["duplex"] = "off"
+    elif tx is None or tx == output:
+        pass
+    elif abs(tx - output) <= CHIRP_NEAR_HZ and range_index(tx, ranges) == range_index(output, ranges):
+        channel.update(duplex="+" if tx > output else "-", offset_mhz=mhz_text(abs(tx - output)))
+    else:
+        channel.update(duplex="split", tx_mhz=mhz_text(tx))
+    up = entry.get("tone_down") if receive_only else entry.get("tone_up")
+    tone, rtone, ctone, dtcs, polarity, rx_dtcs, cross = tone_cells(up, entry.get("tone_down"))
+    channel.update(tone_mode=tone, rtone=float(rtone), ctone=float(ctone), dtcs=int(dtcs), rx_dtcs=int(rx_dtcs),
+                   dtcs_polarity=polarity, cross_mode=cross, power="High", mode=entry["mode"], scan=True, bcl=False)
+    return channel
+
+
+def dm32_analog_channel(entry, receive_only):
+    """check_fields fields for an analog repeater that passed handheld_check."""
+    tx = entry.get("input_mhz")
+    send = not receive_only and tx is not None and hz(tx) != hz(entry["output_mhz"])
+    return {"name": handheld_name(entry, "dm32"), "rx_mhz": "%.5f" % entry["output_mhz"],
+            "tx_mhz": "%.5f" % tx if send else None, "receive_only": receive_only, "scan": False, "power": "High",
+            "bandwidth": "25 kHz" if entry["mode"] == "FM" else "12.5 kHz", "rx_tone": entry.get("tone_down") or "",
+            "tx_tone": "" if receive_only else entry.get("tone_up") or "", "mode": "Analog"}
+
+
+def dm32_dmr_channels(entry, receive_only, names):
+    """check_fields fields for a DMR repeater that passed handheld_check; names maps talk group numbers to names."""
+    talkgroups = entry_talkgroups(entry)
+
+    def channel(suffix, tx_mhz, slot, talk_group):
+        return {"name": handheld_name(entry, "dm32", suffix), "mode": "Digital",
+                "rx_mhz": "%.5f" % entry["output_mhz"], "tx_mhz": tx_mhz, "receive_only": receive_only,
+                "scan": False, "power": "High", "bandwidth": "12.5 kHz", "rx_tone": "", "tx_tone": "",
+                "color_code": entry["color_code"], "time_slot": slot, "talk_group": talk_group, "radio_id": 1}
+
+    if receive_only:
+        slots = sorted({item["slot"] for item in talkgroups if item["slot"]}) or [1, 2]
+        return [channel(" TS%d" % slot, None, slot, None) for slot in slots]
+    channels = []
+    for item in talkgroups[:MAX_DMR_TALKGROUPS]:
+        name = handheld_fold(names.get(item["tg"]) or "", "dm32")[:TALK_GROUP_NAME].strip() or "TG %d" % item["tg"]
+        channels.append(channel(" %d" % item["tg"], "%.5f" % entry["input_mhz"], item["slot"] or 1,
+                                {"number": item["tg"], "name": name, "call_type": "Group Call"}))
+    return channels
 
 
 # Online source parsers (pure functions; the fetcher downloads, these read)
@@ -1496,6 +1633,77 @@ class RepeaterStore:
         return {"text": chirp_csv(rows), "count": count, "first": start if count else None,
                 "last": start + count - 1 if count else None, "radio": radio_id, "skipped": skipped}
 
+    def handheld(self, body):
+        """Channel fields for a handheld radio template from checked repeaters (ids) or RepeaterBook results
+        (entries, never stored or logged). Never talks to the handheld service or a radio."""
+        radio_id = body.get("radio")
+        if not isinstance(radio_id, str) or radio_id not in HANDHELD_RADIOS:
+            raise ApiError(400, "Choose a radio: uv82 or dm32.")
+        radio = HANDHELD_RADIOS[radio_id]
+        receive_only = body.get("receive_only")
+        if receive_only is None:
+            receive_only = True
+        elif not isinstance(receive_only, bool):
+            raise ApiError(400, "receive_only must be true or false.")
+        ids, entries = body.get("ids"), body.get("entries")
+        if ids is not None and entries is not None:
+            raise ApiError(400, "Send either ids or entries, not both.")
+        credit = body.get("credit")
+        if credit is None:
+            credit = ""
+        if not isinstance(credit, str) or len(credit.strip()) > 120 or CONTROL_RE.search(credit):
+            raise ApiError(400, "The credit line can be at most 120 characters with no control characters.")
+        # (skip name, repeater or None, the reason it was not read) in the request's order
+        chosen, names = [], {}
+        if entries is not None:
+            if not isinstance(entries, list) or not 1 <= len(entries) <= MAX_CHIRP_ITEMS:
+                raise ApiError(400, "Choose from 1 to %d repeaters." % MAX_CHIRP_ITEMS)
+            if not all(isinstance(item, dict) for item in entries):
+                raise ApiError(400, "Each entry must be an object.")
+            for index, item in enumerate(entries):
+                try:
+                    entry = validate_repeater({key: item[key] for key in HANDHELD_ENTRY_FIELDS if key in item})
+                except ApiError as exc:
+                    chosen.append(({"index": index}, None, exc.message))
+                    continue
+                entry["talkgroups"] = None
+                chosen.append(({"index": index}, entry, None))
+        else:
+            if not isinstance(ids, list) or not 1 <= len(ids) <= MAX_CHIRP_ITEMS:
+                raise ApiError(400, "Choose from 1 to %d repeaters." % MAX_CHIRP_ITEMS)
+            ids = [positive_id(value, "Each id") for value in ids]
+            with self.lock:
+                by_id = {}
+                for entry in self.merged():
+                    for member in entry["ids"]:
+                        by_id[member] = entry
+                done = set()
+                for repeater_id in ids:
+                    entry = by_id.get(repeater_id)
+                    if entry is None:
+                        chosen.append(({"id": repeater_id}, None, "That repeater does not exist."))
+                    elif entry["id"] not in done:
+                        done.add(entry["id"])
+                        chosen.append(({"id": repeater_id}, entry, None))
+                numbers = sorted({item["tg"] for _, entry, _ in chosen if entry for item in entry_talkgroups(entry)})
+                for start in range(0, len(numbers), 500):
+                    part = numbers[start:start + 500]
+                    names.update((row["id"], row["name"]) for row in self.db.execute(
+                        "SELECT id, name FROM talkgroups WHERE id IN (%s)" % ", ".join("?" * len(part)), part))
+        channels, skipped = [], []
+        for name, entry, reason in chosen:
+            reason = reason or handheld_check(entry, radio_id, receive_only)
+            if reason:
+                skipped.append(dict(name, reason=reason))
+            elif entry["mode"] == "DMR":
+                channels.extend(dm32_dmr_channels(entry, receive_only, names))
+            elif radio_id == "uv82":
+                channels.append(uv82_channel(entry, receive_only))
+            else:
+                channels.append(dm32_analog_channel(entry, receive_only))
+        return {"radio": radio_id, "label": radio["label"], "channels": channels, "count": len(channels),
+                "skipped": skipped}
+
     # Online sources
 
     def _area(self):
@@ -1641,7 +1849,7 @@ class RepeaterStore:
 
 GET_ROUTES = {"/status", "/lists", "/repeaters", "/repeaters/map", "/sources", "/talkgroups", "/chirp/radios"}
 POST_ROUTES = {"/import/preview", "/import", "/lists/delete", "/repeaters/save", "/repeaters/delete", "/freqman",
-               "/sources/save", "/sources/update", "/chirp"}
+               "/sources/save", "/sources/update", "/chirp", "/handheld"}
 
 
 class RepeatersHandler(BaseHTTPRequestHandler):
@@ -1734,6 +1942,8 @@ class RepeatersHandler(BaseHTTPRequestHandler):
             return store.request_update(body)
         if path == "/chirp":
             return store.chirp(body)
+        if path == "/handheld":
+            return store.handheld(body)
         return store.freqman(body)
 
     def _send(self, status, payload):

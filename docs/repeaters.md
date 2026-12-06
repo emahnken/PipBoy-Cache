@@ -787,8 +787,144 @@ not change.
 - The radio list is the only extra request when the view is shown. Nothing is
   written to `localStorage`.
 
+## Repeaters to the handheld radios (phase 5)
+
+The admin checks repeaters (in the main table, or in RepeaterBook results) and
+adds them to a radio template on the Handheld tab, which then writes the
+template to the radio (see [handheld.md](handheld.md) "Phase 7"). The repeater
+service only turns repeaters into channel fields; it never talks to the radio
+or the handheld service. Channels are **receive only by default**.
+
+### Radios (`HANDHELD_RADIOS` in `pipboy_repeaters.py`)
+
+| id | label | name length | receive and transmit (MHz, inclusive) | modes |
+|---|---|---|---|---|
+| `uv82` | `Baofeng UV-82` | 7 | 136-174 and 400-520 | FM, NFM |
+| `dm32` | `Baofeng DM-32UV` | 15 | 136-174 and 400-480 | FM, NFM, DMR |
+
+`HANDHELD_TONES` are the 50 CTCSS tones of the handheld (`67.0` ... `254.1`,
+as in handheld.md) and `HANDHELD_DCS` its 105 DCS codes (copied as literals;
+the repeater service does not import the handheld service).
+
+### `POST /handheld`
+
+`{"radio", "receive_only", "ids" | "entries", "credit"}`, validated like `POST
+/chirp` (`radio` one of the ids above, else 400 "Choose a radio: uv82 or
+dm32."; `receive_only` optional boolean, default `true`; exactly one of `ids`
+(1-500, merged repeaters once, unknown id skipped with "That repeater does not
+exist.") or `entries` (1-500 objects; read only `output_mhz`, `input_mhz`,
+`tone_up`, `tone_down`, `mode`, `callsign`, `location` and `color_code`,
+validated with `validate_repeater`; an invalid entry is skipped with its
+sentence; nothing is stored or logged); `credit` optional, at most 120
+characters, unused).
+
+Reply: `{"radio", "label", "channels": [...], "count", "skipped": [{"id" or
+"index", "reason"}]}`. `count` is the number of channels. Channel objects hold
+exactly the keys listed below (the handheld service refuses any other key).
+Each repeater, in the request's order:
+
+1. A mode the radio lacks: skipped, "The <label> cannot use <mode>."
+2. The output outside the radio's range: skipped, "The <label> cannot receive
+   <output> MHz." (`%.3f`).
+3. A frequency that is not a multiple of 2,500 Hz or 6,250 Hz (Hz =
+   `round(MHz * 1,000,000)`): skipped, "<MHz> MHz is not on a 2.5 or 6.25 kHz
+   step." (`%.4f`). Checked for the output, and for the input whenever the
+   input is used.
+4. A tone that is not in `HANDHELD_TONES` (within 0.05) or `HANDHELD_DCS`,
+   when that tone is used: skipped, "The tone <tone> cannot be used on the
+   <label>."
+5. When not receive only and the repeater has an input frequency different
+   from its output, the input outside the radio's range: skipped, "The <label>
+   cannot transmit on <input> MHz. Add it as receive only." (`%.3f`).
+
+**Name.** The call sign, else the location, else the output as `%.3f`, folded
+to ASCII (NFKD). For `uv82`: uppercased, every character outside `A-Z 0-9 -
+. /` and space removed. For `dm32`: every character outside `0x20`-`0x7E`
+removed. Then runs of spaces become one, trimmed, cut to the name length and
+trimmed again. `dm32` names with a suffix (below) cut the name first so the
+whole fits in 15 characters.
+
+**UV-82 channel** (`encode_channel` fields): `name`, `rx_mhz` (output, `%.6f`),
+`duplex`, `offset_mhz`, `tx_mhz`, `tone_mode`, `rtone`, `ctone`, `dtcs`,
+`rx_dtcs`, `dtcs_polarity`, `cross_mode`, `power` `"High"`, `mode` (`FM` or
+`NFM`), `scan` `true`, `bcl` `false`.
+
+- Duplex: receive only `off` (`offset_mhz` `"0"`, `tx_mhz` null). No input, or
+  input equal to output: `""` and `"0"`. Input within 50 MHz of the output and
+  in the same range: `+` or `-`, `offset_mhz` the difference as `%.6f`.
+  Otherwise `split`, `tx_mhz` the input as `%.6f` (`offset_mhz` `"0"`).
+- Tones: the same cases as the CHIRP export (receive only uses only
+  `tone_down`), written as fields: CHIRP's `Tone` column is `tone_mode`,
+  rToneFreq `rtone`, cToneFreq `ctone` (numbers), DtcsCode `dtcs`, RxDtcsCode
+  `rx_dtcs` (integers), DtcsPolarity `dtcs_polarity` (`N`/`R`, `I` becomes
+  `R`), CrossMode `cross_mode`. Unused fields keep `88.5`, `88.5`, `23`, `23`,
+  `"NN"`, `"Tone->Tone"`. For `TSQL` both `rtone` and `ctone` are the tone.
+
+**DM-32UV analog channel** (`check_fields` fields): `name`, `rx_mhz` (output,
+`%.5f`), `tx_mhz` (null when receive only or when there is no input or it
+equals the output; else the input, `%.5f`), `receive_only`, `scan` `false`,
+`power` `"High"`, `bandwidth` (`25 kHz` for FM, `12.5 kHz` for NFM),
+`rx_tone` (`tone_down` or `""`), `tx_tone` (`""` when receive only, else
+`tone_up` or `""`), `mode` `"Analog"`. Tones are written as `%.1f` or `D023N`.
+
+**DM-32UV DMR channels** (mode DMR). No `color_code`: skipped, "The color code
+of this DMR repeater is not known." Every channel has `name`, `mode`
+`"Digital"`, `rx_mhz` (`%.5f`), `tx_mhz`, `receive_only`, `scan` `false`,
+`power` `"High"`, `bandwidth` `"12.5 kHz"`, `rx_tone` `""`, `tx_tone` `""`,
+`color_code`, `time_slot`, `talk_group`, `radio_id` `1`.
+
+- **Receive only:** one channel per time slot: the distinct `slot` values of
+  the repeater's `talkgroups` (ascending), or 1 and 2 when none is known.
+  Name `<name> TS<slot>`; `tx_mhz` null; `receive_only` `true`; `talk_group`
+  null.
+- **Transmit:** no input: skipped, "This DMR repeater has no input frequency.
+  Add it as receive only." No talkgroups (always so for `entries`): skipped,
+  "No talk groups are listed for this DMR repeater, so there is nothing to call.
+  Add it as receive only." Otherwise one channel for each of the first 16
+  talkgroups in list order: name `<name> <tg>`; `tx_mhz` the input (`%.5f`);
+  `receive_only` `false`; `time_slot` the talkgroup's slot or 1; `talk_group`
+  `{"number": tg, "name", "call_type": "Group Call"}` where `name` is the
+  talkgroup's name from the `talkgroups` table (folded and cut like a `dm32`
+  name, to 16 characters) or `TG <tg>` when it has none.
+
+`handheld` is added to `POST_ROUTES` and the portal's `REPEATERS_PATH` (matched
+exactly, admin only). `RISKY_POST_PATHS` does not change.
+
+### Settings → Comms → Repeaters (phase 5)
+
+- New card **"Put on a radio"** after "Export for CHIRP":
+  - Intro: "Add the checked repeaters to a radio template on the Handheld tab.
+    Then open the template there and write it to the radio."
+  - A **Template** select filled from `GET /api/handheld/templates` when the
+    view is shown: one option per template, "<name> (<label>)". With none: the
+    line "Make a template on the Handheld tab first (from a backup of your
+    radio)." and the button disabled. When the handheld service does not
+    answer: "The Handheld service is not available." and the button disabled.
+  - A **Zone name** text box (`maxlength` 10, default `Repeaters`), shown only
+    when the chosen template's `radio` is `dm32`.
+  - A **"Receive only (recommended until you are licensed)"** check box,
+    checked by default. When it is not checked, the card shows the handheld
+    `TX_NOTE` (exact text, handheld.md Phase 7) under it.
+  - For a `dm32` template, the hint: "DMR repeaters become one receive-only
+    channel per time slot, or, with transmit, one channel per listed talk
+    group (up to 16)."
+  - An **"Add to template"** button, disabled while it runs. It sends the
+    checked repeaters' ids to `POST /api/repeaters/handheld` (`radio` = the
+    template's `radio`). With `count` 0 it says "None of the checked repeaters
+    can be added to this radio." plus the skipped reasons. Otherwise it posts
+    `{"id", "channels", "zone"}` (`zone` only for `dm32`: the trimmed zone
+    name, or null when empty) to `POST /api/handheld/templates/add_channels`
+    and says "Added <n> channels to <template name>." ("1 channel"), then for
+    `dm32` "In the zone <names joined by ', '>." when zones were made, then the
+    skipped reasons the same way as the PortaPack save, then "Open the Handheld
+    tab to write the template to the radio." An error answer shows its
+    sentence.
+- In the **RepeaterBook** results: the same controls with their own ids and an
+  "Add to template" button, sending `entries` (the seven CHIRP fields plus
+  `color_code`) with `credit: "Data courtesy of RepeaterBook.com"`.
+- The template list is the only extra request when the view is shown. Nothing
+  is written to `localStorage`.
+
 ## Not built yet
 
-DM-32 export (needs a CSV exported from the owner's DM-32 programming
-software), and writing channels to radios straight from the Pi (phase 5b).
-Reading a UV-82 from the Pi (phase 5a) is in [handheld.md](handheld.md).
+Writing contacts lists from RadioID.net to the DM-32UV.

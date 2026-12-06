@@ -29,6 +29,14 @@
   const RB_STATUS = { "on-air": "On air", "off-air": "Off air", unknown: "Unknown" };
   const CHIRP_RECEIVE_HINT = "The radio will not transmit on these channels. Transmitting needs a license for that service and a radio certified for it.";
   const CHIRP_REQUEST = { timeout: 60000 };
+  const RECEIVE_LABEL = "Receive only (recommended until you are licensed)";
+  // The handheld TX_NOTE (docs/handheld.md, Phase 7), shown wherever transmit can be turned on.
+  const TX_NOTE = "Transmitting needs a license for that frequency: an amateur radio license (Technician or higher) for ham repeaters, and on DMR your own DMR ID from RadioID.net. These Baofeng radios are not certified for FRS, GMRS, MURS or business channels. This is a guide, not legal advice; you are responsible for how you transmit. Receiving is always allowed.";
+  const DMR_HINT = "DMR repeaters become one receive-only channel per time slot, or, with transmit, one channel per listed talk group (up to 16).";
+  const NO_TEMPLATES = "Make a template on the Handheld tab first (from a backup of your radio).";
+  const HANDHELD_DOWN = "The Handheld service is not available.";
+  const HANDHELD_REQUEST = { service: HANDHELD_DOWN, timeout: 60000 };
+  const DEFAULT_ZONE = "Repeaters";
   const STYLE = `
     #comms-repeaters-root [hidden] { display: none !important; }
     #comms-repeaters-root h3 { margin: 16px 0 4px; }
@@ -105,6 +113,9 @@
   let rbResults = [];
   let chirpRadios = [];
   let chirpSeq = 0;
+  let handheldTemplates = [];
+  let templatesState = "loading";
+  let templatesSeq = 0;
 
   function make(tag, props, children) {
     const node = document.createElement(tag);
@@ -256,12 +267,38 @@
       rbChirpReceive: make("input", { id: id("rb-chirp-receive"), type: "checkbox", checked: true, "aria-describedby": id("rb-chirp-receive-hint") }),
       rbChirpButton: make("button", { className: "button", type: "button", text: "Download CHIRP file" })
     };
+    // One "Add to template" control set: the Template select, Zone name (DM-32UV only), Receive only and TX_NOTE.
+    const putParts = (prefix, buttonType, status) => {
+      const parts = {
+        template: make("select", { id: id(prefix + "template") }),
+        zone: make("input", { id: id(prefix + "zone"), type: "text", maxlength: "10", autocomplete: "off", spellcheck: "false", value: DEFAULT_ZONE }),
+        receive: make("input", { id: id(prefix + "receive"), type: "checkbox", checked: true }),
+        txNote: make("p", { id: id(prefix + "tx-note"), className: "rp-notice", text: TX_NOTE, hidden: true }),
+        hint: make("p", { className: "muted", text: DMR_HINT, hidden: true }),
+        empty: make("p", { hidden: true }),
+        button: make("button", { className: "button", type: buttonType, text: "Add to template", disabled: true }),
+        status: status || make("p", { className: "status", role: "status" }),
+        busy: false
+      };
+      parts.templateBox = make("div", {}, field(id(prefix + "template"), "Template", parts.template));
+      parts.zoneBox = make("div", { hidden: true }, field(id(prefix + "zone"), "Zone name", parts.zone));
+      parts.nodes = [
+        parts.empty,
+        make("div", { className: "rp-grid" }, [parts.templateBox, parts.zoneBox]),
+        make("label", { className: "rp-check", for: id(prefix + "receive") }, [parts.receive, make("span", { text: RECEIVE_LABEL })]),
+        parts.txNote,
+        parts.hint
+      ];
+      return parts;
+    };
+    ui.put = putParts("put-", "submit");
+    ui.rbPut = putParts("rb-put-", "button", ui.rbSaveStatus);
     const chirpFields = (prefix, radio, start, receive) => [
       make("div", { className: "rp-grid" }, [
         make("div", {}, field(id(prefix + "radio"), "Radio", radio)),
         make("div", {}, field(id(prefix + "start"), "First memory location", start))
       ]),
-      make("label", { className: "rp-check", for: id(prefix + "receive") }, [receive, make("span", { text: "Receive only (recommended until you are licensed)" })]),
+      make("label", { className: "rp-check", for: id(prefix + "receive") }, [receive, make("span", { text: RECEIVE_LABEL })]),
       make("p", { id: id(prefix + "receive-hint"), className: "muted", text: CHIRP_RECEIVE_HINT })
     ];
     ui.chirp = { radio: ui.chirpRadio, start: ui.chirpStart, receive: ui.chirpReceive, button: ui.chirpButton, status: ui.chirpStatus };
@@ -350,7 +387,8 @@
       ui.rbPicked,
       ...field(id("rb-list-name"), "List name on the PortaPack (1-32 letters, digits, _ or -)", ui.rbListName),
       ...chirpFields("rb-chirp-", ui.rbChirpRadio, ui.rbChirpStart, ui.rbChirpReceive),
-      make("div", { className: "actions" }, [ui.rbSaveList, ui.rbChirpButton, ui.rbAnalog]),
+      ...ui.rbPut.nodes,
+      make("div", { className: "actions" }, [ui.rbSaveList, ui.rbChirpButton, ui.rbPut.button, ui.rbAnalog]),
       ui.rbSaveStatus
     ]);
     ui.rbResultsBox.append(
@@ -376,6 +414,11 @@
       ...chirpFields("chirp-", ui.chirpRadio, ui.chirpStart, ui.chirpReceive),
       make("div", { className: "actions" }, [ui.chirpButton]),
       ui.chirpStatus
+    ]);
+    ui.putForm = make("form", { className: "rp-form" }, [
+      ...ui.put.nodes,
+      make("div", { className: "actions" }, [ui.put.button]),
+      ui.put.status
     ]);
     ui.sections = [
       make("section", { className: "card" }, [
@@ -437,6 +480,11 @@
         make("h2", { text: "Export for CHIRP" }),
         make("p", { className: "muted", text: "Check repeaters in the table above, then download a CHIRP file. In CHIRP, read your radio (Radio → Download from radio), then use File → Import to add this file, and write it back to the radio." }),
         ui.chirpForm
+      ]),
+      make("section", { className: "card" }, [
+        make("h2", { text: "Put on a radio" }),
+        make("p", { className: "muted", text: "Add the checked repeaters to a radio template on the Handheld tab. Then open the template there and write it to the radio." }),
+        ui.putForm
       ])
     ];
     root.replaceChildren(
@@ -516,6 +564,18 @@
       event.preventDefault();
       exportRbChirp();
     });
+    for (const parts of [ui.put, ui.rbPut]) {
+      parts.template.addEventListener("change", () => applyTemplate(parts));
+      parts.receive.addEventListener("change", () => { parts.txNote.hidden = parts.receive.checked; });
+    }
+    ui.putForm.addEventListener("submit", addToTemplate);
+    ui.rbPut.button.addEventListener("click", addRbToTemplate);
+    // Enter in the zone name adds to the template instead of saving to the PortaPack.
+    ui.rbPut.zone.addEventListener("keydown", event => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      addRbToTemplate();
+    });
     updateSelected();
   }
   function externalLink(href, text) {
@@ -567,7 +627,7 @@
       await loadStatus();
       hideNotice();
       setPageError("");
-      await Promise.all([loadLists(), loadRepeaters(), loadSources(), loadRepeaterBook(), loadChirpRadios()]);
+      await Promise.all([loadLists(), loadRepeaters(), loadSources(), loadRepeaterBook(), loadChirpRadios(), loadTemplates()]);
     } catch (error) {
       if (!error.access) setPageError(error.message);
     }
@@ -1670,6 +1730,106 @@
       credit: "Data courtesy of RepeaterBook.com"
     };
     downloadChirp(ui.rbChirp, chosen.length, body, item => {
+      const entry = chosen[Number(item.index)];
+      return entry ? entryName(entry) : "Result " + (Number(item.index) + 1);
+    });
+  }
+
+  // Put on a radio (the repeaters service makes the channels; the handheld service adds them to a template)
+
+  async function loadTemplates() {
+    const sequence = ++templatesSeq;
+    try {
+      const data = await request("/api/handheld/templates", undefined, HANDHELD_REQUEST);
+      if (sequence !== templatesSeq) return;
+      handheldTemplates = (Array.isArray(data.templates) ? data.templates : []).filter(template => template && known(template.id));
+      templatesState = "ready";
+    } catch (error) {
+      if (sequence !== templatesSeq || error.access) return;
+      handheldTemplates = [];
+      templatesState = "down";
+    }
+    for (const parts of [ui.put, ui.rbPut]) {
+      const previous = parts.template.value;
+      parts.template.replaceChildren(...handheldTemplates.map(template =>
+        option(String(template.id), (template.name || "Untitled") + " (" + (template.label || template.radio || "") + ")")));
+      if (handheldTemplates.some(template => String(template.id) === previous)) parts.template.value = previous;
+      applyTemplate(parts);
+    }
+  }
+  function chosenTemplate(parts) {
+    return handheldTemplates.find(template => String(template.id) === parts.template.value) || null;
+  }
+  function applyTemplate(parts) {
+    const template = chosenTemplate(parts);
+    const message = templatesState === "down" ? HANDHELD_DOWN : templatesState === "ready" && !handheldTemplates.length ? NO_TEMPLATES : "";
+    parts.empty.textContent = message;
+    parts.empty.hidden = !message;
+    parts.templateBox.hidden = !handheldTemplates.length;
+    parts.zoneBox.hidden = parts.hint.hidden = template?.radio !== "dm32";
+    parts.txNote.hidden = parts.receive.checked;
+    parts.button.disabled = parts.busy || !template;
+  }
+  // Turns repeaters into channels, then adds them to the chosen template. body holds ids or entries; nameOf names a skipped item.
+  async function putOnRadio(parts, count, body, nameOf) {
+    if (parts.busy) return;
+    const template = chosenTemplate(parts);
+    if (!template) {
+      parts.status.textContent = templatesState === "down" ? HANDHELD_DOWN : NO_TEMPLATES;
+      return;
+    }
+    if (!count) {
+      parts.status.textContent = "Check at least one repeater in the table first.";
+      return;
+    }
+    if (count > MAX_FREQMAN_IDS) {
+      parts.status.textContent = "Check at most " + MAX_FREQMAN_IDS + " repeaters at once.";
+      return;
+    }
+    const dm32 = template.radio === "dm32";
+    const name = template.name || "Untitled";
+    parts.busy = true;
+    applyTemplate(parts);
+    parts.status.textContent = "Preparing the channels…";
+    try {
+      const made = await request("/api/repeaters/handheld", { radio: String(template.radio), receive_only: parts.receive.checked, ...body }, CHIRP_REQUEST);
+      const channels = Array.isArray(made.channels) ? made.channels : [];
+      const skippedText = skippedSentence(Array.isArray(made.skipped) ? made.skipped : [], nameOf);
+      if (!(Number(made.count) || 0) || !channels.length) {
+        parts.status.textContent = "None of the checked repeaters can be added to this radio." + skippedText;
+        return;
+      }
+      parts.status.textContent = "Adding the channels to " + name + "…";
+      const post = { id: template.id, channels };
+      if (dm32) post.zone = parts.zone.value.trim() || null;
+      const data = await request("/api/handheld/templates/add_channels", post, HANDHELD_REQUEST);
+      const added = Number(data.added?.count) || channels.length;
+      const zones = dm32 && Array.isArray(data.added?.zones) ? data.added.zones.filter(Boolean) : [];
+      parts.status.textContent = "Added " + (added === 1 ? "1 channel to " : added.toLocaleString("en-US") + " channels to ") + name + "." +
+        (zones.length ? " In the zone " + zones.join(", ") + "." : "") + skippedText +
+        " Open the Handheld tab to write the template to the radio.";
+    } catch (error) {
+      if (!error.access) parts.status.textContent = error.message || "The channels could not be added.";
+    } finally {
+      parts.busy = false;
+      applyTemplate(parts);
+    }
+  }
+  function addToTemplate(event) {
+    event.preventDefault();
+    const chosen = [...selected.values()];
+    putOnRadio(ui.put, chosen.length, { ids: chosen.map(entry => entry.id) }, idName(chosen));
+  }
+  function addRbToTemplate() {
+    const chosen = rbPickedEntries();
+    const body = {
+      entries: chosen.map(entry => ({
+        output_mhz: entry.output_mhz, input_mhz: entry.input_mhz ?? null, tone_up: entry.tone_up ?? null, tone_down: entry.tone_down ?? null,
+        mode: entry.mode ?? null, callsign: entry.callsign ?? null, location: entry.location ?? null, color_code: entry.color_code ?? null
+      })),
+      credit: "Data courtesy of RepeaterBook.com"
+    };
+    putOnRadio(ui.rbPut, chosen.length, body, item => {
       const entry = chosen[Number(item.index)];
       return entry ? entryName(entry) : "Result " + (Number(item.index) + 1);
     });
