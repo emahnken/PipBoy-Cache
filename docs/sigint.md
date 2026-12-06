@@ -389,7 +389,11 @@ radios"): plane icons rotated by heading, callsign or ICAO label, color by
 altitude band, dimmed after 60 seconds without an update, gone after 5
 minutes; a "Flight paths" switch for tracks; click for callsign, ICAO, squawk,
 altitude, speed, heading, vertical rate and last seen. Refresh every 5 seconds
-while visible. Settings → Sigint → PortaPack gets an "Aircraft" card: the
+while visible. While the PortaPack is turned off or not connected, or aircraft import
+is off, the "Aircraft" switches are grayed out, the layer is hidden, and a note says
+why. When no aircraft has been heard for 5 minutes, a note asks whether ADS-B is
+running on the PortaPack (a quiet sky looks the same, so the layer stays on).
+Settings → Sigint → PortaPack gets an "Aircraft" card: the
 import switch, import status, aircraft count, "Import now" and a "View on map"
 link.
 

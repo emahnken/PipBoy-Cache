@@ -46,6 +46,8 @@ message log and a browser compose box.
 4. **Map layer** in `web/maps/index.html`: tracked nodes as markers (name, last
    heard, battery, signal), with an optional "Movement history" line for each tracked node. The layer appears
    only when the admin is signed in.
+   While the mesh radio is turned off or not connected, the "Mesh radios" switches
+   are grayed out, the layer is hidden, and a note under them says why.
 5. **Installer** `scripts/install_mesh_service.sh`: installs the package,
    creates the user and data folder, writes the systemd unit.
 
