@@ -42,6 +42,12 @@ MAX_TEXT_BYTES = 200
 MAX_TRACK_POINTS = 5000
 BACKOFF = (5, 10, 30, 60)
 MERGE_INTERVAL = 30
+# Radio check: ask the radio itself for its device information (a local admin request that is
+# never sent over the air) and wait this long for the answer.
+CHECK_TIMEOUT = 15
+# Check automatically when nothing has come from the radio for this long. A dead Wi-Fi link
+# can look connected until something is written to it.
+AUTO_CHECK_INTERVAL = 300
 PRUNE_INTERVAL = 3600
 BROADCAST_NUM = 0xFFFFFFFF
 PORTNUMS = {1: "TEXT_MESSAGE_APP", 3: "POSITION_APP", 4: "NODEINFO_APP", 5: "ROUTING_APP", 67: "TELEMETRY_APP"}
@@ -400,6 +406,11 @@ class SimInterface:
                 next_text = now + 60
             self._stop.wait(self.interval)
 
+    def ping(self, timeout):
+        if self._stop.is_set():
+            raise BrokenPipeError("simulator closed")
+        return self.metadata.firmware_version
+
     def sendText(self, text, destinationId="^all", wantAck=False, channelIndex=0):
         packet_id = next(self.packet_ids)
         if wantAck and destinationId in self.nodesByNum and destinationId != SIM_LOCAL_NUM:
@@ -409,6 +420,25 @@ class SimInterface:
             timer.daemon = True
             timer.start()
         return SimpleNamespace(id=packet_id)
+
+
+def _guard_reads(iface):
+    """Make a closed TCP connection end the library's reader.
+
+    When the radio closes the connection, recv() returns no bytes. The meshtastic 2.6
+    reader treats that like "nothing yet" and loops forever at full CPU, so the
+    connection looks alive and is never reported lost. Raising here ends the reader,
+    which reports the connection lost, and the service reconnects.
+    """
+    read = iface._readBytes
+
+    def guarded(length):
+        data = read(length)
+        if data is not None and len(data) == 0:
+            raise ConnectionResetError("the radio closed the connection")
+        return data
+
+    iface._readBytes = guarded
 
 
 class MeshService:
@@ -429,6 +459,10 @@ class MeshService:
         self.connected = False
         self.last_error = None
         self.last_connect = None
+        self.last_rx = None
+        self.last_check = None
+        self._check_lock = threading.Lock()
+        self._lost_reason = None
         self.local_node = None
         self.firmware_version = None
         self.region = None
@@ -499,6 +533,7 @@ class MeshService:
     # Packets from the radio (real or simulated)
 
     def handle_packet(self, packet):
+        self.last_rx = time.time()
         try:
             self._handle_packet(packet)
         except Exception as exc:
@@ -693,7 +728,8 @@ class MeshService:
                 "local_node": dict(self.local_node) if self.local_node else None,
                 "firmware_version": self.firmware_version, "region": self.region,
                 "channels": [dict(ch) for ch in self.channels], "last_error": self.last_error,
-                "last_connect": self.last_connect,
+                "last_connect": self.last_connect, "last_rx": self.last_rx,
+                "last_check": dict(self.last_check) if self.last_check else None,
             }
         result["node_count"] = self.store.remote_node_count()
         return result
@@ -760,6 +796,75 @@ class MeshService:
         if removed:
             log.info("Pruned %d old positions.", removed)
 
+    # Radio check
+
+    @staticmethod
+    def _probe(iface, timeout):
+        """Ask the radio for its device metadata and wait for the answer; return the firmware version."""
+        if hasattr(iface, "ping"):
+            return iface.ping(timeout)
+        try:
+            from meshtastic.protobuf import admin_pb2
+        except ImportError:
+            from meshtastic import admin_pb2
+        answered = threading.Event()
+        reply = {}
+
+        def on_response(packet):
+            reply["packet"] = packet
+            answered.set()
+
+        request = admin_pb2.AdminMessage()
+        request.get_device_metadata_request = True
+        iface.localNode._sendAdmin(request, wantResponse=True, onResponse=on_response)
+        if not answered.wait(timeout):
+            raise TimeoutError("no answer")
+        decoded = reply["packet"].get("decoded") if isinstance(reply["packet"], dict) else None
+        admin = decoded.get("admin") if isinstance(decoded, dict) else None
+        meta = admin.get("getDeviceMetadataResponse") if isinstance(admin, dict) else None
+        firmware = meta.get("firmwareVersion") if isinstance(meta, dict) else None
+        return firmware if isinstance(firmware, str) and firmware else None
+
+    def check(self, source="manual"):
+        """Verify the radio answers. On no answer, drop the connection so the service reconnects."""
+        with self._check_lock:
+            with self.lock:
+                iface = self.iface if self.connected else None
+                enabled = self.simulate or self.settings["enabled"]
+            started = time.time()
+            if iface is None:
+                ok, firmware = False, None
+                message = ("The mesh radio is turned off in the settings below." if not enabled
+                           else "Not connected to the radio. The service keeps retrying.")
+            else:
+                try:
+                    firmware = self._probe(iface, CHECK_TIMEOUT)
+                    ok, message = True, "The radio answered."
+                except TimeoutError:
+                    ok, firmware = False, None
+                    message = "The radio did not answer within %d seconds." % CHECK_TIMEOUT
+                except Exception as exc:
+                    ok, firmware = False, None
+                    message = "Could not send to the radio (%s)." % type(exc).__name__
+            finished = time.time()
+            result = {"time": finished, "ok": ok, "source": source, "message": message,
+                      "ms": int(round((finished - started) * 1000)) if iface is not None else None}
+            with self.lock:
+                self.last_check = result
+                if ok:
+                    self.last_rx = finished
+                    if firmware:
+                        self.firmware_version = firmware
+                elif iface is not None and iface is self.iface:
+                    self._lost = True
+                    self._lost_reason = message + " Reconnecting."
+                    self._wake.set()
+            if ok:
+                log.info("Radio check (%s): answered in %d ms.", source, result["ms"])
+            else:
+                log.error("Radio check (%s) failed: %s", source, message)
+            return dict(result)
+
     # Radio connection
 
     def _open(self, settings):
@@ -795,6 +900,7 @@ class MeshService:
             iface = meshtastic.tcp_interface.TCPInterface(
                 hostname=settings["host"], portNumber=settings["port"], connectNow=False)
             iface.socket = sock
+            _guard_reads(iface)
             try:
                 iface.connect()
             except BaseException:
@@ -825,6 +931,7 @@ class MeshService:
 
     def _radio_loop(self):
         failures = 0
+        quick_losses = 0
         while not self._stop.is_set():
             with self.lock:
                 settings = dict(self.settings)
@@ -854,12 +961,13 @@ class MeshService:
                     stale = True
                 else:
                     stale = False
-                    self.iface, self.connected, self._lost = iface, True, False
+                    self.iface, self.connected, self._lost, self._lost_reason = iface, True, False, None
                     self.last_error, self.last_connect = None, time.time()
             if stale:
                 self._close_iface(iface)
                 continue
             failures = 0
+            connected_at = time.time()
             log.info("Connected to the radio (%s).", "simulator" if self.simulate else self._target(settings))
             next_merge = time.time() + MERGE_INTERVAL
             while True:
@@ -874,17 +982,28 @@ class MeshService:
                     except Exception as exc:
                         log.error("Reading the node list failed (%s).", type(exc).__name__)
                     next_merge = now + MERGE_INTERVAL
+                with self.lock:
+                    quiet_since = max(self.last_rx or 0, self.last_connect or 0,
+                                      (self.last_check or {}).get("time") or 0)
+                if now - quiet_since >= AUTO_CHECK_INTERVAL:
+                    self.check("auto")
+                    continue
                 self._wake.wait(max(0.1, min(5.0, next_merge - now)))
                 self._wake.clear()
             with self.lock:
                 self.iface, self.connected = None, False
                 if lost:
-                    self.last_error = "The connection to the radio was lost."
+                    self.last_error = self._lost_reason or "The connection to the radio was lost."
+                    self._lost_reason = None
             self._close_iface(iface)
             if lost:
-                log.error("The connection to the radio was lost. Retrying in %d s.", BACKOFF[0])
+                # The radio drops a connection made too soon after the last one, so wait
+                # longer each time a connection dies within a minute.
+                quick_losses = quick_losses + 1 if time.time() - connected_at < 60 else 0
+                delay = BACKOFF[min(quick_losses, len(BACKOFF) - 1)]
+                log.error("The connection to the radio was lost. Retrying in %d s.", delay)
                 failures = 1
-                self._wake.wait(BACKOFF[0])
+                self._wake.wait(delay)
                 self._wake.clear()
             else:
                 log.info("Disconnected from the radio.")
@@ -978,11 +1097,11 @@ class MeshHandler(BaseHTTPRequestHandler):
 
     def _route(self, service, method, path, query):
         node_match = re.fullmatch(r"/nodes/(\d{1,10})", path)
-        known = path in ("/status", "/nodes", "/tracks", "/messages", "/send", "/settings") or node_match
+        known = path in ("/status", "/nodes", "/tracks", "/messages", "/send", "/settings", "/check") or node_match
         if not known:
             raise ApiError(404, "Not found.")
         allowed = {"/status": ("GET",), "/nodes": ("GET",), "/tracks": ("GET",), "/messages": ("GET",),
-                   "/send": ("POST",), "/settings": ("GET", "POST")}.get(path, ("POST",))
+                   "/send": ("POST",), "/check": ("POST",), "/settings": ("GET", "POST")}.get(path, ("POST",))
         if method not in allowed:
             raise ApiError(405, "Method not allowed.")
         if path == "/status":
@@ -1003,6 +1122,8 @@ class MeshHandler(BaseHTTPRequestHandler):
             return service.update_settings(self._read_json())
         if path == "/send":
             return service.send(self._read_json())
+        if path == "/check":
+            return service.check("manual")
         return service.set_node_flags(int(node_match.group(1)), self._read_json())
 
     def _send(self, status, payload):

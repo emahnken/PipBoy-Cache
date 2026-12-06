@@ -49,6 +49,7 @@
   let encoder = null;
   const messages = new Map();
   let status = null;
+  let checking = false;
   let nodes = [];
   let messagesLoaded = false;
   let settingsLoaded = false;
@@ -98,6 +99,10 @@
       region: make("dd", { text: "Unavailable" }),
       channels: make("dd", { text: "Unavailable" }),
       lastError: make("dd", { text: "None" }),
+      lastRx: make("dd", { text: "Never" }),
+      lastCheck: make("dd", { text: "Not checked yet" }),
+      checkButton: make("button", { className: "button", type: "button", text: "Check radio" }),
+      checkStatus: make("p", { className: "status", role: "status" }),
       enabled: make("input", { id: id("enabled"), type: "checkbox" }),
       transport: make("select", { id: id("transport") }, [option("tcp", "Wi-Fi (TCP)"), option("serial", "USB")]),
       host: make("input", { id: id("host"), type: "text", autocomplete: "off", spellcheck: "false", maxlength: "253", placeholder: "192.168.1.50" }),
@@ -156,8 +161,12 @@
         make("dt", { text: "Firmware" }), ui.firmware,
         make("dt", { text: "Region" }), ui.region,
         make("dt", { text: "Channels" }), ui.channels,
+        make("dt", { text: "Last heard from radio" }), ui.lastRx,
+        make("dt", { text: "Last check" }), ui.lastCheck,
         make("dt", { text: "Last error" }), ui.lastError
-      ])
+      ]),
+      make("div", { className: "actions" }, [ui.checkButton]),
+      ui.checkStatus
     ]);
     ui.messagesCard = make("section", { className: "card mesh-messages" }, [
       make("h2", { text: "Messages" }),
@@ -212,6 +221,7 @@
     ui.settingsForm.addEventListener("submit", saveSettings);
     ui.text.addEventListener("input", () => { ui.composeStatus.textContent = ""; updateCompose(); });
     ui.composeForm.addEventListener("submit", sendMessage);
+    ui.checkButton.addEventListener("click", checkRadio);
     document.addEventListener("visibilitychange", () => {
       if (!active) return;
       if (document.hidden) clearTimeout(pollTimer);
@@ -220,13 +230,13 @@
     updateCompose();
   }
 
-  async function request(path, body) {
+  async function request(path, body, timeoutMs = 15000) {
     let response;
     try {
       response = await fetch(path, {
         credentials: "same-origin", cache: "no-store",
         ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(15000)
+        signal: AbortSignal.timeout(timeoutMs)
       });
     } catch {
       throw new Error("Could not reach the device. Check the connection and try again.");
@@ -296,6 +306,32 @@
     return value > 100 ? "Plugged in" : value + "%";
   }
 
+  function checkText(result) {
+    if (!result) return "Not checked yet";
+    const how = result.source === "auto" ? " (automatic)" : "";
+    if (result.ok) return "Answered in " + result.ms + " ms, " + ago(result.time).toLowerCase() + how;
+    return "No answer, " + ago(result.time).toLowerCase() + how + ". " + result.message;
+  }
+  async function checkRadio() {
+    if (checking) return;
+    checking = true;
+    ui.checkButton.disabled = true;
+    ui.checkStatus.textContent = "Asking the radio to answer (up to 15 seconds)…";
+    try {
+      const result = await request("/api/mesh/check", {}, 30000);
+      ui.checkStatus.textContent = result.ok
+        ? "The radio answered in " + result.ms + " ms. The connection is working."
+        : result.message + (status?.connected ? " The service is reconnecting to the radio." : "");
+      if (status) { status.last_check = result; renderStatus(); }
+      poll();
+    } catch (error) {
+      if (!error.access) ui.checkStatus.textContent = error.message;
+    } finally {
+      checking = false;
+      ui.checkButton.disabled = !status;
+    }
+  }
+
   function renderStatus() {
     const transport = status?.transport === "serial" ? "USB" : "Wi-Fi";
     let connection = "Not connected";
@@ -311,6 +347,9 @@
     const channels = [...(status?.channels || [])].sort((a, b) => a.index - b.index);
     ui.channels.textContent = channels.length ? channels.map(channelName).join(", ") : "Unavailable";
     ui.lastError.textContent = status?.last_error || "None";
+    ui.lastRx.textContent = status?.connected || known(status?.last_rx) ? ago(status?.last_rx) : "Never";
+    ui.lastCheck.textContent = checkText(status?.last_check);
+    if (!checking) ui.checkButton.disabled = !status;
     renderChannels(channels);
     updateCompose();
   }
