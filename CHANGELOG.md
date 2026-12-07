@@ -2,7 +2,9 @@
 
 Field Cache is based on [PrepperCache v1.0.1](https://github.com/A2ThreeD/PrepperCache/releases/tag/v1.0.1). This file lists what Field Cache adds on top of it.
 
-## Unreleased
+## v2.0.0 (December 7, 2026)
+
+The first Field Cache release. Existing PrepperCache and PipBoy-Cache devices must run the migration script to move to the new names; see the [migration guide](docs/migrating.md).
 
 ### Renamed to Field Cache
 
