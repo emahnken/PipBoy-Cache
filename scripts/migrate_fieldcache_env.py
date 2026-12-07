@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Rewrite an old preppercache.env into fieldcache.env without evaluating any value.
 """Usage:
   migrate_fieldcache_env.py OLD NEW [--old-hostname NAME] [--dry-run]

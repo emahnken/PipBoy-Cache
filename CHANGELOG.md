@@ -8,6 +8,7 @@ Field Cache is based on [PrepperCache v1.0.1](https://github.com/A2ThreeD/Preppe
 
 - Updated product text, install paths, service and account names, settings, modules, and download names. New installs use `fieldcache.local`, the `Field-Cache` hotspot, and the `FIELD-CACHE` drive label.
 - Added `scripts/migrate_to_fieldcache.sh` to move existing devices to the new names with a backup and dry-run option. See the [migration guide](docs/migrating.md).
+- Copyright notices now name Field Cache contributors. Files that come from PrepperCache, and the license, still carry the original A2ThreeD notice.
 
 ### Library
 - Field manuals sorted into the library's topics and home page categories.

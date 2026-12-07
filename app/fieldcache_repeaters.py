@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Repeater directory service: imports the admin's own repeater lists (CHIRP or other CSV) and free online sources
 # (OpenStreetMap, BrandMeister, RadioID.net; downloaded only by the separate "fetch" command), local JSON API.
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
+# Based on PrepperCache, Copyright (c) 2026 Aaron Morris / A2ThreeD.
 # Publish the Field Cache interface without restarting services.
 
 set -euo pipefail

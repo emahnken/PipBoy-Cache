@@ -1,5 +1,5 @@
-// PrepperCache
-// Copyright (c) 2026 Aaron Morris / A2ThreeD.
+// Field Cache
+// Copyright (c) 2026 Field Cache contributors.
 // Settings > Comms > Radio and Security: key vault, radio keys and device key pair.
 (() => {
   const ROOT_IDS = { radio: "comms-radio-root", security: "comms-security-root" };

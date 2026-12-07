@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Move a device installed as PipBoy-Cache or PrepperCache to the Field Cache names.
 # Usage: sudo bash /root/fieldcache-new/scripts/migrate_to_fieldcache.sh [--dry-run] [--new-authority]
 # Run it from a separate copy of the new code; it updates the device's source folder itself.
