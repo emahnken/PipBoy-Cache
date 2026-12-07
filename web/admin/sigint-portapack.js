@@ -1,5 +1,5 @@
-// PrepperCache
-// Copyright (c) 2026 Aaron Morris / A2ThreeD.
+// Field Cache
+// Copyright (c) 2026 Field Cache contributors.
 // Settings > Sigint > PortaPack: status, SD card copies, clock, GPS, frequency lists, and aircraft import (receive only).
 (() => {
   const POLL_MS = 5000;

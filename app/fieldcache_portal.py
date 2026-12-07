@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
+# Based on PrepperCache, Copyright (c) 2026 Aaron Morris / A2ThreeD.
 # Offline portal, content management, and device services.
 
 import argparse

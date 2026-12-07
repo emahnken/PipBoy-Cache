@@ -1,5 +1,5 @@
-// PrepperCache
-// Copyright (c) 2026 Aaron Morris / A2ThreeD.
+// Field Cache
+// Copyright (c) 2026 Field Cache contributors.
 // Settings > Comms > Handheld: read a Baofeng UV-82 or DM-32UV, keep the raw memory as backups, build templates
 // and write them to the radio (UV-82 channels; DM-32UV channels, zones, talk groups and radio IDs), change either
 // radio's settings, or restore a DM-32UV backup.

@@ -1,5 +1,5 @@
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Checks for the fieldcache-repeaters directory service: parsers, duplicate merging, API and limits. Made-up data only.
 import contextlib
 import importlib.util

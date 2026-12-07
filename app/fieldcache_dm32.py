@@ -1,5 +1,5 @@
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Baofeng DM-32UV codeplug reader and writer (phases 6a, 6b and 7): allowlisted protocol, backup file, decoding,
 # channel and zone editing, general settings, talk groups, radio IDs and a simulated radio. Standard library only; the
 # handheld service opens the real port

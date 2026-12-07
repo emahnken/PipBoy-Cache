@@ -1,5 +1,5 @@
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Regression checks for the admin-only /api/repeaters/* proxy to the fieldcache-repeaters service.
 
 from http.client import HTTPConnection

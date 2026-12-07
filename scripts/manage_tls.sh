@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Create and maintain the device's local certificate authority and HTTPS identity.
 
 set -euo pipefail

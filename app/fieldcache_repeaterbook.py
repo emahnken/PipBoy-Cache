@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # RepeaterBook search with the owner's own API token (phase 3): a radio-programming tool. The portal asks
 # RepeaterBook live and hands the results to the open Settings page; nothing here stores or maps them.
 

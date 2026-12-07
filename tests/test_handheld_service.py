@@ -1,5 +1,5 @@
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Checks for the fieldcache-handheld UV-82 service (runs against the simulated radio, no pyserial needed).
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # PortaPack (Mayhem) sigint service: one USB serial console, allowlisted commands only, local JSON API.
 
 import argparse

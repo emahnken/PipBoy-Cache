@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Handheld radio service (Baofeng UV-82): reads the radio's memory through its USB programming cable, keeps backups and
 # channel templates, writes a template back (channel memory and names only), allowlisted bytes only, local JSON API
 # (docs/handheld.md). Phase 6a also reads a Baofeng DM-32UV through the same cable (docs/dm32.md); phase 6b writes its

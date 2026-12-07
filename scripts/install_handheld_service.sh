@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# PrepperCache
-# Copyright (c) 2026 Aaron Morris / A2ThreeD.
+# Field Cache
+# Copyright (c) 2026 Field Cache contributors.
 # Install the handheld radio (Baofeng UV-82) read-only programming cable service. SPDX-License-Identifier: MIT
 
 set -euo pipefail

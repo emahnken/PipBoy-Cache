@@ -1,6 +1,7 @@
 /*
- * PrepperCache
- * Copyright (c) 2026 Aaron Morris / A2ThreeD.
+ * Field Cache
+ * Copyright (c) 2026 Field Cache contributors.
+ * Based on PrepperCache, Copyright (c) 2026 Aaron Morris / A2ThreeD.
  * Field Cache reader integration for Kiwix.
  */
 
