@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Regression checks for the admin-only /api/handheld/* proxy to the pipboy-handheld service.
+# Regression checks for the admin-only /api/handheld/* proxy to the fieldcache-handheld service.
 
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,7 +69,7 @@ class HandheldProxyTests(unittest.TestCase):
         self.upstream = serve(FakeHandheld)
         self.addCleanup(self.upstream.server_close)
         self.addCleanup(self.upstream.shutdown)
-        env = patch.dict(os.environ, {"PIPBOY_HANDHELD_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
+        env = patch.dict(os.environ, {"FIELDCACHE_HANDHELD_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
         env.start()
         self.addCleanup(env.stop)
         self.state = StubState()
@@ -81,7 +81,7 @@ class HandheldProxyTests(unittest.TestCase):
     def send(self, method, path, body=None, headers=None):
         connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
         self.addCleanup(connection.close)
-        sent = {"Content-Type": "application/json", "Cookie": "preppercache_admin=abc", "Authorization": "Bearer x"}
+        sent = {"Content-Type": "application/json", "Cookie": "fieldcache_admin=abc", "Authorization": "Bearer x"}
         sent.update(headers or {})
         if isinstance(body, dict):
             body = json.dumps(body).encode()
@@ -94,7 +94,7 @@ class HandheldProxyTests(unittest.TestCase):
 
     def test_default_url(self):
         with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("PIPBOY_HANDHELD_URL", None)
+            os.environ.pop("FIELDCACHE_HANDHELD_URL", None)
             self.assertEqual(portal.handheld_service_url(), "http://127.0.0.1:8098")
 
     def test_get_paths_are_forwarded(self):
@@ -329,7 +329,7 @@ class HandheldProxyTests(unittest.TestCase):
         connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
         self.addCleanup(connection.close)
         connection.putrequest("POST", "/api/handheld/settings")
-        for name, value in (("Content-Type", "application/json"), ("Cookie", "preppercache_admin=abc"),
+        for name, value in (("Content-Type", "application/json"), ("Cookie", "fieldcache_admin=abc"),
                             ("Content-Length", str(portal.HANDHELD_MAX_BODY + 1))):
             connection.putheader(name, value)
         connection.endheaders()
@@ -348,7 +348,7 @@ class HandheldProxyTests(unittest.TestCase):
         self.upstream.server_close()
         status, payload = self.call("GET", "/api/handheld/status")
         self.assertEqual((status, payload), (502, {
-            "error": "The handheld radio service is not running. Check the pipboy-handheld service.",
+            "error": "The handheld radio service is not running. Check the fieldcache-handheld service.",
         }))
 
 

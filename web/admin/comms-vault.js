@@ -465,6 +465,6 @@
     clearVaultInputs();
   }
 
-  window.PipBoyComms = window.PipBoyComms || {};
-  window.PipBoyComms.vault = { show, hide };
+  window.FieldCacheComms = window.FieldCacheComms || {};
+  window.FieldCacheComms.vault = { show, hide };
 })();

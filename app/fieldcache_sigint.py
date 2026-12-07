@@ -27,7 +27,7 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import parse_qs, urlsplit
 
-log = logging.getLogger("pipboy-sigint")
+log = logging.getLogger("fieldcache-sigint")
 
 DEFAULT_SETTINGS = {
     "enabled": False,
@@ -1026,7 +1026,7 @@ class SigintService:
         self.copies_dir = self.sigint_dir / "copies"
         self.copies_dir.mkdir(mode=0o700, exist_ok=True)
         self.settings_path = self.sigint_dir / "settings.json"
-        self.mesh_url = os.environ.get("PIPBOY_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
+        self.mesh_url = os.environ.get("FIELDCACHE_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
         self.lock = threading.RLock()
         self.settings = self.load_settings()
         self.console = None
@@ -1922,7 +1922,7 @@ def query_int(query, name, default, low=None, high=None):
 
 
 class SigintHandler(BaseHTTPRequestHandler):
-    server_version = "PipBoySigint/1"
+    server_version = "FieldCacheSigint/1"
 
     def log_message(self, fmt, *args):
         pass
@@ -2066,8 +2066,8 @@ def make_server(service, host, port):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PipBoy-Cache PortaPack (Mayhem) sigint service.")
-    parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
+    parser = argparse.ArgumentParser(description="Field Cache PortaPack (Mayhem) sigint service.")
+    parser.add_argument("--data-dir", default=os.environ.get("FIELDCACHE_DATA_ROOT") or "/srv/fieldcache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8096)
     parser.add_argument("--simulate", action="store_true", help="use a simulated PortaPack instead of the USB device")
@@ -2077,16 +2077,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
     if not is_loopback(args.listen):
-        print("pipboy-sigint: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
+        print("fieldcache-sigint: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
         return 2
     if not 0 <= args.port <= 65535:
-        print("pipboy-sigint: --port must be from 1 to 65535.", file=sys.stderr)
+        print("fieldcache-sigint: --port must be from 1 to 65535.", file=sys.stderr)
         return 2
     if args.sim_speed <= 0:
-        print("pipboy-sigint: --sim-speed must be greater than zero.", file=sys.stderr)
+        print("fieldcache-sigint: --sim-speed must be greater than zero.", file=sys.stderr)
         return 2
     if args.simulate_no_freqman and not args.simulate:
-        print("pipboy-sigint: --simulate-no-freqman needs --simulate.", file=sys.stderr)
+        print("fieldcache-sigint: --simulate-no-freqman needs --simulate.", file=sys.stderr)
         return 2
     service = SigintService(args.data_dir, simulate=args.simulate, sim_speed=args.sim_speed,
                             sim_freqman=not args.simulate_no_freqman)

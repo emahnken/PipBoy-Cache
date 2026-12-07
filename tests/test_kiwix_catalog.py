@@ -11,7 +11,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-spec = importlib.util.spec_from_file_location('portal', Path(__file__).resolve().parents[1] / 'app/preppercache_portal.py')
+spec = importlib.util.spec_from_file_location('portal', Path(__file__).resolve().parents[1] / 'app/fieldcache_portal.py')
 portal = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(portal)
 
@@ -48,7 +48,7 @@ class CatalogTests(unittest.TestCase):
         self.assertEqual(parser.links[1]["size_bytes"], 1572864)
 
     def test_legacy_root_and_cache_move_to_debian(self):
-        self.state.maps_env = lambda: {'PREPPERCACHE_ZIM_CATALOG_URL': 'https://download.kiwix.org/zim/'}
+        self.state.maps_env = lambda: {'FIELDCACHE_ZIM_CATALOG_URL': 'https://download.kiwix.org/zim/'}
         self.assertEqual(self.state.zim_catalog_root(), portal.KIWIX_MIRROR_ROOT)
         self.state.content_catalog_cache_file.write_text(json.dumps({
             'fetched_at': time.time(),

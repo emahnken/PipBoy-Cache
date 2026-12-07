@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Read-only checks against a running PipBoy-Cache installation.
+# Read-only checks against a running Field Cache installation.
 
 import argparse
 import json
@@ -18,11 +18,11 @@ def main():
         "/admin/": 'data-panel-group="about"',
         "/maps/": 'id="map-select"',
         "/theme.css": "charcoal-blue",
-        "/job-status.js": "preppercache-job-status",
+        "/job-status.js": "fieldcache-job-status",
     }.items():
         with urlopen(base + path, timeout=10) as response:
             if marker not in response.read().decode("utf-8"):
-                raise SystemExit(f"{path} did not serve the expected PipBoy-Cache page or asset.")
+                raise SystemExit(f"{path} did not serve the expected Field Cache page or asset.")
         print(f"OK {path}")
 
     with urlopen(base + "/api/admin/session", timeout=10) as response:

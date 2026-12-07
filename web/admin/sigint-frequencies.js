@@ -345,7 +345,7 @@
       tableStatus: make("p", { className: "muted", role: "status" }),
       saveCard: make("section", { className: "card", hidden: true }),
       count: make("p", { role: "status" }),
-      listName: make("input", { id: id("list-name"), className: "sf-name", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "32", pattern: "[A-Za-z0-9_\\-]{1,32}", value: "PIPBOY" }),
+      listName: make("input", { id: id("list-name"), className: "sf-name", type: "text", autocomplete: "off", spellcheck: "false", maxlength: "32", pattern: "[A-Za-z0-9_\\-]{1,32}", value: "FIELDCACHE" }),
       saveButton: make("button", { className: "button", type: "submit", text: "Save as frequency list" }),
       saveStatus: make("p", { className: "status", role: "status" })
     };
@@ -707,7 +707,7 @@
     });
     ui.useCard.replaceChildren(
       make("h2", { text: "Use cases" }),
-      make("p", { className: "muted", text: "These will become overlays on the offline map once PipBoy-Cache can decode them from the PortaPack." }),
+      make("p", { className: "muted", text: "These will become overlays on the offline map once Field Cache can decode them from the PortaPack." }),
       ...blocks
     );
   }
@@ -843,7 +843,7 @@
         ...(body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       });
     } catch {
-      throw new Error("Could not reach PipBoy-Cache. Check the connection and try again.");
+      throw new Error("Could not reach Field Cache. Check the connection and try again.");
     }
     let result = {};
     try { result = (await response.json()) || {}; } catch { result = {}; }
@@ -925,6 +925,6 @@
     closeDetails();
   }
 
-  window.PipBoySigint = window.PipBoySigint || {};
-  window.PipBoySigint.frequencies = { show, hide, toFreqman, antennaFor };
+  window.FieldCacheSigint = window.FieldCacheSigint || {};
+  window.FieldCacheSigint.frequencies = { show, hide, toFreqman, antennaFor };
 })();

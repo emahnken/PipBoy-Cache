@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Checks for the pipboy-mesh radio service (runs without the meshtastic package).
+# Checks for the fieldcache-mesh radio service (runs without the meshtastic package).
 import importlib.util
 import json
 import os
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from urllib import error, request
 
-spec = importlib.util.spec_from_file_location('pipboy_mesh', Path(__file__).resolve().parents[1] / 'app/pipboy_mesh.py')
+spec = importlib.util.spec_from_file_location('fieldcache_mesh', Path(__file__).resolve().parents[1] / 'app/fieldcache_mesh.py')
 mesh = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mesh)
 mesh.log.disabled = True
@@ -358,7 +358,7 @@ class HttpSimulateTests(ServiceCase):
     def test_end_to_end(self):
         status, body = self.call('GET', '/status')
         self.assertTrue(body['simulate'])
-        self.assertEqual(body['local_node']['long_name'], 'PipBoy Sim')
+        self.assertEqual(body['local_node']['long_name'], 'FieldCache Sim')
         self.assertEqual([c['name'] for c in body['channels']], ['Primary', 'Ops'])
         self.assertEqual((body['region'], body['firmware_version']), ('US', 'sim'))
         self.wait_for(lambda: len([n for n in self.call('GET', '/nodes')[1]['nodes'] if n['lat'] is not None]) >= 3)
@@ -386,7 +386,7 @@ class HttpSimulateTests(ServiceCase):
         self.wait_for(lambda: self.call('GET', '/messages')[1]['messages'][-1]['delivery'] == 'delivered', timeout=5)
         msgs = self.call('GET', '/messages?limit=5000')[1]['messages']
         self.assertEqual([m['text'] for m in msgs if m['direction'] == 'out'], ['hello mesh', 'dm ok'])
-        self.assertEqual(msgs[0]['from_name'], 'PipBoy Sim')
+        self.assertEqual(msgs[0]['from_name'], 'FieldCache Sim')
         self.assertEqual(len(self.call('GET', '/messages?limit=1')[1]['messages']), 1)
         self.assertEqual(self.call('GET', '/messages?limit=0')[0], 400)
 

@@ -23,9 +23,9 @@ class ContentSetTests(unittest.TestCase):
 
         state = self.state = portal.PortalState.__new__(portal.PortalState)
         state.data_dir = root
-        state.preppercache_env = root / "preppercache.env"
-        state.preppercache_env.write_text("PREPPERCACHE_ZIM_PROFILE=essential\n")
-        state.maps_env = lambda: {"PREPPERCACHE_WIKIPEDIA_OPTION": "top-mini"}
+        state.fieldcache_env = root / "fieldcache.env"
+        state.fieldcache_env.write_text("FIELDCACHE_ZIM_PROFILE=essential\n")
+        state.maps_env = lambda: {"FIELDCACHE_WIKIPEDIA_OPTION": "top-mini"}
         state.preferred_zim_install_dir = lambda: self.library
         state.preferred_wikipedia_install_dir = lambda: self.wikipedia
         state.install_destinations = lambda _: [
@@ -37,7 +37,7 @@ class ContentSetTests(unittest.TestCase):
             for name in ("already.zim", "extra.zim", "wikipedia_test.zim")
         ]
         state.curated_resources = Mock(return_value=self.resources)
-        state.content_status = lambda: portal.read_env_file(state.preppercache_env)
+        state.content_status = lambda: portal.read_env_file(state.fieldcache_env)
         state.load_apply_state = lambda: {"status": "idle"}
         state.launch_apply = Mock(return_value={"status": "running"})
         state.apply_lock = threading.Lock()
@@ -52,7 +52,7 @@ class ContentSetTests(unittest.TestCase):
             self.assertIn("Not enough free space", plan["problem"])
             with self.assertRaisesRegex(ValueError, "Not enough free space"):
                 self.state.change_content_set("standard")
-        self.assertEqual(self.state.content_status()["PREPPERCACHE_ZIM_PROFILE"], "essential")
+        self.assertEqual(self.state.content_status()["FIELDCACHE_ZIM_PROFILE"], "essential")
         self.state.launch_apply.assert_not_called()
 
     def test_change_queues_only_missing_files_and_keeps_the_existing_library(self):
@@ -60,7 +60,7 @@ class ContentSetTests(unittest.TestCase):
         existing.touch()
         with patch.object(portal.shutil, "disk_usage", return_value=Mock(free=1024**3)):
             result = self.state.change_content_set("standard")
-        self.assertEqual(result["content"]["PREPPERCACHE_ZIM_PROFILE"], "standard")
+        self.assertEqual(result["content"]["FIELDCACHE_ZIM_PROFILE"], "standard")
         self.assertTrue(existing.is_file())
         manifest = self.state.data_dir / "content-set-urls.txt"
         self.assertEqual(manifest.read_text().splitlines(), [item["url"] for item in self.resources[1:]])
@@ -70,12 +70,12 @@ class ContentSetTests(unittest.TestCase):
         self.state.curated_resources.return_value = self.resources[:1]
         result = self.state.change_content_set("comprehensive")
         self.assertIsNone(result["apply"])
-        self.assertEqual(result["content"]["PREPPERCACHE_ZIM_PROFILE"], "comprehensive")
+        self.assertEqual(result["content"]["FIELDCACHE_ZIM_PROFILE"], "comprehensive")
         self.state.launch_apply.assert_not_called()
 
     def test_downgrade_requires_confirmation_and_rechecks_before_deleting(self):
         state = self.state
-        state.maps_env = lambda: {"PREPPERCACHE_ZIM_PROFILE": "standard"}
+        state.maps_env = lambda: {"FIELDCACHE_ZIM_PROFILE": "standard"}
         state.kiwix_library_dir = lambda: self.library
         state.sync_external_content_links = Mock()
         state.custom_zim_selection_path = lambda: state.data_dir / "selection.json"

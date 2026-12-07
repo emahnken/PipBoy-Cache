@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Checks for the pipboy-repeaters directory service: parsers, duplicate merging, API and limits. Made-up data only.
+# Checks for the fieldcache-repeaters directory service: parsers, duplicate merging, API and limits. Made-up data only.
 import contextlib
 import importlib.util
 import io
@@ -18,7 +18,7 @@ from unittest.mock import patch
 from urllib import error, request
 from urllib.parse import parse_qs, urlsplit
 
-spec = importlib.util.spec_from_file_location('pipboy_repeaters', Path(__file__).resolve().parents[1] / 'app/pipboy_repeaters.py')
+spec = importlib.util.spec_from_file_location('fieldcache_repeaters', Path(__file__).resolve().parents[1] / 'app/fieldcache_repeaters.py')
 rep = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rep)
 rep.log.disabled = True
@@ -1328,7 +1328,7 @@ class FetchTests(unittest.TestCase):
         osm = self.source('osm')
         self.assertEqual((osm['state'], osm['last_count'], osm['message']), ('ok', 3, 'Updated 3 repeaters.'))
         self.assertIsNotNone(osm['last_success'])
-        self.assertTrue(all(seen[3] == 'PipBoy-Cache repeater importer (personal offline map)'
+        self.assertTrue(all(seen[3] == 'FieldCache repeater importer (personal offline map)'
                             for seen in FakeUpstream.seen))
         overpass = [s for s in FakeUpstream.seen if s[1] == '/overpass'][0]
         self.assertEqual(overpass[0], 'POST')
@@ -1346,8 +1346,8 @@ class FetchTests(unittest.TestCase):
         self.fetch('--source', 'brandmeister')
         before = self.store().search({})['total']
         cases = (({'fail': {'/bm/device': (503, 3)}}, {}, 'The site is busy. Try again later.'),
-                 ({'fail': {'/bm/talkgroup': (404, 1)}}, {}, 'The site sent data PipBoy-Cache could not read.'),
-                 ({'garbage': True}, {}, 'The site sent data PipBoy-Cache could not read.'),
+                 ({'fail': {'/bm/talkgroup': (404, 1)}}, {}, 'The site sent data Field Cache could not read.'),
+                 ({'garbage': True}, {}, 'The site sent data Field Cache could not read.'),
                  ({}, {'bm': 'http://127.0.0.1:1/bm'}, 'No internet connection, or the site could not be reached.'))
         for mode, urls, message in cases:
             with self.subTest(message=message, mode=mode):
@@ -1371,7 +1371,7 @@ class FetchTests(unittest.TestCase):
             downloader.get('file:///etc/passwd')
 
     def test_bad_urls_and_arguments(self):
-        with patch.dict(os.environ, {'PIPBOY_REPEATERS_RADIOID_URL': 'file:///etc'}):
+        with patch.dict(os.environ, {'FIELDCACHE_REPEATERS_RADIOID_URL': 'file:///etc'}):
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(rep.main(['fetch', '--data-dir', self.tmp.name, '--source', 'radioid']), 0)
         self.assertEqual(self.source('radioid')['state'], 'error')

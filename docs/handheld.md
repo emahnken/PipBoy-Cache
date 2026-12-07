@@ -8,7 +8,7 @@ check for transmit channels (see "Phase 5c"). Phase 5d exports a
 template for the DM-32 (see "Phase 5d"). Phase 6a reads the Baofeng DM-32UV
 itself, read only (see "Phase 6a" and `docs/dm32.md`).
 
-PipBoy-Cache can read the channels stored in a Baofeng UV-82 through its USB
+Field Cache can read the channels stored in a Baofeng UV-82 through its USB
 programming cable, keep the result as a backup, and show the channels on the
 Comms > Handheld tab. From phase 5b it can also keep channel templates, edit
 them, and write a template to the radio.
@@ -23,8 +23,8 @@ mistake. Every write job backs up the radio first and reads it back afterward to
 check the result. Writing never makes the radio transmit.
 
 The protocol facts below were taken from the public CHIRP UV-5R driver
-(`chirp/drivers/uv5r.py`) as a reference only. PipBoy-Cache's code is its own
-(CHIRP is GPL, PipBoy-Cache is MIT); no CHIRP code is copied.
+(`chirp/drivers/uv5r.py`) as a reference only. Field Cache's code is its own
+(CHIRP is GPL, Field Cache is MIT); no CHIRP code is copied.
 
 ## Cable and port
 
@@ -85,8 +85,8 @@ A cable with a CP210x chip is listed as `mesh`; the owner can still choose it by
 hand.
 
 **In use.** On every status and download the service asks the other two local
-services, `GET <PIPBOY_SIGINT_URL>/status` (default `http://127.0.0.1:8096`)
-and `GET <PIPBOY_MESH_URL>/status` (default `http://127.0.0.1:8095`), each
+services, `GET <FIELDCACHE_SIGINT_URL>/status` (default `http://127.0.0.1:8096`)
+and `GET <FIELDCACHE_MESH_URL>/status` (default `http://127.0.0.1:8095`), each
 with a 1 second timeout; any failure is ignored.
 
 - PortaPack: when `enabled` is true and `device` is a `/dev/` path, the device
@@ -329,7 +329,7 @@ significant) to 7. Rules:
 The Band limits and Squelch thresholds groups appear only in full
 (`IMAGE_SIZE`) backups.
 
-## Python interface (`app/pipboy_handheld.py`)
+## Python interface (`app/fieldcache_handheld.py`)
 
 Standard library plus `pyserial` (apt `python3-serial`, imported only when a
 real port is opened). The graders import these names:
@@ -396,7 +396,7 @@ Other simulator bytes (image offsets, hex):
   00 00 01 FF 00 00 40 C0` (446.000000 MHz, step 12.5, Low, Narrow).
 - `0x0F56`: `03 9B` (FM preset 92.3 MHz).
 - `0x1818`: ASCII `SIM0001` then 7 spaces (factory message).
-- `0x1828`: ASCII `PIPBOY ` then `CACHE  ` (power-on message).
+- `0x1828`: ASCII `FIELD C` then `ACHE  ` (power-on message).
 - `0x18A8`: `00 16 17 18 19 1A 1B 1C 1D 1E` (VHF squelch levels); `0x18C8`:
   `00 11 12 13 14 15 16 17 18 19` (UHF squelch levels).
 - `0x1908`: `01 01 36 01 74 01 04 00 05 20` (VHF 136-174 and UHF 400-520 MHz,
@@ -405,9 +405,9 @@ Other simulator bytes (image offsets, hex):
   dropped-byte check byte at radio `0x1FCF` is not `FF`, so the simulator reads
   the 102-block way).
 
-## Service (`pipboy-handheld`, port 8098)
+## Service (`fieldcache-handheld`, port 8098)
 
-`python3 app/pipboy_handheld.py --data-dir DIR --listen 127.0.0.1 --port 8098
+`python3 app/fieldcache_handheld.py --data-dir DIR --listen 127.0.0.1 --port 8098
 [--simulate] [--sim-delay S] [--dev-root D] [--sys-root S]` (the last two are for
 tests; defaults `/dev` and `/sys`). Data lives in `DIR/handheld` (mode 0700):
 `settings.json` and `backups/<id>.img` + `backups/<id>.json`. Backup ids are
@@ -462,20 +462,20 @@ Error sentences from the download:
 ## Portal
 
 `/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32|backups/dm32)`
-is proxied to `PIPBOY_HANDHELD_URL` (default `http://127.0.0.1:8098`) like the
+is proxied to `FIELDCACHE_HANDHELD_URL` (default `http://127.0.0.1:8098`) like the
 PortaPack service: admin password required, JSON only, request bodies at most
 4096 bytes, 15 second timeout, and when the service is down: "The handheld radio
-service is not running. Check the pipboy-handheld service."
+service is not running. Check the fieldcache-handheld service."
 
 ## Install
 
 `scripts/install_handheld_service.sh` (run as root, like the PortaPack
 installer): installs `python3-serial` with apt if missing, creates the system
-user `pipboy-handheld` in `dialout`, installs the app, creates
-`$PREPPERCACHE_DATA_ROOT/handheld` (0700, owned by the user), and writes
-`pipboy-handheld.service` with the same hardening as `pipboy-sigint` but
+user `fieldcache-handheld` in `dialout`, installs the app, creates
+`$FIELDCACHE_DATA_ROOT/handheld` (0700, owned by the user), and writes
+`fieldcache-handheld.service` with the same hardening as `fieldcache-sigint` but
 `DeviceAllow=char-ttyUSB rw`. `HANDHELD_PORT` (8098) and `HANDHELD_SIMULATE`
-(0) come from `config/preppercache.env`. `install_preppercache.sh` runs it after
+(0) come from `config/fieldcache.env`. `install_fieldcache.sh` runs it after
 the PortaPack installer; `install_web_pages.sh` installs `comms-handheld.js`.
 
 On Proxmox, pass the cable into the container from the host (the user does
@@ -483,12 +483,12 @@ this): `pct set <ct> -devN /dev/serial/by-id/<cable>`, then restart the containe
 
 ## Page (Comms > Handheld)
 
-`web/admin/comms-handheld.js` registers `window.PipBoyComms.handheld = { show,
+`web/admin/comms-handheld.js` registers `window.FieldCacheComms.handheld = { show,
 hide }`; `index.html` adds the Handheld tab (`#comms/handheld`) after
 Repeaters and its root `comms-handheld-root`.
 
 - Intro: "Read the channels stored in your handheld radio and keep a backup on
-  PipBoy-Cache. Reading never changes the radio and never makes it transmit."
+  Field Cache. Reading never changes the radio and never makes it transmit."
 - Cable card ("Programming cable"): "Using: <label of the device in use, or the
   path>" from `device`, or the `auto_problem` sentence, or "No programming cable
   found."; a "Simulated radio" note in simulate mode. Then "USB serial devices"
@@ -503,7 +503,7 @@ Repeaters and its root `comms-handheld-root`.
   the tab is shown and no job runs, the card refreshes `GET /status` every 5
   seconds, so plugging and unplugging show up by themselves.
 - Steps: "Turn the radio off.", "Plug the programming cable into the radio and
-  into PipBoy-Cache.", "Turn the radio on and turn the volume up.", "Select Read
+  into Field Cache.", "Turn the radio on and turn the volume up.", "Select Read
   from radio."
 - "Read from radio" button (disabled while a job runs) with a progress bar and the
   job message; polls `GET /job` every second only while a job runs and while the
@@ -526,7 +526,7 @@ Repeaters and its root `comms-handheld-root`.
 ## Phase 5b: templates and writing to the radio
 
 A **template** is a named list of up to 128 channels (locations 0-127) kept on
-PipBoy-Cache. The owner makes one from a backup (a copy of the radio's channels
+Field Cache. The owner makes one from a backup (a copy of the radio's channels
 at that time) or starts empty, adds, changes, removes and moves channels, and
 writes the template to the radio. Writing a template made from a backup
 restores that backup's channels. Only channels and their names are written;
@@ -538,7 +538,7 @@ A template stores, for every filled location, the radio's own 32 bytes: the
 16-byte channel record (radio `0x0000 + 16n`) followed by the 16-byte name
 record (radio `0x1000 + 16n`). An empty location has no record. Keeping the raw
 bytes means unchanged channels are written back exactly as they were read,
-including bits PipBoy-Cache does not decode.
+including bits Field Cache does not decode.
 
 **From a backup:** every location whose channel record byte 0 is not `FF` is
 copied (image offsets `0x0008 + 16n` and `0x1008 + 16n`), including unreadable
@@ -659,7 +659,7 @@ polarity, cross mode, power, mode, booleans. The first failure is reported.
 
 ### Transmit warning
 
-The UV-82 transmits on any channel that has a transmit frequency. PipBoy-Cache
+The UV-82 transmits on any channel that has a transmit frequency. Field Cache
 allows any frequency inside the radio's bands, and warns about transmit
 frequencies outside the amateur 2 m band (144.000-148.000 MHz) and 70 cm band
 (420.000-450.000 MHz), inclusive. In a template view each channel has
@@ -710,7 +710,7 @@ bytes) has no entry. Nothing else changes.
    not change this job.
 2. Opens the port and runs `write_image`. `make_target` saves `before` as a
    backup with the note "Before writing <template name>", then requires a known
-   UV-82 firmware (else `CloneError` "PipBoy-Cache writes only to radios with
+   UV-82 firmware (else `CloneError` "Field Cache writes only to radios with
    known UV-82 firmware. This radio reported firmware <firmware>. Nothing was
    written."), then returns `apply_template(before, records)`. Closes the port.
 3. When nothing differed: done, "The radio already matches this template.
@@ -808,7 +808,7 @@ and `templates/write` with the same rules as the others.
 ### Page (phase 5b)
 
 - The intro becomes: "Read the channels stored in your handheld radio, keep
-  backups on PipBoy-Cache, and build templates to write back to it. Reading never
+  backups on Field Cache, and build templates to write back to it. Reading never
   changes the radio. Writing changes only its channels and names, after a backup."
 - Backups list rows also show the `note` and a "Make template" button that asks
   for a name with `prompt()` (default "From backup <date>") and creates the
@@ -840,7 +840,7 @@ and `templates/write` with the same rules as the others.
   error sentence.
 - "Write to radio" first asks with `confirm()`: "Write the template "<name>" to
   the radio? This replaces all 128 channels and names on the radio.
-  PipBoy-Cache backs up the radio first and checks the result by reading it
+  Field Cache backs up the radio first and checks the result by reading it
   back.", adding "This template is empty: writing it removes every channel from
   the radio." when it has no channels, and "<n> channels transmit outside the
   amateur bands." when `tx_warnings` is more than 0. Then it shows the four
@@ -1041,7 +1041,7 @@ In the open template, an "Export for the DM-32" section:
 ## Phase 6a: reading the Baofeng DM-32UV
 
 The DM-32UV uses the same programming cable as the UV-82. Its protocol,
-backup format and decoding are in `docs/dm32.md` and `app/pipboy_dm32.py`; this
+backup format and decoding are in `docs/dm32.md` and `app/fieldcache_dm32.py`; this
 section is how the handheld service, portal, installer and page use them.
 **Phase 6a never writes to the DM-32UV.**
 
@@ -1051,14 +1051,14 @@ section is how the handheld service, portal, installer and page use them.
   "label": "Baofeng DM-32UV"}]`. Setting `radio` accepts `uv82` or `dm32`; any
   other value: 400 "The radio must be uv82 (Baofeng UV-82) or dm32 (Baofeng
   DM-32UV)." `GET /status` returns both in `radios` and the setting in `radio`.
-- `app/pipboy_handheld.py` imports `pipboy_dm32` from its own folder (put the
+- `app/fieldcache_handheld.py` imports `fieldcache_dm32` from its own folder (put the
   folder on `sys.path` first, so it works however the service is started).
 - `POST /download` reads the radio named by the `radio` setting. Busy, port
   choice, in-use and backup-limit rules are the same for both radios.
 - **DM-32UV read job.** Open the port at 115200 baud, 8 data bits, no parity, 1
   stop bit, read timeout 5 seconds, write timeout 2 seconds, and call
-  `pipboy_dm32.read_codeplug(port, progress)`. When the first try fails with
-  `pipboy_dm32.NO_ANSWER`, close the port, sleep 0.4 seconds, open it again and
+  `fieldcache_dm32.read_codeplug(port, progress)`. When the first try fails with
+  `fieldcache_dm32.NO_ANSWER`, close the port, sleep 0.4 seconds, open it again and
   try once more (a real DM-32UV sometimes ignores the first `PSEARCH` after the
   cable is plugged in). Always close the port at the end. In simulate mode use one
   `SimulatedDM32(seed_codeplug(), delay=<--sim-delay>)` for the service's
@@ -1098,8 +1098,8 @@ section is how the handheld service, portal, installer and page use them.
 ### Portal and install
 
 - `HANDHELD_PATH` also accepts `backups/dm32` (GET), proxied like the others.
-- `scripts/install_handheld_service.sh` also installs `app/pipboy_dm32.py` next to
-  `pipboy_handheld.py` (`install -m 0644`). `DeviceAllow=char-ttyUSB rw` already
+- `scripts/install_handheld_service.sh` also installs `app/fieldcache_dm32.py` next to
+  `fieldcache_handheld.py` (`install -m 0644`). `DeviceAllow=char-ttyUSB rw` already
   covers the cable.
 
 ### Page (phase 6a)
@@ -1110,7 +1110,7 @@ section is how the handheld service, portal, installer and page use them.
   `{"radio": id}` with `POST /settings` and redraws. Under them, when `radio` is
   `dm32`: "Reading only. Writing to the DM-32UV comes later."
 - Steps when `radio` is `dm32`: "Turn the radio off.", "Plug the programming cable
-  into the radio's side jack and into PipBoy-Cache.", "Turn the radio on.",
+  into the radio's side jack and into Field Cache.", "Turn the radio on.",
   "Select Read from radio." (the UV-82 steps stay as they are).
 - Backups list: each row also shows its `label`. A `dm32` row has "Show DM-32
   backup" and "Delete" only (no "Show channels", "Show settings" or "Make
@@ -1137,7 +1137,7 @@ section is how the handheld service, portal, installer and page use them.
 ## Phase 6b: writing to the Baofeng DM-32UV
 
 Phase 6b lets the owner change the DM-32UV's **analog channels and zones** from
-PipBoy-Cache: make a DM-32UV template from a DM-32UV backup, edit its analog
+Field Cache: make a DM-32UV template from a DM-32UV backup, edit its analog
 channels, add the channels of a UV-82 template (in a new zone), write it to the
 radio, and restore a DM-32UV backup. The protocol, the allowlist and the editing
 rules are in `docs/dm32.md` ("Phase 6b: writing"); this section is how the
@@ -1235,7 +1235,7 @@ updates `updated` and answers the template view.
   order with `add_channel`, then put in new zones of up to 64 channels with
   `add_zone`. Zone names: the UV-82 template's name with every character
   outside `0x20`-`0x7E` removed, spaces trimmed, cut to 10 characters and
-  trimmed again (`PipBoy` when nothing is left); a second or third zone uses
+  trimmed again (`Field Cache` when nothing is left); a second or third zone uses
   that name cut to 8 characters, trimmed, plus " 2" or " 3". Not enough
   `free_zones`: 400 "There is no room for another zone in this DM-32UV
   template." Nothing changes when anything fails. The answer is the template
@@ -1271,7 +1271,7 @@ are copied when the job starts.
    closed). Messages "Reading the radio before writing: block <done> of
    <total>." Save it as a backup with the note "Before writing <template name>"
    or "Before restoring <backup id>".
-2. The firmware must be in `TESTED_FIRMWARE`, else failed "PipBoy-Cache writes
+2. The firmware must be in `TESTED_FIRMWARE`, else failed "Field Cache writes
    only to DM-32UV radios with tested firmware (DM32.NRFB.01.050 or
    DM32.01.01.046). This radio reported firmware <firmware>. Nothing was
    written." Every target id must be live in the before read, else failed "The
@@ -1373,7 +1373,7 @@ this section changes it.
 - "Restore to radio" (enabled only when the selected radio is `dm32`) asks with
   `confirm()`: "Restore the backup from <date> to the DM-32UV? This puts the
   radio's channels and zones back the way they were in this backup.
-  PipBoy-Cache backs up the radio first and checks the result by reading it
+  Field Cache backs up the radio first and checks the result by reading it
   back." Then `POST /backups/restore` and the job panel.
 - **DM-32 view** (a DM-32UV backup): the line "Read only. Writing to the DM-32UV
   comes later." becomes "To change these channels, make a template from this
@@ -1423,7 +1423,7 @@ this section changes it.
     "zone"?}` and shows the API's error sentence.
   - "Write to radio" asks with `confirm()`: "Write the template "<name>" to the
     DM-32UV? This replaces the radio's channels and zones with the ones in this
-    template. PipBoy-Cache backs up the radio first and checks the result by
+    template. Field Cache backs up the radio first and checks the result by
     reading it back.", adding "<n> channels may break the rules (see Rules
     check)." when the template has issues. Then the job panel.
 - The UV-82 template editor is unchanged (its "Write to radio" stays disabled
@@ -1456,10 +1456,10 @@ Phase 7 adds four things:
    The rules check (Phase 5c) still lists issues and offers "Make receive
    only"; it never blocks a write.
 
-### UV-82 settings (`app/pipboy_uv82_settings.py`)
+### UV-82 settings (`app/fieldcache_uv82_settings.py`)
 
-A new module, standard library only, imported by `pipboy_handheld.py` from its
-own folder like `pipboy_dm32`. It never talks to the radio.
+A new module, standard library only, imported by `fieldcache_handheld.py` from its
+own folder like `fieldcache_dm32`. It never talks to the radio.
 
 `SETTINGS_ADDRESSES` = `(0x0E20, 0x0E30, 0x0E40, 0x1EE0)`: the radio addresses
 of the 16-byte blocks a settings write may send. The block at radio address
@@ -1550,7 +1550,7 @@ other address.
 
 - `GET /api/handheld/radio_settings?id=<backup id>` →
   `{"backup": meta, "radio", "settings": [...]}`. UV-82 backups use
-  `pipboy_uv82_settings.decode(image)`; DM-32UV backups use
+  `fieldcache_uv82_settings.decode(image)`; DM-32UV backups use
   `decode_settings(page_set(codeplug))` (`[]` when the backup has no live page
   `04`). Unknown id: 404 "That backup was not found."; a damaged file: 500
   "That backup file is damaged."
@@ -1653,7 +1653,7 @@ The service's one `SimulatedDM32` starts with `seed_codeplug(extended=True)`
 requests, so the portal's `HANDHELD_MAX_BODY` and the service's `MAX_BODY`
 both become 131072 bytes (larger bodies: 413 as before).
 `scripts/install_handheld_service.sh` also
-installs `app/pipboy_uv82_settings.py` next to `pipboy_handheld.py`
+installs `app/fieldcache_uv82_settings.py` next to `fieldcache_handheld.py`
 (`install -m 0644`).
 
 ### Page (phase 7)
@@ -1666,7 +1666,7 @@ installs `app/pipboy_uv82_settings.py` next to `pipboy_handheld.py`
   settings comes later."
 - **Settings editor** (`GET /radio_settings`): heading "Radio settings", the
   line "From the backup of <date>. Change what you need, then select Write
-  settings to radio. Only the settings you change are written. PipBoy-Cache
+  settings to radio. Only the settings you change are written. Field Cache
   backs up the radio first and checks the result by reading it back." Then one
   part per `group` (its name as a heading, in the order first seen) and one row
   per setting: a `<label>` for its control, the control (a select of
@@ -1678,7 +1678,7 @@ installs `app/pipboy_uv82_settings.py` next to `pipboy_handheld.py`
   nothing is changed). "Write settings to radio" is also disabled when the
   selected radio is not the backup's radio, with the line "Choose the <label>
   under Radio to write these settings." It asks with `confirm()`: "Write <n>
-  changed settings to the radio? PipBoy-Cache backs up the radio first and
+  changed settings to the radio? Field Cache backs up the radio first and
   checks the result by reading it back." ("1 changed setting"), posts only the
   changed settings (`{"id", "changes"}`), then shows the job panel. When
   `settings` is empty: "This backup does not have the radio's settings memory.
@@ -1712,13 +1712,13 @@ installs `app/pipboy_uv82_settings.py` next to `pipboy_handheld.py`
     12), "Save" and "Cancel", posting `POST /templates/radio_id`).
   - "Write to radio" asks: "Write the template "<name>" to the DM-32UV? This
     replaces the radio's channels, zones, talk groups and radio IDs with the
-    ones in this template. PipBoy-Cache backs up the radio first and checks the
+    ones in this template. Field Cache backs up the radio first and checks the
     result by reading it back." (plus the phase 6b rules sentence).
 - **UV-82 channel form:** whenever "Duplex" is not "Receive only", it shows
   `TX_NOTE` under the Duplex select.
 - "Restore to radio" asks: "Restore the backup from <date> to the DM-32UV? This
   puts the radio's channels, zones, talk groups, radio IDs and settings back
-  the way they were in this backup. PipBoy-Cache backs up the radio first and
+  the way they were in this backup. Field Cache backs up the radio first and
   checks the result by reading it back."
 - The job panel shows settings jobs like writes (title, three steps, backups).
 - Text only through `textContent`/`createElement`, no `innerHTML`, no

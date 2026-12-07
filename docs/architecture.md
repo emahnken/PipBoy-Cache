@@ -1,4 +1,4 @@
-# PipBoy-Cache Architecture Notes
+# Field Cache Architecture Notes
 
 ## Goals
 
@@ -26,7 +26,7 @@
 
 ### 3. Offline Maps
 
-PipBoy-Cache extracts offline maps from Protomaps and serves them locally as PMTiles.
+Field Cache extracts offline maps from Protomaps and serves them locally as PMTiles.
 
 Likely implementation options:
 
@@ -35,7 +35,7 @@ Likely implementation options:
 
 ### 4. Web Experience
 
-- The home page uses the PipBoy-Cache wordmark and five appearances: Terminal / Green (default), Terminal / Amber, Field / Olive, Charcoal / Blue, and Light
+- The home page uses the Field Cache wordmark and five appearances: Terminal / Green (default), Terminal / Amber, Field / Olive, Charcoal / Blue, and Light
 - First startup should present a basic configuration page before the normal dashboard experience
 - First-start choices should map directly to install-profile flags consumed by the shell installer
 - Once setup is marked complete, `/` should show the dashboard instead of the setup flow
@@ -46,7 +46,7 @@ Likely implementation options:
 - The UI should favor plain language for non-technical users and avoid internal terms where a simpler label will work
 - Each screen should present one clear decision at a time with one obvious next action
 - Technical detail belongs in secondary views, status panels, or documentation rather than the main setup flow
-- User-facing PipBoy-Cache screens should keep PipBoy-Cache branding primary. Upstream projects, catalogs, and source ecosystems can be credited in documentation or quiet attribution notes, but section titles and main interaction labels should remain PipBoy-Cache-specific and generic for end users
+- User-facing Field Cache screens should keep Field Cache branding primary. Upstream projects, catalogs, and source ecosystems can be credited in documentation or quiet attribution notes, but section titles and main interaction labels should remain Field Cache-specific and generic for end users
 
 ### 5. Local Portal API
 
@@ -57,14 +57,14 @@ Likely implementation options:
 ### 6. Service Routing
 
 - Nginx serves the main site and static sections
-- `/kiwix/` proxies to the local Kiwix service. Library rebuilds apply PipBoy-Cache topic tags so dashboard links open filtered views.
+- `/kiwix/` proxies to the local Kiwix service. Library rebuilds apply Field Cache topic tags so dashboard links open filtered views.
 - `/api` proxies to the local portal API
 - `/admin` and `/maps` are served as static app sections
 - The dedicated Kiwix port serves either the real Kiwix library or a placeholder page if no library is available yet
 
 ## Security
 
-Reading content, maps, and first-run setup need no password. Power, storage, Wi-Fi, service, file, and delete actions remain locked until an admin password is set in Settings. The hotspot has no default passphrase and cannot be enabled until a passphrase of 12 to 63 characters is chosen. The root-sourced `config/preppercache.env` is owned by root with mode 600.
+Reading content, maps, and first-run setup need no password. Power, storage, Wi-Fi, service, file, and delete actions remain locked until an admin password is set in Settings. The hotspot has no default passphrase and cannot be enabled until a passphrase of 12 to 63 characters is chosen. The root-sourced `config/fieldcache.env` is owned by root with mode 600.
 
 MapLibre, PMTiles, and basemaps JavaScript/CSS downloads are verified with SHA-256 before installation. Basemap fonts and sprites are pinned to assets commit `028c18f713baecad011301ff7a69acc39bcc2ae7`; the commit pin controls their source because GitHub zip archives are not byte-stable. Nginx sends `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`, including locations with their own headers.
 
@@ -76,14 +76,14 @@ server certificates can then be renewed without updating the phones. Replacing
 the authority with `renew-authority` requires installing the new authority on clients.
 
 Private keys (`authority.key`, `server.key`) and certificates (`authority.crt`,
-`server.crt`) live in `/etc/preppercache/tls` by default. The public authority
-certificate and `authority.json` status live in `/srv/preppercache/tls-public`.
-These paths can be changed with `PREPPERCACHE_TLS_DIR` and
-`PREPPERCACHE_TLS_PUBLIC_DIR`.
+`server.crt`) live in `/etc/fieldcache/tls` by default. The public authority
+certificate and `authority.json` status live in `/srv/fieldcache/tls-public`.
+These paths can be changed with `FIELDCACHE_TLS_DIR` and
+`FIELDCACHE_TLS_PUBLIC_DIR`.
 
 Nginx serves the portal on HTTPS port 443. Port 80 serves only the trust page,
 its theme assets, and public authority downloads; other requests redirect to HTTPS.
-The `preppercache-tls-renew.timer` runs daily and shortly after boot, checking
+The `fieldcache-tls-renew.timer` runs daily and shortly after boot, checking
 certificates and reloading active nginx when renewal changes them. Private keys
 are created on the device and never belong in the repository or a backup shared
 with others.
@@ -130,7 +130,7 @@ Optional raster PMTiles terrain companions use the base map filename under
 installations store the file in the install directory's `terrain` subdirectory
 and link it into the maps root. The default source is Mapterhorn's public
 `https://download.mapterhorn.com/planet.pmtiles` archive;
-`PREPPERCACHE_MAP_TERRAIN_SOURCE` can select a local archive or HTTPS source.
+`FIELDCACHE_MAP_TERRAIN_SOURCE` can select a local archive or HTTPS source.
 Terrarium-encoded WebP elevation tiles are extracted through zoom 12. Hillshade
 and contour lines are drawn in the browser. Credits: Mapterhorn; USGS 3DEP is
 public domain, while data for other countries is mostly CC BY.
@@ -148,7 +148,7 @@ PMTiles header bounds. For `state-arizona.pmtiles`, the companion is
 `<maps_root>/overlays/state-arizona.obstacles.geojson`, served at
 `/pmtiles/overlays/state-arizona.obstacles.geojson`. The source is the FAA Digital Obstacle File, public domain and refreshed daily by the FAA. The default is
 `https://aeronav.faa.gov/Obst_Data/DAILY_DOF_CSV.ZIP`;
-`PREPPERCACHE_MAP_OBSTACLES_SOURCE` can override it with an HTTPS URL.
+`FIELDCACHE_MAP_OBSTACLES_SOURCE` can override it with an HTTPS URL.
 Downloads are capped at 200 MiB and the uncompressed CSV at 1 GiB.
 
 `GET /api/maps/obstacles` lists companions; `POST /api/maps/obstacles` queues
@@ -165,7 +165,7 @@ For `state-arizona.pmtiles`, power lines are stored in
 Electric Power Transmission Lines, U.S. Government / HIFLD, archived with data
 as of September 30, 2024, hosted by Esri's U.S. Federal Datasets service.
 Only the map's bounding box is requested, in pages. Removing a map also removes
-its power lines file. `PREPPERCACHE_MAP_POWERLINES_SOURCE` overrides the HTTPS
+its power lines file. `FIELDCACHE_MAP_POWERLINES_SOURCE` overrides the HTTPS
 source. The `/api/maps/powerlines` catalog and job routes share map job state;
 `/api/maps/powerlines/remove` requires an admin password.
 
@@ -181,7 +181,7 @@ Only high-risk zones (1% annual chance, including floodways) and moderate-risk
 zones (0.2% annual chance) inside the map's bounding box are requested, in pages,
 with shapes simplified to about 30 meters. FEMA has not mapped every area; a
 place with no zone is not necessarily safe. Removing a map removes its flood
-zone file. `PREPPERCACHE_MAP_FLOODZONES_SOURCE` overrides the HTTPS source.
+zone file. `FIELDCACHE_MAP_FLOODZONES_SOURCE` overrides the HTTPS source.
 The `/api/maps/floodzones` catalog and job routes share map job state;
 `/api/maps/floodzones/remove` requires an admin password.
 

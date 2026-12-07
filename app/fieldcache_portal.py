@@ -34,11 +34,11 @@ from urllib.parse import urlparse
 from urllib import error, parse, request
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from preppercache_vault import KeyVault, VaultError
+from fieldcache_vault import KeyVault, VaultError
 try:
-    import pipboy_repeaterbook
+    import fieldcache_repeaterbook
 except Exception:
-    pipboy_repeaterbook = None
+    fieldcache_repeaterbook = None
 
 KIWIX_MIRROR_ROOT = "https://cdimage.debian.org/mirror/kiwix.org/zim/"
 MAP_TERRAIN_SOURCE_DEFAULT = "https://download.mapterhorn.com/planet.pmtiles"
@@ -74,7 +74,7 @@ ZIM_DOWNLOAD_STEPS = {
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="PipBoy-Cache portal API service.")
+    parser = argparse.ArgumentParser(description="Field Cache portal API service.")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8081)
     parser.add_argument("--repo-root", required=True)
@@ -635,7 +635,7 @@ SIGINT_PATH = re.compile(
     r"|aircraft|aircraft/tracks|aircraft/import)"
 )
 SIGINT_MAX_BODY = 131072
-SIGINT_DOWN_ERROR = "The PortaPack service is not running. Check the pipboy-sigint service."
+SIGINT_DOWN_ERROR = "The PortaPack service is not running. Check the fieldcache-sigint service."
 PROXY_CHUNK = 65536
 REPEATERS_PATH = re.compile(
     r"/api/repeaters/(status|lists|import/preview|import|lists/delete|repeaters|repeaters/map|repeaters/save"
@@ -643,11 +643,11 @@ REPEATERS_PATH = re.compile(
 )
 # A 2 MB file sent as one JSON string, with room for escapes.
 REPEATERS_MAX_BODY = 2_400_000
-REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the pipboy-repeaters service."
+REPEATERS_DOWN_ERROR = "The repeater service is not running. Check the fieldcache-repeaters service."
 HANDHELD_PATH = re.compile(r"/api/handheld/(status|settings|download|job|backups|backups/channels|backups/settings|backups/delete|templates|templates/get|templates/create|templates/rename|templates/delete|templates/channel|templates/remove|templates/move|templates/write|templates/receive_only|templates/dm32|backups/dm32|templates/import|backups/restore|radio_settings|radio_settings/write|templates/add_channels|templates/talk_group|templates/radio_id)")
 # Up to 200 channels in one templates/add_channels request (phase 7).
 HANDHELD_MAX_BODY = 131072
-HANDHELD_DOWN_ERROR = "The handheld radio service is not running. Check the pipboy-handheld service."
+HANDHELD_DOWN_ERROR = "The handheld radio service is not running. Check the fieldcache-handheld service."
 # RepeaterBook searches run in the portal itself because it holds the unlocked key vault.
 REPEATERBOOK_POST_PATH = re.compile(r"/api/repeaterbook/(token|token/delete|test|search)")
 REPEATERBOOK_MAX_BODY = 4096
@@ -659,19 +659,19 @@ REPEATERBOOK_VAULT_ERRORS = {
 
 
 def mesh_service_url() -> str:
-    return os.environ.get("PIPBOY_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
+    return os.environ.get("FIELDCACHE_MESH_URL", "http://127.0.0.1:8095").rstrip("/")
 
 
 def sigint_service_url() -> str:
-    return os.environ.get("PIPBOY_SIGINT_URL", "http://127.0.0.1:8096").rstrip("/")
+    return os.environ.get("FIELDCACHE_SIGINT_URL", "http://127.0.0.1:8096").rstrip("/")
 
 
 def repeaters_service_url() -> str:
-    return os.environ.get("PIPBOY_REPEATERS_URL", "http://127.0.0.1:8097").rstrip("/")
+    return os.environ.get("FIELDCACHE_REPEATERS_URL", "http://127.0.0.1:8097").rstrip("/")
 
 
 def handheld_service_url() -> str:
-    return os.environ.get("PIPBOY_HANDHELD_URL", "http://127.0.0.1:8098").rstrip("/")
+    return os.environ.get("FIELDCACHE_HANDHELD_URL", "http://127.0.0.1:8098").rstrip("/")
 
 
 def validate_ap_passphrase(value: object) -> str:
@@ -688,7 +688,7 @@ class AdminAccessError(Exception):
 
 
 class AdminAccess:
-    COOKIE = "preppercache_admin"
+    COOKIE = "fieldcache_admin"
     SESSION_SECONDS = 8 * 60 * 60
     HASH_ITERATIONS = 600_000
     ATTEMPT_LIMIT = 5
@@ -802,7 +802,7 @@ class PortalState:
         self.repo_root = repo_root
         self.data_dir = data_dir
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.preppercache_env = Path(os.environ.get("PREPPERCACHE_ENV_FILE") or self.repo_root / "config" / "preppercache.env")
+        self.fieldcache_env = Path(os.environ.get("FIELDCACHE_ENV_FILE") or self.repo_root / "config" / "fieldcache.env")
         self.install_profile_env = self.repo_root / "config" / "install-profile.env"
         self.admin_access = AdminAccess(self.data_dir / "admin-password.json")
         self.key_vault = KeyVault(self.data_dir / "key-vault.json", self.data_dir / "key-vault-audit.log")
@@ -837,9 +837,9 @@ class PortalState:
 
     def tls_status(self) -> dict:
         download = {"download_path": "/trust/authority.crt"}
-        script = os.environ.get("PREPPERCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
+        script = os.environ.get("FIELDCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
         env = os.environ.copy()
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
         try:
             result = subprocess.run(
                 ["bash", str(script), "status"], capture_output=True, text=True,
@@ -864,9 +864,9 @@ class PortalState:
         if not isinstance(kind, str) or kind not in {"server", "authority"}:
             raise ValueError("Choose the server certificate or the certificate authority.")
         with self.tls_lock:
-            script = os.environ.get("PREPPERCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
+            script = os.environ.get("FIELDCACHE_TLS_SCRIPT") or self.repo_root / "scripts" / "manage_tls.sh"
             env = os.environ.copy()
-            env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+            env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
             try:
                 result = subprocess.run(
                     ["bash", str(script), "renew-" + kind, "--reload"], capture_output=True,
@@ -1140,8 +1140,8 @@ class PortalState:
     def setup_storage_summary(self) -> dict:
         total, used, free = shutil.disk_usage("/")
         volumes = self.storage_volumes()
-        env = read_env_file(self.preppercache_env)
-        profile = env.get("PREPPERCACHE_ZIM_PROFILE", "essential").strip().lower() or "essential"
+        env = read_env_file(self.fieldcache_env)
+        profile = env.get("FIELDCACHE_ZIM_PROFILE", "essential").strip().lower() or "essential"
         if profile not in {"essential", "standard", "comprehensive"}:
             profile = "essential"
         tier_catalog = self.kiwix_tier_catalog()
@@ -1177,8 +1177,8 @@ class PortalState:
             "zim_profile": profile,
             "kolibri_estimated_mb": 1500,
             "kolibri_installed": kolibri_installed,
-            "kolibri_url": f"http://{self.detect_primary_host()}:{env.get('PREPPERCACHE_KOLIBRI_PORT', '8082')}/",
-            "zim_mode": env.get("PREPPERCACHE_ZIM_MODE", "full"),
+            "kolibri_url": f"http://{self.detect_primary_host()}:{env.get('FIELDCACHE_KOLIBRI_PORT', '8082')}/",
+            "zim_mode": env.get("FIELDCACHE_ZIM_MODE", "full"),
             "warning_free_percent": 10,
             "volumes": volumes,
         }
@@ -1187,13 +1187,13 @@ class PortalState:
         if not self.admin_access.status("")["enabled"]:
             return False
         try:
-            validate_ap_passphrase(read_env_file(self.preppercache_env).get("PREPPERCACHE_AP_PASSPHRASE", ""))
+            validate_ap_passphrase(read_env_file(self.fieldcache_env).get("FIELDCACHE_AP_PASSPHRASE", ""))
         except ValueError:
             return False
         return True
 
     def load_state(self) -> dict:
-        preppercache = read_env_file(self.preppercache_env)
+        fieldcache = read_env_file(self.fieldcache_env)
         profile = read_env_file(self.install_profile_env)
         custom_selection = self.read_custom_zim_selection()
         wikipedia_catalog = self.wikipedia_catalog()
@@ -1202,7 +1202,7 @@ class PortalState:
             for option in wikipedia_catalog["options"]
             if str(option.get("id", "")).strip()
         ]
-        wikipedia_option = preppercache.get("PREPPERCACHE_WIKIPEDIA_OPTION", "top-mini")
+        wikipedia_option = fieldcache.get("FIELDCACHE_WIKIPEDIA_OPTION", "top-mini")
         if wikipedia_ids and wikipedia_option not in wikipedia_ids:
             wikipedia_option = "top-mini" if "top-mini" in wikipedia_ids else wikipedia_ids[0]
         state = read_json(
@@ -1222,16 +1222,16 @@ class PortalState:
                 "install_ka_lite": profile.get("INSTALL_KA_LITE", "0") == "1",
                 "wikipedia_option": wikipedia_option,
                 "zim_mirror": self.zim_catalog_root(),
-                "ap_enabled": preppercache.get("PREPPERCACHE_AP_ENABLED", "0") == "1",
-                "zim_mode": preppercache.get("PREPPERCACHE_ZIM_MODE", "full"),
-                "zim_profile": preppercache.get("PREPPERCACHE_ZIM_PROFILE", "essential"),
+                "ap_enabled": fieldcache.get("FIELDCACHE_AP_ENABLED", "0") == "1",
+                "zim_mode": fieldcache.get("FIELDCACHE_ZIM_MODE", "full"),
+                "zim_profile": fieldcache.get("FIELDCACHE_ZIM_PROFILE", "essential"),
                 "custom_zim_count": len(custom_selection.get("selected_items", [])),
             },
             "storage": self.setup_storage_summary(),
         }
 
     def maps_env(self) -> dict[str, str]:
-        return read_env_file(self.preppercache_env)
+        return read_env_file(self.fieldcache_env)
 
     def kiwix_library_dir(self) -> Path:
         env = self.maps_env()
@@ -1239,24 +1239,24 @@ class PortalState:
 
     def preferred_zim_install_dir(self) -> Path:
         env = self.maps_env()
-        configured = env.get("PREPPERCACHE_ZIM_INSTALL_DIR", "").strip()
+        configured = env.get("FIELDCACHE_ZIM_INSTALL_DIR", "").strip()
         return Path(configured) if configured else self.kiwix_library_dir()
 
     def preferred_wikipedia_install_dir(self) -> Path:
         env = self.maps_env()
-        configured = env.get("PREPPERCACHE_WIKIPEDIA_INSTALL_DIR", "").strip()
+        configured = env.get("FIELDCACHE_WIKIPEDIA_INSTALL_DIR", "").strip()
         if configured:
             return Path(configured)
         return self.preferred_zim_install_dir()
 
     def preferred_map_install_dir(self) -> Path:
         env = self.maps_env()
-        configured = env.get("PREPPERCACHE_MAP_INSTALL_DIR", "").strip()
+        configured = env.get("FIELDCACHE_MAP_INSTALL_DIR", "").strip()
         return Path(configured) if configured else self.maps_root()
 
     def custom_zim_manifest_path(self) -> Path:
         env = self.maps_env()
-        configured = env.get("PREPPERCACHE_ZIM_CUSTOM_URL_FILE")
+        configured = env.get("FIELDCACHE_ZIM_CUSTOM_URL_FILE")
         if configured:
             return Path(configured)
         return self.repo_root / "config" / "kiwix-zim-urls.custom.txt"
@@ -1266,14 +1266,14 @@ class PortalState:
 
     def custom_zim_selection_path(self) -> Path:
         env = self.maps_env()
-        configured = env.get("PREPPERCACHE_ZIM_CUSTOM_SELECTION_FILE")
+        configured = env.get("FIELDCACHE_ZIM_CUSTOM_SELECTION_FILE")
         if configured:
             return Path(configured)
         return self.repo_root / "config" / "kiwix-zim-selection.json"
 
     def custom_base_profile(self) -> str | None:
         env = self.maps_env()
-        value = env.get("PREPPERCACHE_ZIM_CUSTOM_BASE_PROFILE", "essential").strip().lower()
+        value = env.get("FIELDCACHE_ZIM_CUSTOM_BASE_PROFILE", "essential").strip().lower()
         if value in {"", "none", "empty"}:
             return None
         if value in {"essential", "standard", "comprehensive"}:
@@ -1282,7 +1282,7 @@ class PortalState:
 
     def maps_root(self) -> Path:
         env = self.maps_env()
-        return Path(env.get("PREPPERCACHE_MAP_PMTILES_ROOT", "/maps"))
+        return Path(env.get("FIELDCACHE_MAP_PMTILES_ROOT", "/maps"))
 
     def install_destinations(self, kind: str) -> list[dict[str, object]]:
         if kind == "zims":
@@ -1325,7 +1325,7 @@ class PortalState:
                 continue
             if not volume.get("mounted"):
                 continue
-            layout = volume.get("preppercache_layout") or {}
+            layout = volume.get("fieldcache_layout") or {}
             if not layout.get(layout_key):
                 continue
             mountpoint = str(volume.get("mountpoint") or "").strip()
@@ -1393,7 +1393,7 @@ class PortalState:
         for volume in self.storage_volumes():
             if not volume.get("mounted"):
                 continue
-            layout = volume.get("preppercache_layout") or {}
+            layout = volume.get("fieldcache_layout") or {}
             if not layout.get(directory_name):
                 continue
             mountpoint = str(volume.get("mountpoint") or "").strip()
@@ -1486,13 +1486,13 @@ class PortalState:
 
     def maps_web_root(self) -> Path:
         env = self.maps_env()
-        return Path(env.get("PREPPERCACHE_MAPS_ROOT", "/srv/preppercache/www/maps"))
+        return Path(env.get("FIELDCACHE_MAPS_ROOT", "/srv/fieldcache/www/maps"))
 
     def terrain_root(self) -> Path:
         return self.maps_root() / "terrain"
 
     def terrain_source(self) -> str:
-        return self.maps_env().get("PREPPERCACHE_MAP_TERRAIN_SOURCE", "").strip() or MAP_TERRAIN_SOURCE_DEFAULT
+        return self.maps_env().get("FIELDCACHE_MAP_TERRAIN_SOURCE", "").strip() or MAP_TERRAIN_SOURCE_DEFAULT
 
     def terrain_files(self) -> dict[str, int]:
         root = self.terrain_root()
@@ -1552,7 +1552,7 @@ class PortalState:
         return self.maps_root() / "overlays"
 
     def obstacles_source(self) -> str:
-        return self.maps_env().get("PREPPERCACHE_MAP_OBSTACLES_SOURCE", "").strip() or MAP_OBSTACLES_SOURCE_DEFAULT
+        return self.maps_env().get("FIELDCACHE_MAP_OBSTACLES_SOURCE", "").strip() or MAP_OBSTACLES_SOURCE_DEFAULT
 
     def obstacle_files(self) -> dict:
         root = self.obstacles_root()
@@ -1604,7 +1604,7 @@ class PortalState:
         return self.maps_status()
 
     def powerlines_source(self) -> str:
-        return self.maps_env().get("PREPPERCACHE_MAP_POWERLINES_SOURCE", "").strip() or MAP_POWERLINES_SOURCE_DEFAULT
+        return self.maps_env().get("FIELDCACHE_MAP_POWERLINES_SOURCE", "").strip() or MAP_POWERLINES_SOURCE_DEFAULT
 
     def powerline_files(self) -> dict:
         root = self.obstacles_root()
@@ -1656,7 +1656,7 @@ class PortalState:
         return self.maps_status()
 
     def floodzones_source(self) -> str:
-        return self.maps_env().get("PREPPERCACHE_MAP_FLOODZONES_SOURCE", "").strip() or MAP_FLOODZONES_SOURCE_DEFAULT
+        return self.maps_env().get("FIELDCACHE_MAP_FLOODZONES_SOURCE", "").strip() or MAP_FLOODZONES_SOURCE_DEFAULT
 
     def floodzone_files(self) -> dict:
         root = self.obstacles_root()
@@ -1709,7 +1709,7 @@ class PortalState:
 
     def active_pmtiles_file(self) -> str:
         env = self.maps_env()
-        return env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
+        return env.get("FIELDCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
 
     def list_pmtiles_packages(self, valid_only: bool = False) -> list[str]:
         self.sync_external_content_links()
@@ -1751,7 +1751,7 @@ class PortalState:
         maps_web_root = self.maps_web_root()
         maps_web_root.mkdir(parents=True, exist_ok=True)
         status = self.maps_status()
-        active_file = env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
+        active_file = env.get("FIELDCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
         active_path = self.maps_root() / active_file
         cache_buster = ""
         if active_path.exists() and active_path.is_file():
@@ -1760,13 +1760,13 @@ class PortalState:
         config = {
             "pmtilesUrl": f"/pmtiles/{active_file}{cache_buster}",
             "pmtilesFile": active_file,
-            "flavor": env.get("PREPPERCACHE_MAP_STYLE_FLAVOR", "light"),
-            "language": env.get("PREPPERCACHE_MAP_LANGUAGE", "en"),
-            "defaultLat": float(env.get("PREPPERCACHE_MAP_DEFAULT_LAT", "39.8283")),
-            "defaultLon": float(env.get("PREPPERCACHE_MAP_DEFAULT_LON", "-98.5795")),
-            "defaultZoom": int(env.get("PREPPERCACHE_MAP_DEFAULT_ZOOM", "4")),
-            "minZoom": int(env.get("PREPPERCACHE_MAP_MIN_ZOOM", "2")),
-            "maxZoom": int(env.get("PREPPERCACHE_MAP_MAX_ZOOM", "20")),
+            "flavor": env.get("FIELDCACHE_MAP_STYLE_FLAVOR", "light"),
+            "language": env.get("FIELDCACHE_MAP_LANGUAGE", "en"),
+            "defaultLat": float(env.get("FIELDCACHE_MAP_DEFAULT_LAT", "39.8283")),
+            "defaultLon": float(env.get("FIELDCACHE_MAP_DEFAULT_LON", "-98.5795")),
+            "defaultZoom": int(env.get("FIELDCACHE_MAP_DEFAULT_ZOOM", "4")),
+            "minZoom": int(env.get("FIELDCACHE_MAP_MIN_ZOOM", "2")),
+            "maxZoom": int(env.get("FIELDCACHE_MAP_MAX_ZOOM", "20")),
         }
         (maps_web_root / "config.json").write_text(json.dumps(config, indent=2) + "\n")
         (maps_web_root / "state.json").write_text(json.dumps(status, indent=2) + "\n")
@@ -1774,7 +1774,7 @@ class PortalState:
     def maps_status(self) -> dict:
         env = self.maps_env()
         root = self.maps_root()
-        active_file = env.get("PREPPERCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
+        active_file = env.get("FIELDCACHE_MAP_PMTILES_FILE", "basemap.pmtiles")
         active_path = root / active_file
         inventory = self.pmtiles_inventory()
         valid_packages = [item["name"] for item in inventory if item["valid"]]
@@ -1808,8 +1808,8 @@ class PortalState:
             "floodzone_files": self.floodzone_files(),
             "floodzones_source": self.floodzones_source(),
             "inventory": inventory,
-            "flavor": env.get("PREPPERCACHE_MAP_STYLE_FLAVOR", "light"),
-            "language": env.get("PREPPERCACHE_MAP_LANGUAGE", "en"),
+            "flavor": env.get("FIELDCACHE_MAP_STYLE_FLAVOR", "light"),
+            "language": env.get("FIELDCACHE_MAP_LANGUAGE", "en"),
             "install_dir": str(self.preferred_map_install_dir()),
             "install_destinations": self.install_destinations("maps"),
         }
@@ -1861,7 +1861,7 @@ class PortalState:
             "--wikipedia-options",
             str(self.repo_root / "catalog" / "wikipedia.yaml"),
             "--wikipedia-choice",
-            self.maps_env().get("PREPPERCACHE_WIKIPEDIA_OPTION", "top-mini"),
+            self.maps_env().get("FIELDCACHE_WIKIPEDIA_OPTION", "top-mini"),
         ]
         result = subprocess.run(
             command,
@@ -1900,7 +1900,7 @@ class PortalState:
             merged_urls.append((str(item["category"]), str(item["name"]), url))
 
         lines = [
-            f"# Custom PipBoy-Cache ZIM selection from {catalog_root}",
+            f"# Custom Field Cache ZIM selection from {catalog_root}",
             f"# Saved at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
             f"# Base preset: {profile_to_preset(base_profile)}",
             f"# Resource count: {len(merged_urls)}",
@@ -1921,7 +1921,7 @@ class PortalState:
         manifest = self.extra_zim_manifest_path()
         manifest.parent.mkdir(parents=True, exist_ok=True)
         lines = [
-            f"# Extra PipBoy-Cache ZIM selection from {catalog_root}",
+            f"# Extra Field Cache ZIM selection from {catalog_root}",
             f"# Saved at: {time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}",
             f"# Resource count: {len(items)}",
             "",
@@ -1970,8 +1970,8 @@ class PortalState:
 
     def current_base_content_filenames(self) -> set[str]:
         env = self.maps_env()
-        mode = env.get("PREPPERCACHE_ZIM_MODE", "full")
-        wikipedia_option = env.get("PREPPERCACHE_WIKIPEDIA_OPTION", "top-mini")
+        mode = env.get("FIELDCACHE_ZIM_MODE", "full")
+        wikipedia_option = env.get("FIELDCACHE_WIKIPEDIA_OPTION", "top-mini")
         resources: list[dict[str, object]] = []
         if mode == "quick-test":
             for url in self.read_manifest_urls(self.repo_root / "config" / "kiwix-zim-urls.quick-test.txt"):
@@ -1981,7 +1981,7 @@ class PortalState:
             if base_profile:
                 resources = self.curated_resources(base_profile, wikipedia_option)
         else:
-            profile = env.get("PREPPERCACHE_ZIM_PROFILE", "essential").strip().lower() or "essential"
+            profile = env.get("FIELDCACHE_ZIM_PROFILE", "essential").strip().lower() or "essential"
             resources = self.curated_resources(profile, wikipedia_option)
         return {
             str(item.get("filename", "")).strip()
@@ -1993,7 +1993,7 @@ class PortalState:
         req = request.Request(
             url,
             headers={
-                "User-Agent": "PipBoy-Cache-Portal",
+                "User-Agent": "FieldCache-Portal",
             },
         )
         with request.urlopen(req, timeout=30) as response:
@@ -2011,7 +2011,7 @@ class PortalState:
         return mirror
 
     def zim_catalog_root(self) -> str:
-        root = self.maps_env().get("PREPPERCACHE_ZIM_CATALOG_URL", "").strip().rstrip("/")
+        root = self.maps_env().get("FIELDCACHE_ZIM_CATALOG_URL", "").strip().rstrip("/")
         if root in {"", "https://download.kiwix.org/zim"}:
             return KIWIX_MIRROR_ROOT
         return root + "/"
@@ -2191,8 +2191,8 @@ class PortalState:
                     "is_extra": item["name"] not in base_filenames,
                 }
             )
-        mode = env.get("PREPPERCACHE_ZIM_MODE", "full")
-        profile = env.get("PREPPERCACHE_ZIM_PROFILE", "essential")
+        mode = env.get("FIELDCACHE_ZIM_MODE", "full")
+        profile = env.get("FIELDCACHE_ZIM_PROFILE", "essential")
         if mode == "custom":
             library_preset = "custom"
         elif mode == "quick-test":
@@ -2204,7 +2204,7 @@ class PortalState:
             "profile": profile,
             "library_preset": library_preset,
             "custom_base_preset": profile_to_preset(self.custom_base_profile()),
-            "wikipedia_option": env.get("PREPPERCACHE_WIKIPEDIA_OPTION", "top-mini"),
+            "wikipedia_option": env.get("FIELDCACHE_WIKIPEDIA_OPTION", "top-mini"),
             "library_root": str(self.kiwix_library_dir()),
             "catalog_root": self.zim_catalog_root(),
             "zim_mirrors": self.zim_mirrors(),
@@ -2250,13 +2250,13 @@ class PortalState:
 
         env = self.maps_env()
         seen = {item["name"] for item in self.list_installed_zims()}
-        wikipedia_choice = env.get("PREPPERCACHE_WIKIPEDIA_OPTION", "top-mini")
+        wikipedia_choice = env.get("FIELDCACHE_WIKIPEDIA_OPTION", "top-mini")
         resources = {item["filename"]: item for item in self.curated_resources(profile, wikipedia_choice)}
         levels = ("essential", "standard", "comprehensive")
-        previous = env.get("PREPPERCACHE_ZIM_PROFILE", "essential")
-        if env.get("PREPPERCACHE_ZIM_MODE") == "custom":
+        previous = env.get("FIELDCACHE_ZIM_PROFILE", "essential")
+        if env.get("FIELDCACHE_ZIM_MODE") == "custom":
             previous = self.custom_base_profile()
-        if env.get("PREPPERCACHE_ZIM_MODE") == "quick-test" or previous not in levels:
+        if env.get("FIELDCACHE_ZIM_MODE") == "quick-test" or previous not in levels:
             previous = None
         downgrade = previous is not None and levels.index(profile) < levels.index(previous)
         previous_files = {item["filename"] for item in self.curated_resources(previous, wikipedia_choice)} if previous else set()
@@ -2346,9 +2346,9 @@ class PortalState:
         return {"content": self.content_status(), "apply": apply}
 
     def activate_content_profile(self, profile: str) -> None:
-        update_env_file(self.preppercache_env, {
-            "PREPPERCACHE_ZIM_MODE": "full",
-            "PREPPERCACHE_ZIM_PROFILE": profile,
+        update_env_file(self.fieldcache_env, {
+            "FIELDCACHE_ZIM_MODE": "full",
+            "FIELDCACHE_ZIM_PROFILE": profile,
         })
 
     def remove_downgrade_files(self, job: dict) -> None:
@@ -2377,7 +2377,7 @@ class PortalState:
         if "zim_mirror" in payload:
             mirror = self.validate_zim_mirror(payload["zim_mirror"])
             if mirror != self.zim_catalog_root():
-                update_env_file(self.preppercache_env, {"PREPPERCACHE_ZIM_CATALOG_URL": mirror})
+                update_env_file(self.fieldcache_env, {"FIELDCACHE_ZIM_CATALOG_URL": mirror})
                 with self.content_catalog_lock:
                     self.content_catalog_refresh_attempt = 0
                     self.content_catalog_refresh_error = None
@@ -2385,8 +2385,8 @@ class PortalState:
         env = self.maps_env()
         library_preset = payload.get("library_preset")
         if library_preset is None:
-            current_mode = env.get("PREPPERCACHE_ZIM_MODE", "full")
-            current_profile = env.get("PREPPERCACHE_ZIM_PROFILE", "essential")
+            current_mode = env.get("FIELDCACHE_ZIM_MODE", "full")
+            current_profile = env.get("FIELDCACHE_ZIM_PROFILE", "essential")
             library_preset = "custom" if current_mode == "custom" else profile_to_preset(current_profile)
         if library_preset not in {"compact", "full", "custom", "quick-test"}:
             raise ValueError("Invalid library_preset")
@@ -2401,23 +2401,23 @@ class PortalState:
         install_dir = payload.get("install_dir")
         if install_dir is not None:
             validated_install_dir = self.validate_install_destination("zims", str(install_dir).strip())
-            updates["PREPPERCACHE_ZIM_INSTALL_DIR"] = validated_install_dir
+            updates["FIELDCACHE_ZIM_INSTALL_DIR"] = validated_install_dir
             # The Content settings page exposes a single destination selector for
             # new ZIM downloads, so keep the Wikipedia-specific path aligned too.
-            updates["PREPPERCACHE_WIKIPEDIA_INSTALL_DIR"] = validated_install_dir
+            updates["FIELDCACHE_WIKIPEDIA_INSTALL_DIR"] = validated_install_dir
             if not any(key in payload for key in ("library_preset", "custom_base_preset", "selected_paths")):
-                update_env_file(self.preppercache_env, updates)
+                update_env_file(self.fieldcache_env, updates)
                 return self.content_status()
         if library_preset == "quick-test":
-            updates["PREPPERCACHE_ZIM_MODE"] = "quick-test"
+            updates["FIELDCACHE_ZIM_MODE"] = "quick-test"
         elif library_preset == "custom":
-            updates["PREPPERCACHE_ZIM_MODE"] = "custom"
-            updates["PREPPERCACHE_ZIM_CUSTOM_BASE_PROFILE"] = preset_to_profile(custom_base_preset) or "none"
+            updates["FIELDCACHE_ZIM_MODE"] = "custom"
+            updates["FIELDCACHE_ZIM_CUSTOM_BASE_PROFILE"] = preset_to_profile(custom_base_preset) or "none"
         else:
-            updates["PREPPERCACHE_ZIM_MODE"] = "full"
+            updates["FIELDCACHE_ZIM_MODE"] = "full"
             mapped_profile = preset_to_profile(library_preset)
             if mapped_profile:
-                updates["PREPPERCACHE_ZIM_PROFILE"] = mapped_profile
+                updates["FIELDCACHE_ZIM_PROFILE"] = mapped_profile
 
         selected_paths = payload.get("selected_paths")
         catalog = None
@@ -2456,7 +2456,7 @@ class PortalState:
                         self.custom_base_profile(),
                     )
 
-        update_env_file(self.preppercache_env, updates)
+        update_env_file(self.fieldcache_env, updates)
         return self.content_status()
 
     def download_selected_extra_zims(self, payload: dict) -> dict:
@@ -2538,7 +2538,7 @@ class PortalState:
             if len(header) != 80 or header[:4] != b"ZIM\x04":
                 raise ValueError("This file does not have a valid ZIM header.")
             identity = destination.stat()
-            staging = destination / ".preppercache-upload-tmp"
+            staging = destination / ".fieldcache-upload-tmp"
             staging.mkdir(mode=0o700, exist_ok=True)
             if staging.is_symlink() or not staging.is_dir():
                 raise ValueError("The upload staging directory is unavailable.")
@@ -2608,9 +2608,9 @@ class PortalState:
                 continue
 
         env = dict(os.environ)
-        env.update(read_env_file(self.preppercache_env))
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+        env.update(read_env_file(self.fieldcache_env))
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
         subprocess.run(
             [str(self.repo_root / "scripts" / "rebuild_kiwix_library.sh")],
             cwd=self.repo_root,
@@ -2620,7 +2620,7 @@ class PortalState:
             check=False,
         )
         subprocess.run(
-            ["systemctl", "restart", "preppercache-kiwix.service"],
+            ["systemctl", "restart", "fieldcache-kiwix.service"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -2637,9 +2637,9 @@ class PortalState:
             raise ValueError("Valid PMTiles package not found in map root")
 
         update_env_file(
-            self.preppercache_env,
+            self.fieldcache_env,
             {
-                "PREPPERCACHE_MAP_PMTILES_FILE": filename,
+                "FIELDCACHE_MAP_PMTILES_FILE": filename,
             },
         )
         self.write_maps_runtime_config()
@@ -2655,20 +2655,20 @@ class PortalState:
             packages = self.list_pmtiles_packages(valid_only=True)
             if filename not in packages:
                 raise ValueError("Valid PMTiles package not found in map root")
-            updates["PREPPERCACHE_MAP_PMTILES_FILE"] = filename
+            updates["FIELDCACHE_MAP_PMTILES_FILE"] = filename
 
         flavor = payload.get("flavor")
         if flavor is not None:
             if flavor not in {"light", "dark"}:
                 raise ValueError("Invalid map flavor")
-            updates["PREPPERCACHE_MAP_STYLE_FLAVOR"] = flavor
+            updates["FIELDCACHE_MAP_STYLE_FLAVOR"] = flavor
 
         install_dir = payload.get("install_dir")
         if install_dir is not None:
-            updates["PREPPERCACHE_MAP_INSTALL_DIR"] = self.validate_install_destination("maps", str(install_dir).strip())
+            updates["FIELDCACHE_MAP_INSTALL_DIR"] = self.validate_install_destination("maps", str(install_dir).strip())
 
         if updates:
-            update_env_file(self.preppercache_env, updates)
+            update_env_file(self.fieldcache_env, updates)
             self.write_maps_runtime_config()
 
         return self.maps_status()
@@ -2710,8 +2710,8 @@ class PortalState:
         if active in valid_names:
             replacement = remaining_valid[0] if remaining_valid else "basemap.pmtiles"
             update_env_file(
-                self.preppercache_env,
-                {"PREPPERCACHE_MAP_PMTILES_FILE": replacement},
+                self.fieldcache_env,
+                {"FIELDCACHE_MAP_PMTILES_FILE": replacement},
             )
 
         self.write_maps_runtime_config()
@@ -2780,7 +2780,7 @@ class PortalState:
         return self.load_map_sync_state()
 
     def map_build_source(self) -> str:
-        return self.maps_env().get("PREPPERCACHE_MAP_BUILD_SOURCE", "").strip()
+        return self.maps_env().get("FIELDCACHE_MAP_BUILD_SOURCE", "").strip()
 
     def start_map_build(self, payload: dict) -> dict:
         if not isinstance(payload, dict):
@@ -3026,7 +3026,7 @@ class PortalState:
             build_date = today - timedelta(days=days_ago)
             url = f"{PROTOMAPS_DAILY_ROOT}{build_date:%Y%m%d}.pmtiles"
             try:
-                probe = request.Request(url, headers={"Range": "bytes=0-126", "User-Agent": "PipBoy-Cache map builder"})
+                probe = request.Request(url, headers={"Range": "bytes=0-126", "User-Agent": "FieldCache map builder"})
                 with request.urlopen(probe, timeout=8) as response:
                     header = response.read(127) if response.status == 206 else b""
                     if len(header) == 127 and header.startswith(b"PMTiles\x03") and header[99] == 1:
@@ -3038,7 +3038,7 @@ class PortalState:
                     continue
                 raise RuntimeError(f"Protomaps returned HTTP {exc.code} while checking daily builds.") from exc
             except (OSError, error.URLError) as exc:
-                raise RuntimeError("Unable to reach Protomaps. Connect PipBoy-Cache to the internet or configure a local basemap.") from exc
+                raise RuntimeError("Unable to reach Protomaps. Connect Field Cache to the internet or configure a local basemap.") from exc
         raise RuntimeError("No Protomaps daily build was found in the last 14 days.")
 
     def extract_map(
@@ -3048,7 +3048,7 @@ class PortalState:
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with self.map_sync_log_file.open("a", encoding="utf-8") as log, tempfile.TemporaryDirectory(
-                prefix=".preppercache-map-build-", dir=destination.parent
+                prefix=".fieldcache-map-build-", dir=destination.parent
             ) as staging:
                 output = Path(staging) / destination.name
                 if geometry is None:
@@ -3093,7 +3093,7 @@ class PortalState:
                 layers = json.loads(metadata_result.stdout).get("vector_layers", [])
                 layer_ids = {layer.get("id") for layer in layers if isinstance(layer, dict)}
                 if not {"earth", "landcover", "landuse", "water", "places"}.intersection(layer_ids):
-                    raise RuntimeError("Use an archive with Protomaps basemap layers so PipBoy-Cache can style the map.")
+                    raise RuntimeError("Use an archive with Protomaps basemap layers so Field Cache can style the map.")
                 if self.map_build_cancel.is_set():
                     return None
                 if canonical != destination:
@@ -3109,7 +3109,7 @@ class PortalState:
                         destination.unlink()
                         raise
                 if not inspect_pmtiles_file(self.maps_root() / self.active_pmtiles_file())["valid"]:
-                    update_env_file(self.preppercache_env, {"PREPPERCACHE_MAP_PMTILES_FILE": destination.name})
+                    update_env_file(self.fieldcache_env, {"FIELDCACHE_MAP_PMTILES_FILE": destination.name})
                 self.write_maps_runtime_config()
         except subprocess.TimeoutExpired:
             return "Map generation timed out. Try a smaller area or a lower maximum zoom."
@@ -3173,7 +3173,7 @@ class PortalState:
                 raise ValueError("The flood zone source must be an HTTPS URL without embedded credentials.")
             root.mkdir(parents=True, exist_ok=True)
             open_source = opener or (lambda url: request.urlopen(
-                request.Request(url, headers={"User-Agent": "PipBoy-Cache"}), timeout=60))
+                request.Request(url, headers={"User-Agent": "FieldCache"}), timeout=60))
 
             def read_json(url):
                 with open_source(url) as response:
@@ -3182,7 +3182,7 @@ class PortalState:
                     raise ValueError("The flood zones response exceeds the 64 MiB size limit.")
                 return json.loads(raw)
 
-            with tempfile.TemporaryDirectory(prefix=".preppercache-floodzones-", dir=root) as staging:
+            with tempfile.TemporaryDirectory(prefix=".fieldcache-floodzones-", dir=root) as staging:
                 for index, build in enumerate(builds, 1):
                     if self.map_build_cancel.is_set():
                         return None
@@ -3272,8 +3272,8 @@ class PortalState:
                 raise ValueError("The power line source must be an HTTPS URL without embedded credentials.")
             root.mkdir(parents=True, exist_ok=True)
             open_source = opener or (lambda url: request.urlopen(
-                request.Request(url, headers={"User-Agent": "PipBoy-Cache"}), timeout=60))
-            with tempfile.TemporaryDirectory(prefix=".preppercache-powerlines-", dir=root) as staging:
+                request.Request(url, headers={"User-Agent": "FieldCache"}), timeout=60))
+            with tempfile.TemporaryDirectory(prefix=".fieldcache-powerlines-", dir=root) as staging:
                 for index, build in enumerate(builds, 1):
                     if self.map_build_cancel.is_set():
                         return None
@@ -3332,7 +3332,7 @@ class PortalState:
         root = self.obstacles_root()
         try:
             root.mkdir(parents=True, exist_ok=True)
-            with tempfile.TemporaryDirectory(prefix=".preppercache-obstacles-", dir=root) as staging:
+            with tempfile.TemporaryDirectory(prefix=".fieldcache-obstacles-", dir=root) as staging:
                 archive_path = Path(staging) / "obstacles.zip"
                 with self.map_sync_lock:
                     self.save_map_sync_state({"current_label": "Downloading the FAA obstacle file", "current_percent": 0})
@@ -3398,7 +3398,7 @@ class PortalState:
         try:
             destination.parent.mkdir(parents=True, exist_ok=True)
             with self.map_sync_log_file.open("a", encoding="utf-8") as log, tempfile.TemporaryDirectory(
-                prefix=".preppercache-map-build-", dir=destination.parent
+                prefix=".fieldcache-map-build-", dir=destination.parent
             ) as staging:
                 output = Path(staging) / destination.name
                 if geometry is None:
@@ -3460,7 +3460,7 @@ class PortalState:
             raise ValueError("Set an admin password and a Wi-Fi passphrase in Settings before turning on the hotspot.")
         mirror_updates = {}
         if "zim_mirror" in payload:
-            mirror_updates["PREPPERCACHE_ZIM_CATALOG_URL"] = self.validate_zim_mirror(payload["zim_mirror"])
+            mirror_updates["FIELDCACHE_ZIM_CATALOG_URL"] = self.validate_zim_mirror(payload["zim_mirror"])
         wikipedia_option = payload.get("wikipedia_option", "top-mini")
         valid_wikipedia_options = {
             str(option.get("id", "")).strip()
@@ -3502,15 +3502,15 @@ class PortalState:
             },
         )
         update_env_file(
-            self.preppercache_env,
+            self.fieldcache_env,
             {
                 **mirror_updates,
-                "PREPPERCACHE_WIKIPEDIA_OPTION": wikipedia_option,
-                "PREPPERCACHE_ZIM_PROFILE": zim_profile,
-                "PREPPERCACHE_ZIM_INSTALL_DIR": content_install_dir,
-                "PREPPERCACHE_WIKIPEDIA_INSTALL_DIR": wikipedia_install_dir,
-                "PREPPERCACHE_AP_ENABLED": "1" if ap_enabled else "0",
-                "PREPPERCACHE_ZIM_MODE": zim_mode,
+                "FIELDCACHE_WIKIPEDIA_OPTION": wikipedia_option,
+                "FIELDCACHE_ZIM_PROFILE": zim_profile,
+                "FIELDCACHE_ZIM_INSTALL_DIR": content_install_dir,
+                "FIELDCACHE_WIKIPEDIA_INSTALL_DIR": wikipedia_install_dir,
+                "FIELDCACHE_AP_ENABLED": "1" if ap_enabled else "0",
+                "FIELDCACHE_ZIM_MODE": zim_mode,
             },
         )
         self.write_maps_runtime_config()
@@ -3526,8 +3526,8 @@ class PortalState:
         total, used, free = shutil.disk_usage("/")
         services = self.read_service_statuses(
             {
-                "portal": "preppercache-portal.service",
-                "kiwix": "preppercache-kiwix.service",
+                "portal": "fieldcache-portal.service",
+                "kiwix": "fieldcache-kiwix.service",
                 "hostapd": "hostapd.service",
                 "dnsmasq": "dnsmasq.service",
                 "nginx": "nginx.service",
@@ -3542,9 +3542,9 @@ class PortalState:
             "temperature_c": self.read_temperature(),
             "cpu": self.read_cpu_load(),
             "uptime": self.read_uptime(),
-            "kiwix_url": f"http://{self.detect_primary_host()}:{read_env_file(self.preppercache_env).get('KIWIX_PORT', '8080')}/",
-            "content_mode": read_env_file(self.preppercache_env).get(
-                "PREPPERCACHE_ZIM_MODE", "full"
+            "kiwix_url": f"http://{self.detect_primary_host()}:{read_env_file(self.fieldcache_env).get('KIWIX_PORT', '8080')}/",
+            "content_mode": read_env_file(self.fieldcache_env).get(
+                "FIELDCACHE_ZIM_MODE", "full"
             ),
             "services": services,
         }
@@ -3560,7 +3560,7 @@ class PortalState:
         settings.update({key: stored[key] for key in settings if key in stored})
         return {
             **settings,
-            "supported": Path("/etc/systemd/system/preppercache-gpio.service").is_file(),
+            "supported": Path("/etc/systemd/system/fieldcache-gpio.service").is_file(),
             "i2c_available": Path("/dev/i2c-1").exists(),
             "shutdown_pins": [4, 5, 6, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27],
         }
@@ -3630,7 +3630,7 @@ class PortalState:
                 "used_gb": round(used / (1024 ** 3), 1),
                 "free_gb": round(free / (1024 ** 3), 1),
             },
-            "preppercache_bytes": min(root_content_bytes, used),
+            "fieldcache_bytes": min(root_content_bytes, used),
             "volumes": volumes,
             "targets": targets,
         }
@@ -3700,7 +3700,7 @@ class PortalState:
                         "uuid": str(device.get("uuid") or "").strip(),
                     }
                 )
-                preppercache_layout = self.storage_layout_for_mount(mountpoint) if mountpoint else {}
+                fieldcache_layout = self.storage_layout_for_mount(mountpoint) if mountpoint else {}
                 disk_sequence = ""
                 if device_type == "disk" and transport == "usb":
                     try:
@@ -3732,7 +3732,7 @@ class PortalState:
                         "can_unmount": bool(external and not children and mountpoint.startswith("/media/")),
                         "disk_sequence": disk_sequence,
                         "can_prepare": bool(disk_sequence and str(device.get("ro")).lower() in {"0", "false"}),
-                        "preppercache_layout": preppercache_layout,
+                        "fieldcache_layout": fieldcache_layout,
                     }
                 )
             inherited_child = {
@@ -3775,7 +3775,7 @@ class PortalState:
             or str(volume.get("name") or "").strip()
         )
         slug = self.slugify_storage_name(source)
-        return f"/media/preppercache/{slug}"
+        return f"/media/fieldcache/{slug}"
 
     def storage_volume_by_device(self, device_path: str) -> dict | None:
         for volume in self.storage_volumes():
@@ -3832,12 +3832,12 @@ class PortalState:
         updates: dict[str, str] = {}
         if str(preferred_zim_dir).startswith(f"{old_mountpoint}/"):
             suffix = str(preferred_zim_dir)[len(old_mountpoint):]
-            updates["PREPPERCACHE_ZIM_INSTALL_DIR"] = f"{new_mountpoint}{suffix}"
+            updates["FIELDCACHE_ZIM_INSTALL_DIR"] = f"{new_mountpoint}{suffix}"
         if str(preferred_map_dir).startswith(f"{old_mountpoint}/"):
             suffix = str(preferred_map_dir)[len(old_mountpoint):]
-            updates["PREPPERCACHE_MAP_INSTALL_DIR"] = f"{new_mountpoint}{suffix}"
+            updates["FIELDCACHE_MAP_INSTALL_DIR"] = f"{new_mountpoint}{suffix}"
         if updates:
-            update_env_file(self.preppercache_env, updates)
+            update_env_file(self.fieldcache_env, updates)
 
     def mount_storage_volume(self, payload: dict) -> dict:
         device_path = str(payload.get("device_path", "")).strip()
@@ -3866,7 +3866,7 @@ class PortalState:
         if not volume:
             raise ValueError("That drive was not found.")
         if volume.get("location") != "external":
-            raise ValueError("Only external drives can be unmounted from PipBoy-Cache.")
+            raise ValueError("Only external drives can be unmounted from Field Cache.")
         if not volume.get("mounted"):
             return self.storage_health()
 
@@ -3878,20 +3878,20 @@ class PortalState:
         preferred_map_dir = self.preferred_map_install_dir()
         updates: dict[str, str] = {}
         if str(preferred_zim_dir).startswith(f"{mountpoint}/"):
-            updates["PREPPERCACHE_ZIM_INSTALL_DIR"] = str(self.kiwix_library_dir())
+            updates["FIELDCACHE_ZIM_INSTALL_DIR"] = str(self.kiwix_library_dir())
         if str(preferred_map_dir).startswith(f"{mountpoint}/"):
-            updates["PREPPERCACHE_MAP_INSTALL_DIR"] = str(self.maps_root())
+            updates["FIELDCACHE_MAP_INSTALL_DIR"] = str(self.maps_root())
         if updates:
-            update_env_file(self.preppercache_env, updates)
+            update_env_file(self.fieldcache_env, updates)
 
         self.run_storage_command(["umount", device_path], "Unable to unmount the selected drive.")
         self.sync_external_content_links()
         self.write_maps_runtime_config()
 
         env = dict(os.environ)
-        env.update(read_env_file(self.preppercache_env))
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+        env.update(read_env_file(self.fieldcache_env))
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
         subprocess.run(
             [str(self.repo_root / "scripts" / "rebuild_kiwix_library.sh")],
             cwd=self.repo_root,
@@ -3901,7 +3901,7 @@ class PortalState:
             check=False,
         )
         subprocess.run(
-            ["systemctl", "restart", "preppercache-kiwix.service"],
+            ["systemctl", "restart", "fieldcache-kiwix.service"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             check=False,
@@ -3923,7 +3923,7 @@ class PortalState:
             if any(holders.iterdir()):
                 raise ValueError("This drive is in use by another block device and cannot be erased.")
             if any(not mount.startswith("/media/") for mount in volume["mountpoints"]):
-                raise ValueError("This drive has a system or active mount. Unmount it outside PipBoy-Cache first.")
+                raise ValueError("This drive has a system or active mount. Unmount it outside Field Cache first.")
         return members
 
     def start_storage_prepare(self, payload: dict) -> dict:
@@ -3931,7 +3931,7 @@ class PortalState:
         sequence = str(payload.get("disk_sequence") or "")
         if not device or payload.get("confirm_text") != f"ERASE {device}":
             raise ValueError(f'Type "ERASE {device}" to confirm erasing the whole USB drive.')
-        label = self.validate_storage_label(payload.get("label", "PIPBOY-DATA"))
+        label = self.validate_storage_label(payload.get("label", "FIELD-CACHE"))
         with self.storage_prepare_lock, self.file_transfer_lock:
             if self.storage_prepare_job.get("status") == "running":
                 raise ValueError("A drive is already being prepared.")
@@ -3978,13 +3978,13 @@ class PortalState:
                 raise ValueError("The drive is still mounted. Unmount it before trying again.")
             updates = {}
             for key, current, fallback in (
-                ("PREPPERCACHE_ZIM_INSTALL_DIR", self.preferred_zim_install_dir(), self.kiwix_library_dir()),
-                ("PREPPERCACHE_MAP_INSTALL_DIR", self.preferred_map_install_dir(), self.maps_root()),
+                ("FIELDCACHE_ZIM_INSTALL_DIR", self.preferred_zim_install_dir(), self.kiwix_library_dir()),
+                ("FIELDCACHE_MAP_INSTALL_DIR", self.preferred_map_install_dir(), self.maps_root()),
             ):
                 if any(current.is_relative_to(point) for point in existing_mounts):
                     updates[key] = str(fallback)
             if updates:
-                update_env_file(self.preppercache_env, updates)
+                update_env_file(self.fieldcache_env, updates)
                 self.write_maps_runtime_config()
 
             report("Replacing the partition table with one Linux partition.")
@@ -4009,8 +4009,8 @@ class PortalState:
             self.run_storage_command(["mount", "--", partition, str(mountpoint)], "Could not mount the prepared drive.")
             for directory in ("library", "maps", "media"):
                 (mountpoint / directory).mkdir(exist_ok=True)
-            (mountpoint / "PipBoy-Cache-DRIVE.txt").write_text(
-                "This drive was prepared by PipBoy-Cache.\n\n"
+            (mountpoint / "Field-Cache-DRIVE.txt").write_text(
+                "This drive was prepared by Field Cache.\n\n"
                 "library/ offline knowledge library content\n"
                 "maps/    offline map archives\n"
                 "media/   extra media files\n"
@@ -4028,7 +4028,7 @@ class PortalState:
         if not volume:
             raise ValueError("That drive was not found.")
         if volume.get("location") != "external":
-            raise ValueError("Only external drives can be renamed from PipBoy-Cache.")
+            raise ValueError("Only external drives can be renamed from Field Cache.")
         if not volume.get("is_partition"):
             raise ValueError("Choose a partition instead of the whole disk.")
         if not volume.get("filesystem"):
@@ -4037,7 +4037,7 @@ class PortalState:
         command = self.storage_label_command(volume, label)
         old_mountpoint = str(volume.get("mountpoint") or "").strip()
         self.run_storage_command(command, "Unable to rename the selected drive.")
-        if old_mountpoint and old_mountpoint.startswith("/media/preppercache/"):
+        if old_mountpoint and old_mountpoint.startswith("/media/fieldcache/"):
             refreshed_volume = self.storage_volume_by_device(device_path) or volume
             new_mountpoint = str(refreshed_volume.get("suggested_mountpoint") or "").strip()
             if new_mountpoint and new_mountpoint != old_mountpoint:
@@ -4062,7 +4062,7 @@ class PortalState:
             mountpoint = str(volume.get("mountpoint") or "").strip()
             if not mountpoint:
                 continue
-            layout = volume.get("preppercache_layout") or {}
+            layout = volume.get("fieldcache_layout") or {}
             for directory_name, label in (
                 ("maps", "Maps Folder"),
                 ("library", "Library Folder"),
@@ -4175,15 +4175,15 @@ class PortalState:
         return resolved
 
     def access_point_status(self, *, include_passphrase: bool = True) -> dict:
-        env = read_env_file(self.preppercache_env)
+        env = read_env_file(self.fieldcache_env)
         service_units = {
-            "network": "preppercache-ap-network.service",
+            "network": "fieldcache-ap-network.service",
             "hostapd": "hostapd.service",
             "dnsmasq": "dnsmasq.service",
         }
         services = self.read_service_statuses(service_units)
         enabled_services = self.read_service_enabled_statuses(service_units)
-        configured_enabled = env.get("PREPPERCACHE_AP_ENABLED", "0") == "1"
+        configured_enabled = env.get("FIELDCACHE_AP_ENABLED", "0") == "1"
         running = (
             services.get("network") == "active"
             and services.get("hostapd") == "active"
@@ -4191,18 +4191,18 @@ class PortalState:
         )
         return {
             "enabled": configured_enabled,
-            "interface": env.get("PREPPERCACHE_AP_INTERFACE", "wlan0"),
-            "ssid": env.get("PREPPERCACHE_AP_SSID", "PipBoy-Cache"),
-            "passphrase": env.get("PREPPERCACHE_AP_PASSPHRASE", "") if include_passphrase else "",
+            "interface": env.get("FIELDCACHE_AP_INTERFACE", "wlan0"),
+            "ssid": env.get("FIELDCACHE_AP_SSID", "Field-Cache"),
+            "passphrase": env.get("FIELDCACHE_AP_PASSPHRASE", "") if include_passphrase else "",
             "passphrase_hidden": not include_passphrase,
-            "country": env.get("PREPPERCACHE_AP_COUNTRY", "US"),
-            "channel": env.get("PREPPERCACHE_AP_CHANNEL", "6"),
-            "address": env.get("PREPPERCACHE_AP_ADDRESS", "10.10.10.10"),
-            "netmask": env.get("PREPPERCACHE_AP_NETMASK", "255.255.255.0"),
-            "cidr": env.get("PREPPERCACHE_AP_CIDR", "24"),
-            "dhcp_start": env.get("PREPPERCACHE_AP_DHCP_START", "10.10.10.50"),
-            "dhcp_end": env.get("PREPPERCACHE_AP_DHCP_END", "10.10.10.150"),
-            "lease": env.get("PREPPERCACHE_AP_DHCP_LEASE", "12h"),
+            "country": env.get("FIELDCACHE_AP_COUNTRY", "US"),
+            "channel": env.get("FIELDCACHE_AP_CHANNEL", "6"),
+            "address": env.get("FIELDCACHE_AP_ADDRESS", "10.10.10.10"),
+            "netmask": env.get("FIELDCACHE_AP_NETMASK", "255.255.255.0"),
+            "cidr": env.get("FIELDCACHE_AP_CIDR", "24"),
+            "dhcp_start": env.get("FIELDCACHE_AP_DHCP_START", "10.10.10.50"),
+            "dhcp_end": env.get("FIELDCACHE_AP_DHCP_END", "10.10.10.150"),
+            "lease": env.get("FIELDCACHE_AP_DHCP_LEASE", "12h"),
             "services": services,
             "enabled_services": enabled_services,
             "running": running,
@@ -4212,17 +4212,17 @@ class PortalState:
         updates: dict[str, str] = {}
 
         field_map = {
-            "interface": "PREPPERCACHE_AP_INTERFACE",
-            "ssid": "PREPPERCACHE_AP_SSID",
-            "passphrase": "PREPPERCACHE_AP_PASSPHRASE",
-            "country": "PREPPERCACHE_AP_COUNTRY",
-            "channel": "PREPPERCACHE_AP_CHANNEL",
-            "address": "PREPPERCACHE_AP_ADDRESS",
-            "netmask": "PREPPERCACHE_AP_NETMASK",
-            "cidr": "PREPPERCACHE_AP_CIDR",
-            "dhcp_start": "PREPPERCACHE_AP_DHCP_START",
-            "dhcp_end": "PREPPERCACHE_AP_DHCP_END",
-            "lease": "PREPPERCACHE_AP_DHCP_LEASE",
+            "interface": "FIELDCACHE_AP_INTERFACE",
+            "ssid": "FIELDCACHE_AP_SSID",
+            "passphrase": "FIELDCACHE_AP_PASSPHRASE",
+            "country": "FIELDCACHE_AP_COUNTRY",
+            "channel": "FIELDCACHE_AP_CHANNEL",
+            "address": "FIELDCACHE_AP_ADDRESS",
+            "netmask": "FIELDCACHE_AP_NETMASK",
+            "cidr": "FIELDCACHE_AP_CIDR",
+            "dhcp_start": "FIELDCACHE_AP_DHCP_START",
+            "dhcp_end": "FIELDCACHE_AP_DHCP_END",
+            "lease": "FIELDCACHE_AP_DHCP_LEASE",
         }
 
         for payload_key, env_key in field_map.items():
@@ -4237,18 +4237,18 @@ class PortalState:
             updates[env_key] = value
 
         if "country" in payload:
-            country = updates["PREPPERCACHE_AP_COUNTRY"].upper()
+            country = updates["FIELDCACHE_AP_COUNTRY"].upper()
             if len(country) != 2 or not country.isalpha():
                 raise ValueError("Country must be a 2-letter code")
-            updates["PREPPERCACHE_AP_COUNTRY"] = country
+            updates["FIELDCACHE_AP_COUNTRY"] = country
 
         if "channel" in payload:
-            channel = updates["PREPPERCACHE_AP_CHANNEL"]
+            channel = updates["FIELDCACHE_AP_CHANNEL"]
             if not channel.isdigit():
                 raise ValueError("Channel must be numeric")
 
         if "cidr" in payload:
-            cidr = updates["PREPPERCACHE_AP_CIDR"]
+            cidr = updates["FIELDCACHE_AP_CIDR"]
             if not cidr.isdigit():
                 raise ValueError("CIDR must be numeric")
             cidr_value = int(cidr)
@@ -4256,23 +4256,23 @@ class PortalState:
                 raise ValueError("CIDR must be between 1 and 32")
 
         if payload.get("enabled"):
-            stored = read_env_file(self.preppercache_env)
-            validate_ap_passphrase(updates.get("PREPPERCACHE_AP_PASSPHRASE",
-                                               stored.get("PREPPERCACHE_AP_PASSPHRASE", "")))
+            stored = read_env_file(self.fieldcache_env)
+            validate_ap_passphrase(updates.get("FIELDCACHE_AP_PASSPHRASE",
+                                               stored.get("FIELDCACHE_AP_PASSPHRASE", "")))
 
         if "enabled" in payload:
-            updates["PREPPERCACHE_AP_ENABLED"] = "1" if bool(payload.get("enabled")) else "0"
+            updates["FIELDCACHE_AP_ENABLED"] = "1" if bool(payload.get("enabled")) else "0"
 
         if updates:
-            update_env_file(self.preppercache_env, updates)
+            update_env_file(self.fieldcache_env, updates)
 
         return self.access_point_status()
 
     def run_access_point_config(self) -> str:
         script = self.repo_root / "scripts" / "configure_access_point.sh"
         env = os.environ.copy()
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
-        env["PREPPERCACHE_ENV_FILE"] = str(self.preppercache_env)
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
+        env["FIELDCACHE_ENV_FILE"] = str(self.fieldcache_env)
         try:
             result = subprocess.run(
                 [str(script)],
@@ -4470,7 +4470,7 @@ class PortalState:
         apply = self.load_apply_state()
         maps = self.load_map_sync_state()
         sections = [
-            "PipBoy-Cache Troubleshooting Logs",
+            "Field Cache Troubleshooting Logs",
             time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
             f"Content job: {apply.get('status')}",
             f"Map job: {maps.get('status')}",
@@ -4689,7 +4689,7 @@ class PortalState:
             return [
                 ("Checking for newer ZIM editions", ["__prepare_content_update__"]),
                 ("Downloading available ZIM updates", [str(self.repo_root / "scripts" / "download_kiwix_zims.sh")]),
-                ("Restarting Kiwix service", ["systemctl", "restart", "preppercache-kiwix.service"]),
+                ("Restarting Kiwix service", ["systemctl", "restart", "fieldcache-kiwix.service"]),
             ]
 
         if action == "download-extra-content":
@@ -4700,7 +4700,7 @@ class PortalState:
                 ),
                 (
                     "Restarting Kiwix service",
-                    ["systemctl", "restart", "preppercache-kiwix.service"],
+                    ["systemctl", "restart", "fieldcache-kiwix.service"],
                 ),
             ]
 
@@ -4709,7 +4709,7 @@ class PortalState:
                 ("Downloading selected Kiwix content", [str(self.repo_root / "scripts" / "download_kiwix_zims.sh")]),
                 ("Removing confirmed extra ZIMs", ["__remove_downgrade_files__"]),
                 ("Rebuilding Kiwix library", [str(self.repo_root / "scripts" / "rebuild_kiwix_library.sh")]),
-                ("Restarting Kiwix service", ["systemctl", "restart", "preppercache-kiwix.service"]),
+                ("Restarting Kiwix service", ["systemctl", "restart", "fieldcache-kiwix.service"]),
             ]
 
         if action in {"refresh-content", "change-content-set"}:
@@ -4720,7 +4720,7 @@ class PortalState:
                 ),
                 (
                     "Restarting Kiwix service",
-                    ["systemctl", "restart", "preppercache-kiwix.service"],
+                    ["systemctl", "restart", "fieldcache-kiwix.service"],
                 ),
             ]
 
@@ -4732,7 +4732,7 @@ class PortalState:
                 ),
                 (
                     "Restarting Kiwix service",
-                    ["systemctl", "restart", "preppercache-kiwix.service"],
+                    ["systemctl", "restart", "fieldcache-kiwix.service"],
                 ),
             ]
 
@@ -4747,7 +4747,7 @@ class PortalState:
             ),
             (
                 "Restarting core services",
-                ["systemctl", "restart", "preppercache-kiwix.service"],
+                ["systemctl", "restart", "fieldcache-kiwix.service"],
             ),
             (
                 "Reloading Nginx",
@@ -4763,7 +4763,7 @@ class PortalState:
             ),
             (
                 "Restarting core services",
-                ["systemctl", "restart", "preppercache-kiwix.service"],
+                ["systemctl", "restart", "fieldcache-kiwix.service"],
             ),
             (
                 "Reloading Nginx",
@@ -4777,28 +4777,28 @@ class PortalState:
         commands = self.commands_for_action(action)
 
         env = dict(os.environ)
-        env.update(read_env_file(self.preppercache_env))
+        env.update(read_env_file(self.fieldcache_env))
         env.update(
             {
-                "PREPPERCACHE_ENV_FILE": str(self.preppercache_env),
-                "PREPPERCACHE_ENV_FILE": str(self.preppercache_env),
-                "PREPPERCACHE_PROFILE_FILE": str(self.install_profile_env),
+                "FIELDCACHE_ENV_FILE": str(self.fieldcache_env),
+                "FIELDCACHE_ENV_FILE": str(self.fieldcache_env),
+                "FIELDCACHE_PROFILE_FILE": str(self.install_profile_env),
                 "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
             }
         )
         if action == "download-extra-content":
-            env["PREPPERCACHE_ZIM_MODE"] = "custom"
-            env["PREPPERCACHE_JOB_ZIM_MANIFEST"] = str(self.extra_zim_manifest_path())
+            env["FIELDCACHE_ZIM_MODE"] = "custom"
+            env["FIELDCACHE_JOB_ZIM_MANIFEST"] = str(self.extra_zim_manifest_path())
 
         if action == "change-content-set":
-            env["PREPPERCACHE_JOB_ZIM_MANIFEST"] = str(self.data_dir / "content-set-urls.txt")
+            env["FIELDCACHE_JOB_ZIM_MANIFEST"] = str(self.data_dir / "content-set-urls.txt")
 
         if resumed and action != "refresh-content":
-            env["PREPPERCACHE_SKIP_INSTALLED_ZIMS"] = "1"
+            env["FIELDCACHE_SKIP_INSTALLED_ZIMS"] = "1"
         if retry_names:
-            env["PREPPERCACHE_RETRY_ZIM_NAMES"] = json.dumps(retry_names)
+            env["FIELDCACHE_RETRY_ZIM_NAMES"] = json.dumps(retry_names)
         if action == "update-content" and start_index > 1:
-            env["PREPPERCACHE_JOB_ZIM_MANIFEST"] = str(self.data_dir / "content-update-urls.txt")
+            env["FIELDCACHE_JOB_ZIM_MANIFEST"] = str(self.data_dir / "content-update-urls.txt")
 
         downgrade = read_json(self.data_dir / "content-downgrade.json", {}) if action == "downgrade-content-set" else None
         exit_code = 0
@@ -4825,7 +4825,7 @@ class PortalState:
                         continue
                     manifest = self.data_dir / "content-downgrade-urls.txt"
                     manifest.write_text("\n".join(pending) + "\n")
-                    env["PREPPERCACHE_JOB_ZIM_MANIFEST"] = str(manifest)
+                    env["FIELDCACHE_JOB_ZIM_MANIFEST"] = str(manifest)
                 if command == ["__remove_downgrade_files__"]:
                     try:
                         self.remove_downgrade_files(downgrade)
@@ -4845,8 +4845,8 @@ class PortalState:
                         result_message = "Your installed content is up to date."
                         log_handle.write("No newer editions found for the installed ZIM files.\n")
                         break
-                    env["PREPPERCACHE_ZIM_MODE"] = "custom"
-                    env["PREPPERCACHE_JOB_ZIM_MANIFEST"] = str(manifest)
+                    env["FIELDCACHE_ZIM_MODE"] = "custom"
+                    env["FIELDCACHE_JOB_ZIM_MANIFEST"] = str(manifest)
                     continue
                 return_code = self.run_logged_command(
                     command,
@@ -5125,20 +5125,20 @@ class PortalState:
             {
                 "id": "portal",
                 "label": "Portal API",
-                "unit": "preppercache-portal.service",
+                "unit": "fieldcache-portal.service",
                 "description": "Admin API and setup workflows.",
             },
             {
                 "id": "kiwix",
                 "label": "Kiwix",
-                "unit": "preppercache-kiwix.service",
+                "unit": "fieldcache-kiwix.service",
                 "description": "Offline library server.",
             },
             {
                 "id": "nginx",
                 "label": "Nginx",
                 "unit": "nginx.service",
-                "description": "Main web front end for PipBoy-Cache.",
+                "description": "Main web front end for Field Cache.",
             },
             {
                 "id": "kolibri",
@@ -5149,7 +5149,7 @@ class PortalState:
             {
                 "id": "access-point",
                 "label": "Access Point",
-                "unit": "preppercache-ap-network.service",
+                "unit": "fieldcache-ap-network.service",
                 "description": "Local Wi-Fi hotspot network service.",
             },
         ]
@@ -5287,7 +5287,7 @@ class PortalState:
             },
             {
                 "id": "portal-data",
-                "label": "PipBoy-Cache Data",
+                "label": "Field Cache Data",
                 "path": str(self.data_dir),
             },
         ]
@@ -5308,7 +5308,7 @@ class PortalState:
                     }
                 )
                 seen.add(mountpoint)
-            layout = volume.get("preppercache_layout") or {}
+            layout = volume.get("fieldcache_layout") or {}
             for directory_name, label in (
                 ("library", f"{display_name} Library"),
                 ("maps", f"{display_name} Maps"),
@@ -5429,7 +5429,7 @@ class PortalState:
                     raise
 
         # Publish a complete copy only after writing all data to the target drive.
-        with tempfile.TemporaryDirectory(prefix=".preppercache-transfer-", dir=destination.parent) as temp_dir:
+        with tempfile.TemporaryDirectory(prefix=".fieldcache-transfer-", dir=destination.parent) as temp_dir:
             staged = Path(temp_dir) / source.name
             if source.is_dir():
                 shutil.copytree(source, staged, symlinks=True)
@@ -5458,7 +5458,7 @@ class PortalState:
             if volume["filesystem"] == "swap" or re.fullmatch(r"EFI( SYSTEM( PARTITION)?)?|ESP", volume["label"], re.I):
                 continue
             disk = volume["parent_path"] or volume["path"]
-            layout = volume["preppercache_layout"]
+            layout = volume["fieldcache_layout"]
             rank = (bool(layout.get("library") and layout.get("maps")), volume["size_bytes"])
             if disk not in primary or rank > primary[disk][0]:
                 primary[disk] = (rank, volume)
@@ -5724,7 +5724,7 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_common_headers()
             self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", 'attachment; filename="preppercache-troubleshooting.txt"')
+            self.send_header("Content-Disposition", 'attachment; filename="fieldcache-troubleshooting.txt"')
             self.send_header("Content-Length", str(len(report)))
             self.end_headers()
             self.wfile.write(report)
@@ -5763,7 +5763,7 @@ class PortalHandler(BaseHTTPRequestHandler):
             self.send_response(200)
             self.send_common_headers()
             self.send_header("Content-Type", "text/plain; charset=utf-8")
-            self.send_header("Content-Disposition", 'attachment; filename="pipboy-cache-device-key.pem"')
+            self.send_header("Content-Disposition", 'attachment; filename="field-cache-device-key.pem"')
             self.send_header("Content-Length", str(len(pem)))
             self.end_headers()
             self.wfile.write(pem)
@@ -5819,7 +5819,7 @@ class PortalHandler(BaseHTTPRequestHandler):
         if (origin is not None and origin != f"{scheme}://{self.headers.get('Host')}") or (
             self.headers.get("Sec-Fetch-Site") in {"cross-site", "same-site"}
         ):
-            self.send_json({"error": "Open PipBoy-Cache directly to change Settings."}, status=403)
+            self.send_json({"error": "Open Field Cache directly to change Settings."}, status=403)
             return
 
         token = self.admin_token()
@@ -6290,7 +6290,7 @@ class PortalHandler(BaseHTTPRequestHandler):
                 "admin_password_required": True,
             }, status=403)
             return False
-        if pipboy_repeaterbook is None:
+        if fieldcache_repeaterbook is None:
             self.send_json({"error": REPEATERBOOK_MISSING}, status=503)
             return False
         return True
@@ -6303,7 +6303,7 @@ class PortalHandler(BaseHTTPRequestHandler):
         except VaultError:
             token = None
         return dict({"vault": {key: status[key] for key in ("available", "exists", "unlocked")}, "token": token},
-                    **pipboy_repeaterbook.options())
+                    **fieldcache_repeaterbook.options())
 
     def repeaterbook_credentials(self, purpose: str):
         """Check the saved token before asking RepeaterBook; the returned callable decrypts it (and audits the use)."""
@@ -6349,15 +6349,15 @@ class PortalHandler(BaseHTTPRequestHandler):
                 vault.delete_service_token("repeaterbook", remote=self.vault_remote())
                 result = self.repeaterbook_state()
             elif action == "test":
-                result = pipboy_repeaterbook.check_token(self.repeaterbook_credentials("RepeaterBook connection test"))
+                result = fieldcache_repeaterbook.check_token(self.repeaterbook_credentials("RepeaterBook connection test"))
             else:
-                options = pipboy_repeaterbook.validate_search(payload)
-                credentials = self.repeaterbook_credentials(pipboy_repeaterbook.search_purpose(options))
-                result = pipboy_repeaterbook.search(options, credentials)
+                options = fieldcache_repeaterbook.validate_search(payload)
+                credentials = self.repeaterbook_credentials(fieldcache_repeaterbook.search_purpose(options))
+                result = fieldcache_repeaterbook.search(options, credentials)
         except VaultError as exc:
             self.send_json({"error": REPEATERBOOK_VAULT_ERRORS.get(exc.message, exc.message)}, status=exc.status)
             return
-        except pipboy_repeaterbook.RepeaterBookError as exc:
+        except fieldcache_repeaterbook.RepeaterBookError as exc:
             self.send_json({"error": exc.message}, status=exc.status)
             return
         self.send_json(result)
@@ -6503,7 +6503,7 @@ class PortalHandler(BaseHTTPRequestHandler):
             # A radio check waits up to 15 seconds for the radio to answer.
             self.local_service_request(mesh_service_url(), "/api/mesh", method, parsed, body),
             25 if parsed.path.rstrip("/") == "/api/mesh/check" else 5,
-            "The mesh service is not running. Turn it on under Mesh radio settings or check the pipboy-mesh service.",
+            "The mesh service is not running. Turn it on under Mesh radio settings or check the fieldcache-mesh service.",
             "The mesh service returned an unexpected response.",
         )
 
@@ -6584,7 +6584,7 @@ def main() -> None:
     handler.portal_state = PortalState(Path(args.repo_root), Path(args.data_dir))
     server = ThreadingHTTPServer((args.host, args.port), handler)
     threading.Thread(target=handler.portal_state.run_content_update_schedule, daemon=True).start()
-    print(f"PipBoy-Cache portal API listening on {args.host}:{args.port}", flush=True)
+    print(f"Field Cache portal API listening on {args.host}:{args.port}", flush=True)
     server.serve_forever()
 
 

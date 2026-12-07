@@ -17,7 +17,7 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import quote, urlencode, urlsplit
 
-import pipboy_repeaters as rep
+import fieldcache_repeaters as rep
 
 STATES = (
     ("Alabama", "01"), ("Alaska", "02"), ("Arizona", "04"), ("Arkansas", "05"), ("California", "06"),
@@ -40,8 +40,8 @@ CREDIT = "Data courtesy of RepeaterBook.com"
 LINK = "https://www.repeaterbook.com"
 DETAILS_URL = "https://www.repeaterbook.com/repeaters/details.php?state_id=%s&ID=%s"
 DEFAULT_URL = "https://www.repeaterbook.com/api/export.php"
-URL_ENV = "PIPBOY_REPEATERBOOK_URL"
-APP_NAME = "PipBoy-Cache"
+URL_ENV = "FIELDCACHE_REPEATERBOOK_URL"
+APP_NAME = "Field Cache"
 
 TIMEOUT = 30
 MAX_REPLY = 5 * 1024 * 1024
@@ -59,7 +59,7 @@ INACTIVE = "RepeaterBook says this token is no longer active."
 SCOPE = "This token is not allowed to use RepeaterBook's North America data."
 UA_MISMATCH = "RepeaterBook says the User-Agent does not match the one registered with this token."
 REDIRECTED = "RepeaterBook redirected the request, so it was stopped."
-UNREADABLE = "RepeaterBook sent a reply PipBoy-Cache could not read."
+UNREADABLE = "RepeaterBook sent a reply Field Cache could not read."
 UNREACHABLE = "No internet connection, or RepeaterBook could not be reached."
 TEST_OK = "RepeaterBook accepted the token."
 CODE_ERRORS = {

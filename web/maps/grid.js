@@ -123,5 +123,5 @@
   }
   const api={latLonToUtm,utmToLatLon,toMgrs,fromMgrs,formatMgrs,gridSpacingForZoom,gridLines};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;
-  if(root)root.PipboyGrid=api;
+  if(root)root.FieldCacheGrid=api;
 })(typeof window!=='undefined'?window:null);

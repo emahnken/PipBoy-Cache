@@ -68,7 +68,7 @@ def latest_dated_url(url: str, listing_html: str) -> str | None:
 def download(url: str, target: Path, index: int, total: int) -> bool:
     print(f"PROGRESS_DOWNLOAD_FILE|{index}|{total}|{target.name}", flush=True)
     print(f"Downloading {target.name}", flush=True)
-    staging_dir = target.parent / ".preppercache-download-tmp"
+    staging_dir = target.parent / ".fieldcache-download-tmp"
     for attempt in range(2):
         staged_file = staging_dir / target.name
         try:
@@ -151,17 +151,17 @@ def main() -> None:
         mirror = MIRROR
 
     targets = manifest_targets(args.manifest, args.download_dir.resolve(), args.wikipedia_dir.resolve(), mirror)
-    retry_names = json.loads(os.environ.get("PREPPERCACHE_RETRY_ZIM_NAMES", "[]"))
+    retry_names = json.loads(os.environ.get("FIELDCACHE_RETRY_ZIM_NAMES", "[]"))
     if retry_names:
         targets = {target: url for target, url in targets.items() if target.name in retry_names}
-    if os.environ.get("PREPPERCACHE_SKIP_INSTALLED_ZIMS") == "1":
+    if os.environ.get("FIELDCACHE_SKIP_INSTALLED_ZIMS") == "1":
         targets = {
             target: url for target, url in targets.items()
             if not target.is_file() and not (args.library / target.name).is_file()
         }
     total = len(targets)
     failures = []
-    with (args.library / ".preppercache-zim-download.lock").open("a") as lock:
+    with (args.library / ".fieldcache-zim-download.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

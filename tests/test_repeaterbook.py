@@ -12,11 +12,11 @@ from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from test_kiwix_catalog import portal
-import pipboy_repeaterbook as rb
-from preppercache_vault import KeyVault
+import fieldcache_repeaterbook as rb
+from fieldcache_vault import KeyVault
 
 TOKEN = 'rbuapp_' + 'Fake0token' * 3 + 'Q9z1'
-UA = 'PipBoy-Cache/1.0 (personal radio programming; owner@example.com)'
+UA = 'Field Cache/1.0 (personal radio programming; owner@example.com)'
 
 # Made-up rows in RepeaterBook's export format.
 ROWS = [
@@ -280,7 +280,7 @@ class ClientTests(ServerTestCase):
 
     def test_reply_cap(self):
         with patch.object(rb, 'MAX_REPLY', 100):
-            self.assertEqual(self.error(self.search), (502, 'RepeaterBook sent a reply PipBoy-Cache could not read.'))
+            self.assertEqual(self.error(self.search), (502, 'RepeaterBook sent a reply Field Cache could not read.'))
 
     def test_unreachable(self):
         with patch.dict(os.environ, {rb.URL_ENV: 'http://127.0.0.1:1/api/export.php'}):
@@ -324,7 +324,7 @@ class RouteTests(ServerTestCase):
         handler.admin_token = Mock(return_value=self.token if token is None else token)
         handler.send_json = Mock(side_effect=lambda body, status=200, **_: self.replies.append(json.dumps(body)))
         handler.headers = Message()
-        handler.headers['Host'] = 'pipboy.local'
+        handler.headers['Host'] = 'fieldcache.local'
         handler.headers['Content-Type'] = 'application/json'
         raw = json.dumps(payload or {}).encode()
         handler.headers['Content-Length'] = str(len(raw))
@@ -441,7 +441,7 @@ class RouteTests(ServerTestCase):
         self.assertEqual(FakeRepeaterBook.seen, [])
 
     def test_module_missing(self):
-        with patch.object(portal, 'pipboy_repeaterbook', None):
+        with patch.object(portal, 'fieldcache_repeaterbook', None):
             self.assertEqual(self.get(), (503, {'error': 'Install the repeater service first.'}))
             self.assertEqual(self.post('search'), (503, {'error': 'Install the repeater service first.'}))
 

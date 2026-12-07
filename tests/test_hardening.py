@@ -15,7 +15,7 @@ class HardeningTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name)
         self.state = portal.PortalState.__new__(portal.PortalState)
-        self.state.preppercache_env = self.root / 'portal.env'
+        self.state.fieldcache_env = self.root / 'portal.env'
         self.state.install_profile_env = self.root / 'profile.env'
         self.state.state_file = self.root / 'state.json'
         self.state.admin_access = portal.AdminAccess(self.root / 'admin.json')
@@ -30,7 +30,7 @@ class HardeningTests(unittest.TestCase):
             return self.state.admin_access.configure('', True, '', 'test admin password')
 
     def store(self, value):
-        portal.update_env_file(self.state.preppercache_env, {'PREPPERCACHE_AP_PASSPHRASE': value})
+        portal.update_env_file(self.state.fieldcache_env, {'FIELDCACHE_AP_PASSPHRASE': value})
 
     def handler(self, path, token=''):
         handler = portal.PortalHandler.__new__(portal.PortalHandler)
@@ -39,7 +39,7 @@ class HardeningTests(unittest.TestCase):
         handler.admin_token = Mock(return_value=token)
         handler.send_json = Mock()
         handler.headers = Message()
-        handler.headers['Host'] = 'pipboy.local'
+        handler.headers['Host'] = 'fieldcache.local'
         handler.rfile = Mock()
         return handler
 
@@ -99,10 +99,10 @@ class HardeningTests(unittest.TestCase):
     def test_enable_rejects_missing_and_weak_stored_keys_without_writes(self):
         for value in ('', 'short', 'prepperlocal'):
             self.store(value)
-            before = self.state.preppercache_env.read_bytes()
+            before = self.state.fieldcache_env.read_bytes()
             with self.assertRaises(ValueError):
                 self.state.update_access_point_settings({'enabled': True})
-            self.assertEqual(self.state.preppercache_env.read_bytes(), before)
+            self.assertEqual(self.state.fieldcache_env.read_bytes(), before)
 
     def test_disable_allowed_with_missing_or_weak_key(self):
         for value in ('', 'short'):
@@ -167,7 +167,7 @@ class HardeningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Set an admin password and a Wi-Fi passphrase'):
             self.state.save_setup({'ap_enabled': True})
         self.assertFalse(self.state.install_profile_env.exists())
-        self.assertFalse(self.state.preppercache_env.exists())
+        self.assertFalse(self.state.fieldcache_env.exists())
         self.assertFalse(self.state.state_file.exists())
         self.state.write_maps_runtime_config.assert_not_called()
 

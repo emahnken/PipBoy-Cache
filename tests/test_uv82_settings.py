@@ -1,11 +1,11 @@
-"""Tests for the UV-82 settings module (app/pipboy_uv82_settings.py)."""
+"""Tests for the UV-82 settings module (app/fieldcache_uv82_settings.py)."""
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
 
-import pipboy_uv82_settings as uv  # noqa: E402
+import fieldcache_uv82_settings as uv  # noqa: E402
 
 TEXT_SENTENCE = ' can have up to 7 letters, digits, spaces or these symbols: !@#$%^&*()+-=[]:";\'<>?,./'
 

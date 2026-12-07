@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Run project checks without modifying a PipBoy-Cache installation.
+# Run project checks without modifying a Field Cache installation.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -20,7 +20,7 @@ case "${1:-}" in
     python3 tests/smoke_browser.py
     ;;
   --live)
-    python3 tests/smoke_live.py "${2:?Supply the PipBoy-Cache URL}"
+    python3 tests/smoke_live.py "${2:?Supply the Field Cache URL}"
     ;;
   *)
     echo "Usage: bash scripts/check.sh [--browser | --live URL]" >&2

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Add PipBoy-Cache dashboard tags to the local Kiwix library index.
+# Add Field Cache dashboard tags to the local Kiwix library index.
 
 import os
 from pathlib import Path
@@ -17,48 +17,48 @@ MEDICAL = re.compile(
     r"medicalsciences\.stackexchange\.com|ted_mul_tedmed|wikipedia_[a-z]+_medicine)(?:[_\.]|$)"
 )
 TOPIC_PATTERNS = {
-    "preppercache-survival-shelter": (
+    "fieldcache-survival-shelter": (
         r"zimgit-(?:post-disaster|survival|shelter|knots)|(?:www\.)?ready\.gov|"
         r"canadian[-_]prep(?:per)?_(?:en_)?(?:winterprepping|bugoutroll|bugoutconcepts)|"
         r"urban-prepper|appropedia|cd3wdproject\.org|wikipedia_[a-z]+_knots"
     ),
-    "preppercache-repair": r"ifixit|restarters|(?:diy|mechanics|woodworking)\.stackexchange\.com",
-    "preppercache-communication": (
+    "fieldcache-repair": r"ifixit|restarters|(?:diy|mechanics|woodworking)\.stackexchange\.com",
+    "fieldcache-communication": (
         r"ham\.stackexchange\.com|repeaterbook|zimgit-(?:radio|communications?)|"
         r"emcomm-ham-wiki|emcomm ham radio encyclopedia"
     ),
-    "preppercache-power-energy": (
+    "fieldcache-power-energy": (
         r"appropedia|(?:sustainability|electronics)\.stackexchange\.com|100r\.co|"
         r"cd3wdproject\.org|solar\.lowtechmagazine\.com|zimgit-(?:power|energy)"
     ),
-    "preppercache-food-water": (
+    "fieldcache-food-water": (
         r"zimgit-(?:food-preparation|water)|foss\.cooking|based\.cooking|"
         r"(?:cooking|gardening)\.stackexchange\.com|gutenberg_en_lcc-s|"
         r"canadian[-_]prep(?:per)?_(?:en_)?preppingfood"
     ),
 }
 TOPICS = {tag: re.compile(rf"^(?:{pattern})(?:[_\.]|$)") for tag, pattern in TOPIC_PATTERNS.items()}
-# Books whose file names the patterns above do not know (the PipBoy-Cache
+# Books whose file names the patterns above do not know (the Field Cache
 # manuals, for example) join a dashboard topic through their own subject tags.
 TOPIC_SUBJECT_TAGS = {
-    "preppercache-survival-shelter": {"survival", "shelter", "mountaineering", "navigation"},
-    "preppercache-communication": {"radio", "communications"},
-    "preppercache-food-water": {"water", "food", "food-water"},
-    "preppercache-repair": {"tools", "repair"},
-    "preppercache-power-energy": {"electricity", "power", "energy"},
+    "fieldcache-survival-shelter": {"survival", "shelter", "mountaineering", "navigation"},
+    "fieldcache-communication": {"radio", "communications"},
+    "fieldcache-food-water": {"water", "food", "food-water"},
+    "fieldcache-repair": {"tools", "repair"},
+    "fieldcache-power-energy": {"electricity", "power", "energy"},
 }
-MANAGED_TAGS = {"preppercache-medical", "preppercache-sustainment", *TOPICS}
+MANAGED_TAGS = {"fieldcache-medical", "fieldcache-sustainment", *TOPICS}
 # Kiwix fills its category drop-down from a "_category:<name>" tag. Books that
 # ship without one get a category from their other tags; the first match wins.
 CATEGORY_RULES = (
-    ("medical", {"preppercache-medical", "medical", "medicine"}),
+    ("medical", {"fieldcache-medical", "medical", "medicine"}),
     ("navigation", {"navigation"}),
     ("mountaineering", {"mountaineering"}),
-    ("survival", {"preppercache-survival-shelter", "survival"}),
-    ("communications", {"preppercache-communication", "radio", "communications"}),
-    ("repair", {"preppercache-repair"}),
-    ("power", {"preppercache-power-energy"}),
-    ("food-water", {"preppercache-food-water"}),
+    ("survival", {"fieldcache-survival-shelter", "survival"}),
+    ("communications", {"fieldcache-communication", "radio", "communications"}),
+    ("repair", {"fieldcache-repair"}),
+    ("power", {"fieldcache-power-energy"}),
+    ("food-water", {"fieldcache-food-water"}),
     ("manuals", {"manuals"}),
 )
 
@@ -79,7 +79,7 @@ def tag_library(path: Path) -> None:
         name = book.get("name", "").lower()
         tags = [tag for tag in book.get("tags", "").split(";") if tag and tag not in MANAGED_TAGS]
         if MEDICAL.match(name) or "medical" in tags or "medicine" in tags:
-            tags.append("preppercache-medical")
+            tags.append("fieldcache-medical")
         subjects = set(tags)
         tags.extend(
             tag

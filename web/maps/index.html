@@ -8,7 +8,7 @@
   <script src="/theme.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PipBoy-Cache Offline Maps</title>
+  <title>Field Cache Offline Maps</title>
   <link rel="stylesheet" href="/maps/vendor/maplibre-gl/maplibre-gl.css">
   <style>
     :root {
@@ -365,7 +365,7 @@
         <a class="button home-button home-button--icon" href="/" aria-label="Home" title="Home"><span class="home-icon" aria-hidden="true"></span></a>
         <a class="button secondary settings-link" href="/admin#maps" aria-label="Open map settings" title="Map Settings"><span aria-hidden="true">⚙️</span></a>
       </div>
-      <a class="brand-link" href="/"><img src="/images/pipboy-cache-terminal-green.svg" data-logo-base="/images/" alt="PipBoy-Cache" width="1200" height="400"></a>
+      <a class="brand-link" href="/"><img src="/images/field-cache-terminal-green.svg" data-logo-base="/images/" alt="Field Cache" width="1200" height="400"></a>
       <h1>Offline Maps</h1>
 
       <section class="card">
@@ -468,7 +468,7 @@
     const zoomInput = document.getElementById("zoom-input");
     const zoomValue = document.getElementById("zoom-value");
     const mapSelect = document.getElementById("map-select");
-    const MAP_SELECTION_STORAGE_KEY = "preppercache.offlineMaps.selection";
+    const MAP_SELECTION_STORAGE_KEY = "fieldcache.offlineMaps.selection";
     let mapInstance = null;
     let currentConfigSignature = "";
     let mapReloadInProgress = false;
@@ -479,7 +479,15 @@
 
     const layerPreferences = { hillshade: true, contours: true, grid: false, obstacles: true, flow: true, trails: true, powerlines: true, floodzones: false, units: "m" };
     try {
-      const stored = JSON.parse(localStorage.getItem("pipboy-map-layers") || "{}");
+      let storedValue = localStorage.getItem("fieldcache-map-layers");
+      if (storedValue === null) {
+        storedValue = localStorage.getItem("pipboy-map-layers"); // legacy key from before the Field Cache rename
+        if (storedValue !== null) {
+          localStorage.setItem("fieldcache-map-layers", storedValue);
+          localStorage.removeItem("pipboy-map-layers"); // legacy key from before the Field Cache rename
+        }
+      }
+      const stored = JSON.parse(storedValue || "{}");
       for (const key of ["hillshade", "contours", "grid", "obstacles", "flow", "trails", "powerlines", "floodzones"]) if (typeof stored?.[key] === "boolean") layerPreferences[key] = stored[key];
       if (stored?.units === "ft") layerPreferences.units = "ft";
     } catch (_error) { /* Keep defaults when storage is unavailable. */ }
@@ -1241,10 +1249,10 @@
     }
     function updateGrid(map) {
       const source = map.getSource("mgrs-grid");
-      if (!source || !window.PipboyGrid) return;
+      if (!source || !window.FieldCacheGrid) return;
       const bounds = map.getBounds();
-      const spacing = PipboyGrid.gridSpacingForZoom(map.getZoom());
-      source.setData(layerPreferences.grid && spacing ? PipboyGrid.gridLines({ west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() }, spacing) : emptyGrid());
+      const spacing = FieldCacheGrid.gridSpacingForZoom(map.getZoom());
+      source.setData(layerPreferences.grid && spacing ? FieldCacheGrid.gridLines({ west: bounds.getWest(), south: bounds.getSouth(), east: bounds.getEast(), north: bounds.getNorth() }, spacing) : emptyGrid());
     }
     function rebuildContours(map) {
       if (!map.demSource || !map.getSource("terrain-dem")) return;
@@ -1258,7 +1266,7 @@
       map.addLayer({ id: "terrain-contour-labels", type: "symbol", source: "terrain-contours", "source-layer": "contours", filter: ["==", ["get", "level"], 1], layout: { visibility, "symbol-placement": "line", "text-field": ["concat", ["number-format", ["get", "ele"], { "max-fraction-digits": 0, "locale": "en-US" }], feet ? " ft" : " m"], "text-font": ["Noto Sans Regular"], "text-size": 11 }, paint: { "text-color": colors.label, "text-halo-color": colors.halo, "text-halo-width": 1.5 } }, "mgrs-grid-lines");
     }
     function saveLayerPreferences() {
-      try { localStorage.setItem("pipboy-map-layers", JSON.stringify(layerPreferences)); } catch (_error) { /* Keep the current session settings. */ }
+      try { localStorage.setItem("fieldcache-map-layers", JSON.stringify(layerPreferences)); } catch (_error) { /* Keep the current session settings. */ }
     }
     for (const key of ["hillshade", "contours", "grid"]) {
       const control = document.getElementById(`layer-${key}`);
@@ -1284,7 +1292,7 @@
       event.preventDefault();
       const error = document.getElementById("mgrs-error");
       try {
-        const { lat, lon } = PipboyGrid.fromMgrs(document.getElementById("mgrs-input").value);
+        const { lat, lon } = FieldCacheGrid.fromMgrs(document.getElementById("mgrs-input").value);
         if (mapInstance) mapInstance.flyTo({ center: [lon, lat], zoom: Math.max(mapInstance.getZoom(), 12) });
         error.hidden = true;
       } catch (_error) { error.textContent = "Enter a valid MGRS coordinate."; error.hidden = false; }
@@ -1300,7 +1308,14 @@
 
     function loadStoredMapSelection() {
       try {
-        const raw = window.localStorage.getItem(MAP_SELECTION_STORAGE_KEY);
+        let raw = window.localStorage.getItem(MAP_SELECTION_STORAGE_KEY);
+        if (raw === null) {
+          raw = window.localStorage.getItem("preppercache.offlineMaps.selection"); // legacy key from before the Field Cache rename
+          if (raw !== null) {
+            window.localStorage.setItem(MAP_SELECTION_STORAGE_KEY, raw);
+            window.localStorage.removeItem("preppercache.offlineMaps.selection"); // legacy key from before the Field Cache rename
+          }
+        }
         if (!raw) return;
         const stored = JSON.parse(raw);
         preferredBrowseMode = stored.browseMode === "individual" ? "individual" : "region";
@@ -1491,7 +1506,7 @@
       zoomInput.value = String(zoom);
       zoomValue.textContent = String(zoom);
       try {
-        document.getElementById("mgrs-readout").textContent = PipboyGrid.formatMgrs(PipboyGrid.toMgrs(center.lat, center.wrap().lng));
+        document.getElementById("mgrs-readout").textContent = FieldCacheGrid.formatMgrs(FieldCacheGrid.toMgrs(center.lat, center.wrap().lng));
       } catch (_error) {
         document.getElementById("mgrs-readout").textContent = "Outside the MGRS area";
       }

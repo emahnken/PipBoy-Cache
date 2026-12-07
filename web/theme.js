@@ -4,14 +4,14 @@
  * Apply and persist the browser's portal appearance.
  */
 (() => {
-  const preferenceKey = "preppercache-theme";
+  const preferenceKey = "fieldcache-theme";
   const defaultTheme = "terminal-green";
   const validTheme = (theme) => ["terminal-green", "terminal-amber", "field-olive", "charcoal-blue", "light"].includes(theme);
 
   function applyTheme(theme) {
     document.documentElement.dataset.theme = theme;
     document.querySelectorAll("img[data-logo-base]").forEach((logo) => {
-      logo.src = logo.dataset.logoBase + "pipboy-cache-" + theme + ".svg";
+      logo.src = logo.dataset.logoBase + "field-cache-" + theme + ".svg";
     });
 
     const select = document.getElementById("portal-theme");
@@ -21,18 +21,25 @@
   // The Kiwix library index has no way back to the portal, so add one.
   function addLibraryHomeLink() {
     const nav = document.querySelector(".kiwixNav");
-    if (!nav || nav.querySelector(".pipboy-home-link")) return;
+    if (!nav || nav.querySelector(".fieldcache-home-link")) return;
     const link = document.createElement("a");
-    link.className = "pipboy-home-link";
+    link.className = "fieldcache-home-link";
     link.href = "/";
     link.textContent = "← Home";
-    link.setAttribute("aria-label", "Back to the PipBoy-Cache home page");
+    link.setAttribute("aria-label", "Back to the Field Cache home page");
     nav.insertBefore(link, nav.querySelector(".kiwixNav__filters"));
   }
 
   let theme = defaultTheme;
   try {
-    const saved = localStorage.getItem(preferenceKey);
+    let saved = localStorage.getItem(preferenceKey);
+    if (saved === null) {
+      saved = localStorage.getItem("preppercache-theme"); // legacy key from before the Field Cache rename
+      if (saved !== null) {
+        localStorage.setItem(preferenceKey, saved);
+        localStorage.removeItem("preppercache-theme"); // legacy key from before the Field Cache rename
+      }
+    }
     if (validTheme(saved)) theme = saved;
   } catch {
     // The default works when browser storage is unavailable.

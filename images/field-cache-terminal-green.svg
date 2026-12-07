@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" width="1200" height="400">
-<title>PipBoy-Cache</title>
+<title>Field Cache</title>
 <rect width="1200" height="400" fill="#050a06"/>
 <g fill="none" stroke="#1f9940" stroke-width="3">
 <path d="M24 82V24H116V32M1084 24H1176V82M1176 318V376H1084M116 376H24V318"/>
@@ -39,7 +39,7 @@
 <circle cx="245" cy="278" r="4"/>
 </g>
 <path d="M114 121L120 127M307 121L301 127M114 284L120 278M307 284L301 278" stroke="#1f9940" stroke-width="2"/>
-<text x="410" y="208" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="86" font-weight="700" textLength="720" lengthAdjust="spacingAndGlyphs" fill="#33ff66">PIPBOY-CACHE</text>
+<text x="410" y="208" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="86" font-weight="700" textLength="720" lengthAdjust="spacingAndGlyphs" fill="#33ff66">FIELD CACHE</text>
 <text x="414" y="261" font-family="ui-monospace, 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', 'Liberation Mono', monospace" font-size="27" font-weight="700" textLength="705" lengthAdjust="spacingAndGlyphs" fill="#b6ffc9">OFFLINE KNOWLEDGE TERMINAL</text>
 <path d="M415 324H486M497 324H521" stroke="#33ff66" stroke-width="6"/>
 </svg>

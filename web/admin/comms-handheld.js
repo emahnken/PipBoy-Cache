@@ -13,20 +13,20 @@
   const POLL_MS = 1000;
   const STATUS_MS = 5000;
   const DEFAULT_RADIO = "Baofeng UV-82";
-  const SERVICE_DOWN = "The handheld radio service is not running. Check the pipboy-handheld service.";
+  const SERVICE_DOWN = "The handheld radio service is not running. Check the fieldcache-handheld service.";
   const LOCATION_ERROR = "Choose a channel location from 0 to 127.";
   const INTRO = "Read, back up and program your handheld radios. Reading never changes the radio. Every write backs up the radio first and checks the result by reading it back.";
   const LICENSES = [["none", "No license"], ["amateur", "Amateur radio license (Technician or higher)"]];
   const RULES_NOTE = "This check covers common U.S. FCC rules for this radio. It is a guide, not legal advice; you are responsible for how you transmit. Receiving is always allowed. North of Line A (near the Canadian border), 420-430 MHz is not available.";
   const STEPS = [
     "Turn the radio off.",
-    "Plug the programming cable into the radio and into PipBoy-Cache.",
+    "Plug the programming cable into the radio and into Field Cache.",
     "Turn the radio on and turn the volume up.",
     "Select Read from radio."
   ];
   const DM32_STEPS = [
     "Turn the radio off.",
-    "Plug the programming cable into the radio's side jack and into PipBoy-Cache.",
+    "Plug the programming cable into the radio's side jack and into Field Cache.",
     "Turn the radio on.",
     "Select Read from radio."
   ];
@@ -44,7 +44,7 @@
     "Color code", "Time slot", "Talk group", "Scan", "Forbid TX", ""];
   // The legality note, shown wherever transmit can be turned on (docs/handheld.md, Phase 7, item 4).
   const TX_NOTE = "Transmitting needs a license for that frequency: an amateur radio license (Technician or higher) for ham repeaters, and on DMR your own DMR ID from RadioID.net. These Baofeng radios are not certified for FRS, GMRS, MURS or business channels. This is a guide, not legal advice; you are responsible for how you transmit. Receiving is always allowed.";
-  const SETTINGS_INTRO = ". Change what you need, then select Write settings to radio. Only the settings you change are written. PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+  const SETTINGS_INTRO = ". Change what you need, then select Write settings to radio. Only the settings you change are written. Field Cache backs up the radio first and checks the result by reading it back.";
   const NO_SETTINGS = "This backup does not have the radio's settings memory. Read the radio again.";
   const CALL_TYPES = [["Group Call", "Group Call"], ["Private Call", "Private Call"]];
   const TALK_GROUPS_LOCKED = "This template was made before talk groups could be changed. Make a new template from a fresh backup to change them.";
@@ -1496,7 +1496,7 @@
   function restoreBackup(backup, statusNode) {
     if (currentRadio() !== "dm32" || starting || jobRunning(status?.job)) return;
     const when = dateText(backup.created);
-    if (!window.confirm("Restore the backup from " + when + " to the DM-32UV? This puts the radio's channels, zones, talk groups, radio IDs and settings back the way they were in this backup. PipBoy-Cache backs up the radio first and checks the result by reading it back.")) return;
+    if (!window.confirm("Restore the backup from " + when + " to the DM-32UV? This puts the radio's channels, zones, talk groups, radio IDs and settings back the way they were in this backup. Field Cache backs up the radio first and checks the result by reading it back.")) return;
     startJob("/api/handheld/backups/restore", { id: backup.id }, statusNode, "Starting the restore…");
   }
 
@@ -1907,9 +1907,9 @@
     renderSettingsButtons();
   }
   function settingsConfirmText(count) {
-    const ending = " to the radio? PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+    const ending = " to the radio? Field Cache backs up the radio first and checks the result by reading it back.";
     if (count === 1) return "Write 1 changed setting" + ending;
-    return "Write " + countText(count) + " changed settings to the radio? PipBoy-Cache backs up the radio first and checks the result by reading it back.";
+    return "Write " + countText(count) + " changed settings to the radio? Field Cache backs up the radio first and checks the result by reading it back.";
   }
   // Posts only the changed settings; the job panel follows the settings job.
   function writeSettings() {
@@ -2266,7 +2266,7 @@
   }
   function writeConfirmText(view) {
     const meta = view.template || {};
-    const lines = ["Write the template \"" + meta.name + "\" to the radio? This replaces all 128 channels and names on the radio. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
+    const lines = ["Write the template \"" + meta.name + "\" to the radio? This replaces all 128 channels and names on the radio. Field Cache backs up the radio first and checks the result by reading it back."];
     const channels = Array.isArray(view.channels) ? view.channels.length : 0;
     if (!(Number(meta.channel_count) || channels)) lines.push("This template is empty: writing it removes every channel from the radio.");
     const warnings = Number(meta.tx_warnings) || 0;
@@ -2600,7 +2600,7 @@
       "Removed channel " + number + ".");
   }
   function dmWriteConfirmText(view) {
-    const lines = ["Write the template \"" + String(view.template?.name || "") + "\" to the DM-32UV? This replaces the radio's channels, zones, talk groups and radio IDs with the ones in this template. PipBoy-Cache backs up the radio first and checks the result by reading it back."];
+    const lines = ["Write the template \"" + String(view.template?.name || "") + "\" to the DM-32UV? This replaces the radio's channels, zones, talk groups and radio IDs with the ones in this template. Field Cache backs up the radio first and checks the result by reading it back."];
     const issues = issuesConfirmLine(view);
     if (issues) lines.push(issues);
     return lines.join("\n\n");
@@ -2882,6 +2882,6 @@
     revokeExportUrl();
   }
 
-  window.PipBoyComms = window.PipBoyComms || {};
-  window.PipBoyComms.handheld = { show, hide };
+  window.FieldCacheComms = window.FieldCacheComms || {};
+  window.FieldCacheComms.handheld = { show, hide };
 })();

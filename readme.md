@@ -6,7 +6,7 @@ Field Cache is based on [PrepperCache v1.0.1 by A2ThreeD](https://github.com/A2T
 
 > **New here?** Start with the [quick start](docs/quickstart.md).
 
-> **Renaming in progress.** This project was called PipBoy-Cache, and before that it was PrepperCache. Some file names, service names, default network names and install paths still use the old names (for example `preppercache.local`, `/opt/preppercache` and the `PipBoy-Cache` hotspot). The docs show the values the software actually uses today.
+> **Older installs:** Devices installed before the rename (with `/opt/preppercache` or the `PipBoy-Cache` hotspot) can use the migration script to move to the new names. See the [migration guide](docs/migrating.md).
 
 ## What it does
 
@@ -29,6 +29,7 @@ Read [Radio use and the law](docs/radio-legal.md) before programming any radio.
 | Guide | What it covers |
 | --- | --- |
 | [Quick start](docs/quickstart.md) | From a blank SD card to a working unit |
+| [Migration](docs/migrating.md) | Move an older installation to the new names |
 | [Radio use and the law](docs/radio-legal.md) | Licenses, receive-only features and encryption |
 | [Security](docs/security.md) | HTTPS, trusting the device's certificate, the key vault |
 | [Mesh](docs/mesh.md) | Meshtastic radio setup and the Check radio button |
@@ -67,7 +68,7 @@ You need a Raspberry Pi 4, a reliable power supply, an Ethernet connection or Wi
 3. Select the intended microSD card as storage. **Writing the image permanently erases all data on that card.** Confirm the selected capacity and name before continuing.
 4. Open the Imager customization settings and set:
    - A username and strong password
-   - Hostname: `preppercache`
+   - Hostname: `fieldcache`
    - Your Wi-Fi network, password and wireless country (if not using Ethernet)
    - **Enable SSH** so the Pi can be configured remotely
 5. Write the card, eject it cleanly, insert it into the Pi, connect networking and power it on.
@@ -79,10 +80,10 @@ For the first installation, Ethernet is recommended: the installer downloads sys
 Wait a few minutes for the first boot, then from another computer on the same network run:
 
 ```bash
-ssh <your-username>@preppercache.local
+ssh <your-username>@fieldcache.local
 ```
 
-If `preppercache.local` does not resolve, find the Pi's address in your router's connected-device list and use `ssh <your-username>@<pi-ip>` instead.
+If `fieldcache.local` does not resolve, find the Pi's address in your router's connected-device list and use `ssh <your-username>@<pi-ip>` instead.
 
 #### 3. Update the operating system
 
@@ -100,18 +101,18 @@ Reconnect with SSH after the Pi has restarted.
 #### 4. Clone and install
 
 ```bash
-git clone https://github.com/emahnken/PipBoy-Cache.git PipBoy-Cache
-cd PipBoy-Cache
-sudo ./scripts/install_preppercache.sh
+git clone https://github.com/emahnken/PipBoy-Cache.git fieldcache
+cd fieldcache
+sudo ./scripts/install_fieldcache.sh
 ```
 
-The installer sets up the web portal, Kiwix, maps, Nginx with HTTPS, and the services for the optional radios and GPIO accessories. Radios stay off until you turn them on in Settings. The install paths are `/opt/preppercache` and `/srv/preppercache`.
+The installer sets up the web portal, Kiwix, maps, Nginx with HTTPS, and the services for the optional radios and GPIO accessories. Radios stay off until you turn them on in Settings. The install paths are `/opt/fieldcache` and `/srv/fieldcache`.
 
 #### 5. Complete setup
 
-Open `http://preppercache.local/` or use the Raspberry Pi's IP address. Select **Complete Setup** to download the offline library. After setup, open **Settings → Maps** to select and download maps.
+Open `http://fieldcache.local/` or use the Raspberry Pi's IP address. Select **Complete Setup** to download the offline library. After setup, open **Settings → Maps** to select and download maps.
 
-The ZIM library is stored at `/library/zims/content`. Large libraries can take considerable time and storage; keep the Pi powered and connected to the network until the download finishes. If a download fails, Field Cache reports the failed file, continues with the remaining content and finishes the installation. Run the download again to retry; incomplete downloads are kept in `.preppercache-download-tmp` in the destination directory. Field Cache downloads up to three ZIM files at a time by default. Set `PREPPERCACHE_ZIM_DOWNLOAD_JOBS` to `1`, `2` or `3` in `config/preppercache.env`. Existing ZIM files remain available during a refresh, which downloads a fresh copy before replacing them and therefore needs extra time and free space.
+The ZIM library is stored at `/library/zims/content`. Large libraries can take considerable time and storage; keep the Pi powered and connected to the network until the download finishes. If a download fails, Field Cache reports the failed file, continues with the remaining content and finishes the installation. Run the download again to retry; incomplete downloads are kept in `.fieldcache-download-tmp` in the destination directory. Field Cache downloads up to three ZIM files at a time by default. Set `FIELDCACHE_ZIM_DOWNLOAD_JOBS` to `1`, `2` or `3` in `config/fieldcache.env`. Existing ZIM files remain available during a refresh, which downloads a fresh copy before replacing them and therefore needs extra time and free space.
 
 While setup runs, **Settings → Content** shows the current step and download progress. A status panel at the bottom of each page follows active setup, content and map jobs as you navigate. It links to job details and hides when there is nothing to show.
 
@@ -126,14 +127,14 @@ In **Settings → Content**, the highlighted button shows the current base set: 
 - **Upload ZIM Files** (in **Content** or **Files**) copies your own `.zim` files to the selected content drive and rebuilds the library. Keep the page open until copying finishes. Existing files with the same name are kept.
 - If Kiwix rejects a ZIM, open **Details** on the error to see the Content Log, which names the file. A rebuild indexes the readable archives and leaves rejected files on disk. If Kiwix can't index any archive, the previous library index is kept.
 
-`catalog/kiwix-categories.yaml` is the source of truth for the curated sets. The manifest in `config/kiwix-zim-urls.txt` is built from it using `PREPPERCACHE_ZIM_PROFILE`, and the Wikipedia edition comes from `PREPPERCACHE_WIKIPEDIA_OPTION` and `catalog/wikipedia.yaml`. Set `PREPPERCACHE_ZIM_MODE=quick-test` for a small validation download.
+`catalog/kiwix-categories.yaml` is the source of truth for the curated sets. The manifest in `config/kiwix-zim-urls.txt` is built from it using `FIELDCACHE_ZIM_PROFILE`, and the Wikipedia edition comes from `FIELDCACHE_WIKIPEDIA_OPTION` and `catalog/wikipedia.yaml`. Set `FIELDCACHE_ZIM_MODE=quick-test` for a small validation download.
 
 ### Maps
 
 Field Cache extracts regions from a larger Protomaps basemap and installs them for offline use. MapLibre renders the local archives through Nginx. In the viewer, **Choose a map** opens a region or individual map, and **Go to coordinates** jumps to a latitude, longitude and zoom level.
 
 1. The base installer installs the Protomaps `pmtiles` CLI on 64-bit Raspberry Pi OS and Debian AMD64 and checks its checksum. For a manual install, download the [Protomaps `pmtiles` CLI](https://github.com/protomaps/go-pmtiles/releases) for your OS and architecture and run `sudo install -m 0755 pmtiles /usr/local/bin/pmtiles`.
-2. Field Cache finds a recent [Protomaps daily build](https://maps.protomaps.com/builds/) automatically. To use your own source or pin a build, set `PREPPERCACHE_MAP_BUILD_SOURCE` in `config/preppercache.env` to an absolute path to a local archive (for example `/library/sources/planet.pmtiles`) or a dated HTTPS URL from Protomaps Builds. Keep a local source outside the installed maps folder so it stays out of the map picker. The source must be a clustered PMTiles v3 MVT archive with Protomaps basemap layers. A remote source needs an internet connection and an HTTPS server that supports byte-range requests.
+2. Field Cache finds a recent [Protomaps daily build](https://maps.protomaps.com/builds/) automatically. To use your own source or pin a build, set `FIELDCACHE_MAP_BUILD_SOURCE` in `config/fieldcache.env` to an absolute path to a local archive (for example `/library/sources/planet.pmtiles`) or a dated HTTPS URL from Protomaps Builds. Keep a local source outside the installed maps folder so it stays out of the map picker. The source must be a clustered PMTiles v3 MVT archive with Protomaps basemap layers. A remote source needs an internet connection and an HTTPS server that supports byte-range requests.
 
 For country maps, open **Settings → Maps → Available Countries**. Filter by country name or ISO code, or use a quick-pick bundle. The picker shows the estimated download size and free space. **Install Selected** extracts one country at a time through zoom 15, skips countries already installed, and leaves existing maps in place. **Map Jobs** shows progress and can cancel the current extract and the rest of the queue. Country coverage uses bounding boxes, which can include neighboring areas.
 
@@ -143,7 +144,7 @@ This workflow extracts existing vector tiles. Generating tiles from raw OSM extr
 
 ### Wi-Fi hotspot
 
-Under **Settings → Wi-Fi**, edit the network name and passphrase, then use **Save Config** to store the settings or **Apply Config** to apply them. Network and DHCP options are under **Advanced Settings**. The default network name is `PipBoy-Cache`. The hotspot has no default passphrase and can't be turned on until you choose one of 12 to 63 characters, in Settings or `config/preppercache.env`. Once connected, open `http://10.10.10.10`. The hotspot uses `10.10.10.0/24` and assigns addresses from `10.10.10.50` through `10.10.10.150`.
+Under **Settings → Wi-Fi**, edit the network name and passphrase, then use **Save Config** to store the settings or **Apply Config** to apply them. Network and DHCP options are under **Advanced Settings**. The default network name is `Field-Cache`. The hotspot has no default passphrase and can't be turned on until you choose one of 12 to 63 characters, in Settings or `config/fieldcache.env`. Once connected, open `http://10.10.10.10`. The hotspot uses `10.10.10.0/24` and assigns addresses from `10.10.10.50` through `10.10.10.150`.
 
 ### Admin password and HTTPS
 
@@ -151,7 +152,7 @@ Reading content, viewing maps and first-run setup need no password. Power, stora
 
 Set and enter the password over HTTPS. Field Cache creates its own certificate authority; trust it on each device as described in the [security guide](docs/security.md).
 
-If you forget the password, an administrator with shell access can delete `admin-password.json` from the data directory (by default `/srv/preppercache/data`) and restart `preppercache-portal.service`. Administrative actions stay locked until a new password is set.
+If you forget the password, an administrator with shell access can delete `admin-password.json` from the data directory (by default `/srv/fieldcache/data`) and restart `fieldcache-portal.service`. Administrative actions stay locked until a new password is set.
 
 ### Updating and troubleshooting
 
@@ -162,7 +163,7 @@ If you forget the password, an administrator with shell access can delete `admin
 
 ### Moving an existing offline library
 
-For an in-place cutover, back up the current configuration, library index and service definitions first. Existing ZIM and PMTiles archives can be reused without downloading them again: set their locations in `config/preppercache.env` before starting the new services. Rebuild the Kiwix index to regenerate category tags, and check that all map archives appear in Settings. The old stack and Field Cache can't serve the same ports at once, so cut over after all active jobs finish.
+For an in-place cutover, back up the current configuration, library index and service definitions first. Existing ZIM and PMTiles archives can be reused without downloading them again: set their locations in `config/fieldcache.env` before starting the new services. Rebuild the Kiwix index to regenerate category tags, and check that all map archives appear in Settings. The old stack and Field Cache can't serve the same ports at once, so cut over after all active jobs finish.
 
 ## Appearance
 
@@ -172,16 +173,16 @@ Field Cache defaults to **Terminal / Green**. Choose **Terminal / Green**, **Ter
 
 | Path | Contents |
 | --- | --- |
-| `app/` | Python services: the portal API (`preppercache_portal.py`), key vault, GPIO, and the mesh, sigint, handheld (UV-82 and DM-32UV) and repeater services |
-| `scripts/` | Installers and maintenance scripts. `install_preppercache.sh` is the top-level installer; `bootstrap_pi.sh` prepares a clean Pi; `check.sh` runs the checks |
+| `app/` | Python services: the portal API (`fieldcache_portal.py`), key vault, GPIO, and the mesh, sigint, handheld (UV-82 and DM-32UV) and repeater services |
+| `scripts/` | Installers and maintenance scripts. `install_fieldcache.sh` is the top-level installer; `bootstrap_pi.sh` prepares a clean Pi; `check.sh` runs the checks |
 | `web/` | The home page, Settings (`web/admin/`), the map viewer (`web/maps/`), the mesh page, the certificate trust page and the Kiwix skin |
 | `catalog/` | Curated ZIM catalog, Wikipedia options and map region data |
-| `config/` | `preppercache.env.example` and other settings templates |
+| `config/` | `fieldcache.env.example` and other settings templates |
 | `tests/` | Unit tests for the portal and every service |
 | `docs/` | The guides listed above |
 | `instructions.md` | The original project's design brief |
 
-The project develops in a Debian 13 container before moving to the Raspberry Pi. The default data drive label is `PIPBOY-DATA`.
+The project develops in a Debian 13 container before moving to the Raspberry Pi. The default data drive label is `FIELD-CACHE`.
 
 ## Validation
 

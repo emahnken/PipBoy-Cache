@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Checks for the pipboy-sigint PortaPack service (runs against the simulator, no pyserial needed).
+# Checks for the fieldcache-sigint PortaPack service (runs against the simulator, no pyserial needed).
 import importlib.util
 import json
 import os
@@ -13,7 +13,7 @@ import unittest
 from urllib import error, request
 import zlib
 
-spec = importlib.util.spec_from_file_location('pipboy_sigint', Path(__file__).resolve().parents[1] / 'app/pipboy_sigint.py')
+spec = importlib.util.spec_from_file_location('fieldcache_sigint', Path(__file__).resolve().parents[1] / 'app/fieldcache_sigint.py')
 sigint = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sigint)
 sigint.log.disabled = True
@@ -839,7 +839,7 @@ class AircraftImportTests(ServiceCase):
         sent = len(self.sim.received)
         sigint.log.disabled = False
         self.addCleanup(setattr, sigint.log, 'disabled', True)
-        with self.assertLogs('pipboy-sigint', 'INFO') as logs:
+        with self.assertLogs('fieldcache-sigint', 'INFO') as logs:
             state = self.service.import_aircraft_now()
         skipped = size - sigint.ADSB_CHUNK - offset
         self.assertEqual((state['offset'], state['log_size'], state['skipped_bytes']), (size, size, skipped))

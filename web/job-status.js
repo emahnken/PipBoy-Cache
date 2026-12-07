@@ -5,9 +5,9 @@
  */
 (() => {
   const start = () => {
-    if (window.top !== window || document.getElementById("preppercache-job-status")) return;
+    if (window.top !== window || document.getElementById("fieldcache-job-status")) return;
     const host = document.createElement("div");
-    host.id = "preppercache-job-status";
+    host.id = "fieldcache-job-status";
     const root = host.attachShadow({ mode: "open" });
     root.innerHTML = `
       <style>
@@ -34,11 +34,11 @@
         progress { display: block; width: 100%; height: .55rem; accent-color: var(--accent-primary, #006e68); margin-top: .35rem; }
         @media (prefers-reduced-motion: reduce) { aside { transition: none; } }
       </style>
-      <aside aria-label="PipBoy-Cache status"></aside>
+      <aside aria-label="Field Cache status"></aside>
     `;
     document.body.append(host);
     const panel = root.querySelector("aside");
-    const cacheKey = "preppercache-job-status-v1";
+    const cacheKey = "fieldcache-job-status-v1";
     const endpoints = ["/api/apply", "/api/maps/sync"];
     const jobs = [null, null];
     let checking = false;
@@ -49,7 +49,7 @@
     function updateStorageJob(job) {
       if (JSON.stringify(storageJob) !== JSON.stringify(job)) {
         storageJob = job;
-        document.dispatchEvent(new CustomEvent("preppercache:storage-progress", { detail: job }));
+        document.dispatchEvent(new CustomEvent("fieldcache:storage-progress", { detail: job }));
       }
       render();
     }
@@ -69,7 +69,7 @@
     const usbNotices = new Map();
     let knownUsbDrives = null;
     try {
-      const saved = JSON.parse(sessionStorage.getItem("preppercache-usb-drives"));
+      const saved = JSON.parse(sessionStorage.getItem("fieldcache-usb-drives"));
       if (Array.isArray(saved)) knownUsbDrives = new Set(saved);
     } catch (_) {}
 
@@ -90,13 +90,13 @@
         const partitions = volumes.filter((volume) => volume.is_partition);
         const choices = partitions.length ? partitions : volumes;
         const name = disk?.display_name || choices[0].display_name || key;
-        const ready = choices.some((volume) => volume.preppercache_layout?.maps && volume.preppercache_layout?.library);
+        const ready = choices.some((volume) => volume.fieldcache_layout?.maps && volume.fieldcache_layout?.library);
         const actions = [];
-        let detail = `${name} has PipBoy-Cache library and maps folders.`;
+        let detail = `${name} has Field Cache library and maps folders.`;
         if (!ready) {
           detail = disk?.can_prepare
             ? `${name} can be set up for library and maps use. Preparing erases all partitions on the drive.`
-            : `${name} cannot be prepared by PipBoy-Cache.`;
+            : `${name} cannot be prepared by Field Cache.`;
           actions.push({
             href: `/admin/#storage?device=${encodeURIComponent(key)}`,
             label: disk?.can_prepare ? "Set up drive" : "Storage settings",
@@ -110,8 +110,8 @@
         usbNotices.set(key, { title: "USB drive inserted", detail, actions, usbKey: key });
       }
       knownUsbDrives = new Set(drives.keys());
-      document.dispatchEvent(new CustomEvent("preppercache:usb-presence", { detail: drives.size > 0 }));
-      try { sessionStorage.setItem("preppercache-usb-drives", JSON.stringify([...knownUsbDrives])); } catch (_) {}
+      document.dispatchEvent(new CustomEvent("fieldcache:usb-presence", { detail: drives.size > 0 }));
+      try { sessionStorage.setItem("fieldcache-usb-drives", JSON.stringify([...knownUsbDrives])); } catch (_) {}
       render();
     }
 
@@ -126,7 +126,7 @@
       const problem = state.status === "failed" || (state.status === "succeeded" && (state.download_failed > 0 || indexWarning));
       if (state.status !== "running" && !(problem && Date.now() - Date.parse(state.finished_at) < 45000)) return null;
       const setup = !map && state.action === "full";
-      const title = map ? "Offline maps" : setup ? "PipBoy-Cache installation" : "Offline content";
+      const title = map ? "Offline maps" : setup ? "Field Cache installation" : "Offline content";
       if (problem) {
         const failed = Number(state.download_failed);
         const summary = indexWarning || state.error || `Finished with ${failed} failed download${failed === 1 ? "" : "s"}.`;
@@ -248,9 +248,9 @@
       }
     }
 
-    document.addEventListener("preppercache:storage-started", ({ detail }) => updateStorageJob(detail));
+    document.addEventListener("fieldcache:storage-started", ({ detail }) => updateStorageJob(detail));
 
-    document.addEventListener("preppercache:notice", ({ detail }) => {
+    document.addEventListener("fieldcache:notice", ({ detail }) => {
       clearTimeout(noticeTimer);
       notice = detail;
       render();

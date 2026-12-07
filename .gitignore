@@ -3,7 +3,7 @@ __pycache__/
 *.pyc
 
 # Local runtime/config state
-config/preppercache.env
+config/fieldcache.env
 config/install-profile.env
 config/kiwix-zim-urls.txt
 config/kiwix-zim-selection.json

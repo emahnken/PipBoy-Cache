@@ -7,7 +7,7 @@ import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'app'))
-import pipboy_dm32 as dm  # noqa: E402
+import fieldcache_dm32 as dm  # noqa: E402
 
 
 def no_sleep(_seconds):
@@ -142,7 +142,7 @@ class BackupTests(unittest.TestCase):
         seed = dm.seed_codeplug()
         data = dm.dump_codeplug(seed)
         doc = json.loads(data)
-        self.assertEqual(doc['format'], 'pipboy-dm32-1')
+        self.assertEqual(doc['format'], 'fieldcache-dm32-1')
         self.assertEqual(doc['page_ids']['002000'], '00')
         self.assertEqual(len(doc['pages']['0A0000']), 8192)
         self.assertEqual(data, json.dumps(doc, sort_keys=True, separators=(',', ':')).encode())
@@ -157,7 +157,7 @@ class BackupTests(unittest.TestCase):
             return json.dumps(doc).encode()
 
         bad = [b'not json', b'[]',
-               changed(lambda d: d.update(format='pipboy-dm32-2')),
+               changed(lambda d: d.update(format='fieldcache-dm32-2')),
                changed(lambda d: d['pages'].update({'0A0000': d['pages']['0A0000'][:-2]})),
                changed(lambda d: d['pages'].update({'0A0800': d['pages'].pop('0A0000')})),
                changed(lambda d: d['page_ids'].update({'0A0000': 'FF'})),
@@ -167,6 +167,15 @@ class BackupTests(unittest.TestCase):
         for data in bad:
             with self.assertRaises(ValueError, msg=data[:60]):
                 dm.load_codeplug(data)
+
+
+class LegacyBackupTests(unittest.TestCase):
+    def test_legacy_backup_is_accepted(self):
+        seed = dm.seed_codeplug()
+        document = json.loads(dm.dump_codeplug(seed))
+        self.assertEqual(document['format'], 'fieldcache-dm32-1')
+        document['format'] = 'pipboy-dm32-1'  # legacy backup format
+        self.assertEqual(dm.load_codeplug(json.dumps(document).encode()), seed)
 
 
 class DecodeTests(unittest.TestCase):
@@ -205,7 +214,7 @@ class DecodeTests(unittest.TestCase):
             {'index': 1, 'name': 'Local', 'number': 2, 'call_type': 'Group Call'},
             {'index': 2, 'name': 'Worldwide', 'number': 91, 'call_type': 'Group Call'},
             {'index': 3, 'name': 'Parrot', 'number': 9990, 'call_type': 'Private Call'}])
-        self.assertEqual(self.result['radio_ids'], [{'index': 1, 'id': 1234567, 'name': 'PIPBOY'}])
+        self.assertEqual(self.result['radio_ids'], [{'index': 1, 'id': 1234567, 'name': 'FIELDCACHE'}])
 
     def test_missing_parts(self):
         seed = dm.seed_codeplug()
@@ -216,7 +225,7 @@ class DecodeTests(unittest.TestCase):
         self.assertEqual(r['missing'], ['channels', 'radio IDs'])
         self.assertEqual(r['channel_count'], 5)
         self.assertFalse(r['known_firmware'])
-        self.assertEqual(r['warning'], 'This radio reported firmware DM32.99. PipBoy-Cache was tested with '
+        self.assertEqual(r['warning'], 'This radio reported firmware DM32.99. Field Cache was tested with '
                          'DM32.NRFB.01.050 and DM32.01.01.046; check the channels against the radio. Some parts '
                          "of the radio's memory were not in this backup: channels, radio IDs.")
 

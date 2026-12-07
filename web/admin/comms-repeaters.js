@@ -23,7 +23,7 @@
   const RB_LINK = "https://www.repeaterbook.com";
   const RB_CREDIT = "Data courtesy of RepeaterBook.com";
   const RB_TOKEN_REQUEST = "https://www.repeaterbook.com/api/token_request.php";
-  const RB_AGENT_HINT = "PipBoy-Cache/1.0 (personal radio programming; <your email>)";
+  const RB_AGENT_HINT = "Field Cache/1.0 (personal radio programming; <your email>)";
   const RB_SERVICES = { amateur: "Amateur", gmrs: "GMRS" };
   const RB_MODES = { any: "Any mode", analog: "Analog", tetra: "Tetra" };
   const RB_STATUS = { "on-air": "On air", "off-air": "Off air", unknown: "Unknown" };
@@ -47,6 +47,8 @@
     #comms-repeaters-root .rp-form :is(select, input:not([type="checkbox"])) { display: block; width: 100%; max-width: 420px; margin: 6px 0 12px; box-sizing: border-box; }
     #comms-repeaters-root .rp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr)); gap: 0 16px; }
     #comms-repeaters-root .rp-grid > div { min-width: 0; }
+    #comms-repeaters-root .rp-grid.rp-bottom > div { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+    #comms-repeaters-root .rp-grid.rp-bottom > div > label { align-self: end; }
     #comms-repeaters-root .rp-grid :is(select, input:not([type="checkbox"])) { max-width: 100%; }
     #comms-repeaters-root .rp-filters { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: flex-end; }
     #comms-repeaters-root .rp-filters > div { flex: 1 1 150px; min-width: 0; }
@@ -337,7 +339,7 @@
     ui.areaForm = make("form", { className: "rp-form" }, [
       make("h3", { text: "Area" }),
       make("p", { className: "muted", text: "OpenStreetMap and BrandMeister repeaters within the radius of this point are fetched. RadioID.net lists repeaters by state." }),
-      make("div", { className: "rp-grid" }, [
+      make("div", { className: "rp-grid rp-bottom" }, [
         make("div", {}, field(id("area-lat"), "Latitude", ui.areaLat)),
         make("div", {}, field(id("area-lon"), "Longitude", ui.areaLon)),
         make("div", {}, field(id("area-radius"), "Radius (km, 10-500)", ui.areaRadius)),
@@ -1706,7 +1708,7 @@
         parts.status.textContent = "None of the checked repeaters can be exported for this radio." + skippedText;
         return;
       }
-      const file = "pipboy-" + String(radio.id).replace(/[^A-Za-z0-9_-]/g, "") + "-" + localDate() + ".csv";
+      const file = "fieldcache-" + String(radio.id).replace(/[^A-Za-z0-9_-]/g, "") + "-" + localDate() + ".csv";
       saveFile(file, data.text);
       parts.status.textContent = "Downloaded " + plural(exported, "repeater", "repeaters") + " (locations " + data.first + " to " + data.last + ") as " + file + "." + skippedText;
     } catch (error) {
@@ -1869,6 +1871,6 @@
     if (built) ui.rbToken.value = "";
   }
 
-  window.PipBoyComms = window.PipBoyComms || {};
-  window.PipBoyComms.repeaters = { show, hide };
+  window.FieldCacheComms = window.FieldCacheComms || {};
+  window.FieldCacheComms.repeaters = { show, hide };
 })();

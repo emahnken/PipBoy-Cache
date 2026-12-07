@@ -18,7 +18,7 @@ READ_RANGE = (0x001000, 0x0C8FFF)
 VFRAMES = (0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x10)
 MODEL_TAGS = ("DP570", "DM32", "DM-32")
 TESTED_FIRMWARE = ("DM32.NRFB.01.050", "DM32.01.01.046")
-BACKUP_FORMAT = "pipboy-dm32-1"
+BACKUP_FORMAT = "fieldcache-dm32-1"
 
 PSEARCH = b"PSEARCH"
 PASSSTA = b"PASSSTA"
@@ -37,7 +37,7 @@ NOT_DM32 = "The radio identified itself as %s, not a DM-32UV. Choose the right r
 REFUSED = "The radio refused to start the download. Turn it off and on, then try again."
 UNEXPECTED = "The radio sent an unexpected reply. Try again."
 UNEXPECTED_AT = "The radio sent an unexpected reply at address 0x%06X. Try again."
-LAYOUT = "The radio reported a memory layout that PipBoy-Cache does not know. Nothing was saved."
+LAYOUT = "The radio reported a memory layout that Field Cache does not know. Nothing was saved."
 DUPLICATE = "The radio's memory map lists block 0x%02X twice. Nothing was saved."
 
 # Logical block ids of the decoded parts.
@@ -78,7 +78,7 @@ LAST_CONTACT_CHANNEL = 2047
 WRITE_CMD = 0x57
 WRITE_FRAME = 6 + PAGE_SIZE
 DM32_BANDS = ((136000000, 174000000), (400000000, 480000000))
-# The same tones and DCS codes as the UV-82 (app/pipboy_handheld.py TONES and DTCS_CODES).
+# The same tones and DCS codes as the UV-82 (app/fieldcache_handheld.py TONES and DTCS_CODES).
 TONES = (
     67.0, 69.3, 71.9, 74.4, 77.0, 79.7, 82.5, 85.4, 88.5, 91.5, 94.8, 97.4, 100.0, 103.5, 107.2, 110.9, 114.8, 118.8,
     123.0, 127.3, 131.8, 136.5, 141.3, 146.2, 151.4, 156.7, 159.8, 162.2, 165.5, 167.9, 171.3, 173.8, 177.3, 179.9,
@@ -120,14 +120,14 @@ BAD_BOOL = "Receive only and scan must be true or false."
 BAD_POWER = "Power must be Low, Medium or High."
 BAD_WIDTH = "Width must be 12.5 kHz or 25 kHz."
 BAD_TONE = "Choose a tone from the list."
-NO_CHANNEL_ROOM = "There is no room for another channel in the radio's memory that PipBoy-Cache can write."
+NO_CHANNEL_ROOM = "There is no room for another channel in the radio's memory that Field Cache can write."
 BAD_ZONE = "Choose a zone from the list."
 ZONE_FULL = "That zone already has 64 channels."
 EMPTY_CHANNEL = "Channel %s is empty."
 BAD_ZONE_NAME = "A zone name can have 1 to 10 letters, digits, spaces or symbols."
 # docs/dm32.md gives no sentence for a bad channel list in add_zone; this one is ours.
 BAD_ZONE_CHANNELS = "A zone can have 1 to 64 channels."
-NO_ZONE_ROOM = "There is no room for another zone in the radio's memory that PipBoy-Cache can write."
+NO_ZONE_ROOM = "There is no room for another zone in the radio's memory that Field Cache can write."
 
 BAD_MODE = "Mode must be Analog or Digital."
 BAD_COLOR_CODE = "A color code must be from 0 to 15."
@@ -142,7 +142,7 @@ DIGITAL_TOO_HIGH = "Digital channels can be added only up to channel 2047."
 BAD_TALK_GROUP_NAME = "A talk group name can have 1 to 16 letters, digits, spaces or symbols."
 BAD_TALK_GROUP_NUMBER = "A talk group number must be from 1 to 16776415."
 BAD_CALL_TYPE = "The call type must be Group Call or Private Call."
-CONTACT_LAYOUT = ("The radio's contact list is laid out in a way PipBoy-Cache does not expect. Change talk groups with "
+CONTACT_LAYOUT = ("The radio's contact list is laid out in a way Field Cache does not expect. Change talk groups with "
                   "the DM-32 CPS.")
 TALK_GROUPS_FULL = "The radio's talk group list is full."
 NO_RADIO_IDS = "This template does not have the radio ID memory. Make a new template from a fresh backup."
@@ -457,7 +457,7 @@ def load_codeplug(data):
         doc = json.loads(bytes(data).decode("utf-8"))
     except (TypeError, ValueError, UnicodeDecodeError) as exc:
         raise ValueError("not a DM-32UV backup") from exc
-    if not isinstance(doc, dict) or doc.get("format") != BACKUP_FORMAT:
+    if not isinstance(doc, dict) or doc.get("format") not in (BACKUP_FORMAT, "pipboy-dm32-1"):  # legacy backup format
         raise ValueError("not a DM-32UV backup")
     try:
         model, start, end = doc["model"], doc["start"], doc["end"]
@@ -692,7 +692,7 @@ def decode_codeplug(codeplug):
 
     warnings = []
     if not known:
-        warnings.append("This radio reported firmware %s. PipBoy-Cache was tested with DM32.NRFB.01.050 and "
+        warnings.append("This radio reported firmware %s. Field Cache was tested with DM32.NRFB.01.050 and "
                         "DM32.01.01.046; check the channels against the radio." % firmware)
     if missing:
         warnings.append("Some parts of the radio's memory were not in this backup: %s." % ", ".join(missing))
@@ -1588,7 +1588,7 @@ def _seed_zones_page():
 def _seed_radio_ids_page():
     page = _seed_page(ID_RADIO_IDS)
     page[0:16] = b"\x01" + b"\x00" * 15
-    page[0x10:0x20] = (1234567).to_bytes(3, "little") + b"PIPBOY".ljust(12, b"\x00") + b"\x00"
+    page[0x10:0x20] = (1234567).to_bytes(3, "little") + b"FIELDCACHE".ljust(12, b"\x00") + b"\x00"
     return page
 
 
