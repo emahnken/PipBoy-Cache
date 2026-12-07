@@ -32,7 +32,7 @@ sudo bash scripts/migrate_to_fieldcache.sh
 The script does the following:
 
 1. Before changing anything, saves a backup archive at `/root/fieldcache-migration-backup-<date>.tar.gz`. It includes the old code folder `/opt/preppercache`, the data and configuration folders (without map files), service files, nginx site, hotspot settings, and account files. The script records the backup's name, the old services that were enabled, and the hotspot setting in `/root/fieldcache-migration.state`. If you run the script again, it uses this first backup and does not make another one.
-2. Stops the old services. Moves `/opt/preppercache` to `/opt/fieldcache`, `/srv/preppercache` to `/srv/fieldcache`, and `/etc/preppercache` to `/etc/fieldcache`. Links at the old paths remain for one release.
+2. Stops the old services. Moves `/opt/preppercache` to `/opt/fieldcache`, `/srv/preppercache` to `/srv/fieldcache`, and `/etc/preppercache` to `/etc/fieldcache`. Links at the old paths remain in v2.0.0 and will be removed in a later release.
 3. Updates `/opt/fieldcache/src` to the new code. If both folders are git checkouts, it uses git and records the old commit. Otherwise it copies the files. Your `config/*.env` files stay as they are.
 4. Mounts external drives that are mounted under `/media/preppercache/<drive>` again at `/media/fieldcache/<drive>`.
 5. Writes `config/fieldcache.env` from `config/preppercache.env` and keeps a copy of the old file. Renames `PREPPERCACHE_` and `PIPBOY_` settings to `FIELDCACHE_` and updates old paths, including drive folders under `/media`.
