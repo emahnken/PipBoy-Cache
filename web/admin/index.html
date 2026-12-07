@@ -8,7 +8,7 @@
   <script src="/theme.js"></script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>PipBoy-Cache Settings</title>
+  <title>Field Cache Settings</title>
   <style>
     :root {
       --bg: var(--bg-primary, #f3f7f6);
@@ -1743,7 +1743,7 @@
 </head>
 <body>
   <section class="card admin-gate" id="admin-gate" aria-labelledby="admin-gate-title">
-    <h1 id="admin-gate-title">PipBoy-Cache Settings</h1>
+    <h1 id="admin-gate-title">Field Cache Settings</h1>
     <form id="admin-login-form" class="hidden">
       <div class="field">
         <label for="admin-login-password">Admin password</label>
@@ -1760,7 +1760,7 @@
   <main class="hidden" id="admin-settings">
     <header class="settings-header">
     <div class="top-actions">
-      <a class="settings-mobile-brand" href="/" aria-label="PipBoy-Cache home">PipBoy<span>-Cache</span></a>
+      <a class="settings-mobile-brand" href="/" aria-label="Field Cache home">Field<span> Cache</span></a>
       <button class="button back-link" id="back-button" type="button" aria-label="Go back" title="Back">←</button>
       <a class="button home-button home-button--icon" href="/" aria-label="Home" title="Home"><span class="home-icon" aria-hidden="true"></span></a>
       <button class="button" id="settings-menu" aria-controls="settings-sections" aria-expanded="false" aria-label="Menu" type="button">☰</button>
@@ -1779,7 +1779,7 @@
     </header>
 
     <nav class="section-tabs" id="settings-sections" aria-label="Settings sections">
-      <a class="brand-link settings-sidebar-brand" href="/"><img src="/images/pipboy-cache-terminal-green.svg" data-logo-base="/images/" alt="PipBoy-Cache" width="1200" height="400"></a>
+      <a class="brand-link settings-sidebar-brand" href="/"><img src="/images/field-cache-terminal-green.svg" data-logo-base="/images/" alt="Field Cache" width="1200" height="400"></a>
       <a class="button tab-button" data-icon="⌂" href="#dashboard" data-panel="dashboard">Dashboard</a>
       <a class="button tab-button" data-icon="⚙" href="#system" data-panel="system">System</a>
       <a class="button tab-button" data-icon="📶" href="#wifi" data-panel="wifi">WiFi</a>
@@ -1802,7 +1802,7 @@
     <section class="panel-group active" id="settings-dashboard" data-panel-group="dashboard" aria-labelledby="settings-dashboard-title">
       <div class="dashboard-intro">
         <span class="dashboard-kicker">● Running locally</span>
-        <h1 id="settings-dashboard-title">Welcome to PipBoy<span>-Cache</span></h1>
+        <h1 id="settings-dashboard-title">Welcome to Field<span> Cache</span></h1>
         <p class="muted">Your offline library, maps, and device controls in one place.</p>
       </div>
       <div class="dashboard-metrics">
@@ -2327,16 +2327,16 @@
         <section class="card">
           <h2>Storage</h2>
           <p class="muted">
-            See how much space is left on the device, which storage volumes are attached, and where PipBoy-Cache currently keeps maps and library files.
+            See how much space is left on the device, which storage volumes are attached, and where Field Cache currently keeps maps and library files.
           </p>
           <p class="muted">
-            When a prepared external drive is mounted, anything placed in its <code>maps</code> or <code>library</code> folders is added into PipBoy-Cache automatically alongside the internal content.
+            When a prepared external drive is mounted, anything placed in its <code>maps</code> or <code>library</code> folders is added into Field Cache automatically alongside the internal content.
           </p>
           <div class="content-storage">
             <p class="content-storage-summary" id="storage-summary">Checking device storage.</p>
             <div class="content-storage-bar" aria-hidden="true">
               <div class="content-storage-segment other" id="storage-used"></div>
-              <div class="content-storage-segment content" id="storage-preppercache"></div>
+              <div class="content-storage-segment content" id="storage-fieldcache"></div>
               <div class="content-storage-segment free" id="storage-free"></div>
             </div>
             <div class="content-storage-legend">
@@ -2345,8 +2345,8 @@
                 <span id="storage-used-label">-</span>
               </div>
               <div class="content-storage-chip">
-                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PipBoy-Cache Data</strong>
-                <span id="storage-preppercache-label">-</span>
+                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>Field Cache Data</strong>
+                <span id="storage-fieldcache-label">-</span>
               </div>
               <div class="content-storage-chip">
                 <strong><span class="content-storage-swatch free" aria-hidden="true"></span>Free</strong>
@@ -2444,10 +2444,10 @@
       <form id="usb-prepare-form">
         <h2 id="usb-prepare-title">Prepare USB drive</h2>
         <p id="usb-prepare-drive"></p>
-        <p>This permanently erases all partitions and files on this USB drive. PipBoy-Cache will create one ext4 partition with library, maps, and media folders.</p>
+        <p>This permanently erases all partitions and files on this USB drive. Field Cache will create one ext4 partition with library, maps, and media folders.</p>
         <div class="field">
           <label for="usb-prepare-name">New drive name</label>
-          <input id="usb-prepare-name" type="text" value="PIPBOY-DATA" maxlength="16"
+          <input id="usb-prepare-name" type="text" value="FIELD-CACHE" maxlength="16"
             pattern="[A-Za-z0-9_\-]{1,16}" aria-describedby="usb-prepare-name-help" required>
           <p class="substatus" id="usb-prepare-name-help">Up to 16 letters, numbers, hyphens, or underscores.</p>
         </div>
@@ -2468,12 +2468,12 @@
         <ul></ul>
       </details>
       <div id="content-set-removal" hidden>
-        <p><strong>Switching to this smaller set permanently removes installed ZIMs outside the new set, including extra downloads on attached library drives.</strong> PipBoy-Cache downloads any missing files in the new set first.</p>
+        <p><strong>Switching to this smaller set permanently removes installed ZIMs outside the new set, including extra downloads on attached library drives.</strong> Field Cache downloads any missing files in the new set first.</p>
         <details>
           <summary id="content-set-removal-summary">Files to remove</summary>
           <ul></ul>
         </details>
-        <p><label><input type="checkbox" id="confirm-content-removal"> I confirm that PipBoy-Cache may delete the listed files.</label></p>
+        <p><label><input type="checkbox" id="confirm-content-removal"> I confirm that Field Cache may delete the listed files.</label></p>
       </div>
       <div class="actions">
         <form method="dialog"><button class="button" type="submit">Cancel</button></form>
@@ -2497,8 +2497,8 @@
     </div>
     <section class="panel-group" data-panel-group="about" aria-labelledby="about-title">
       <section class="card">
-        <h2 id="about-title">About PipBoy-Cache</h2>
-        <p>PipBoy-Cache turns a Raspberry Pi into a local hub for offline reference books, preparedness guides, maps, and optional learning resources. Once downloaded, the library and maps are available to devices on the same network without internet access.</p>
+        <h2 id="about-title">About Field Cache</h2>
+        <p>Field Cache turns a Raspberry Pi into a local hub for offline reference books, preparedness guides, maps, and optional learning resources. Once downloaded, the library and maps are available to devices on the same network without internet access.</p>
         <p>PipBoy-Cache is based on <a href="https://github.com/A2ThreeD/PrepperCache">the original project by A2ThreeD</a>.</p>
         <dl class="about-build">
           <dt>Version</dt><dd id="about-version">Unavailable</dd>
@@ -2509,13 +2509,13 @@
         </div>
 
         <h3>Open-source license</h3>
-        <p>PipBoy-Cache’s original code and documentation are available under the <a href="/license.txt">MIT License</a>. Third-party software, data, and library content retain their own licenses.</p>
+        <p>Field Cache’s original code and documentation are available under the <a href="/license.txt">MIT License</a>. Third-party software, data, and library content retain their own licenses.</p>
         <h3>Project credits</h3>
         <ul class="about-credits">
           <li><a href="https://kiwix.org/en/">Kiwix</a> and <a href="https://openzim.org/">openZIM</a> power the offline library. <a href="https://www.gutenberg.org/">Project Gutenberg</a> provides the classic books collection.</li>
           <li><a href="https://maplibre.org/">MapLibre GL JS</a> renders the map. <a href="https://protomaps.com/">Protomaps</a> provides the basemap and PMTiles tooling. Map data © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>.</li>
-          <li>The <a href="https://github.com/jmarler/prepperpi/blob/998a8f1c0beed00975b539c16acfeddd90f61c3a/services/prepperpi-tiles/regions.json">PrepperPi catalog</a> inspired PipBoy-Cache’s map downloading workflow and provides the starting point for country bounds, bundles, and size estimates. The <a href="https://www.census.gov/geographies/mapping-files/2025/geo/carto-boundary-file.html">U.S. Census Bureau</a> provides state boundaries.</li>
-          <li><a href="https://github.com/Crosstalk-Solutions/project-nomad">Project NOMAD</a> inspired PipBoy-Cache’s installation style and the types of content included in its offline library.</li>
+          <li>The <a href="https://github.com/jmarler/prepperpi/blob/998a8f1c0beed00975b539c16acfeddd90f61c3a/services/prepperpi-tiles/regions.json">PrepperPi catalog</a> inspired Field Cache’s map downloading workflow and provides the starting point for country bounds, bundles, and size estimates. The <a href="https://www.census.gov/geographies/mapping-files/2025/geo/carto-boundary-file.html">U.S. Census Bureau</a> provides state boundaries.</li>
+          <li><a href="https://github.com/Crosstalk-Solutions/project-nomad">Project NOMAD</a> inspired Field Cache’s installation style and the types of content included in its offline library.</li>
           <li><a href="https://learningequality.org/kolibri/about-kolibri/">Kolibri by Learning Equality</a> provides optional offline learning.</li>
           <li><a href="https://www.raspberrypi.com/software/">Raspberry Pi OS</a> and <a href="https://nginx.org/">NGINX</a> provide the operating system and web server.</li>
         </ul>
@@ -2562,11 +2562,11 @@
             <ul>
               <li>Status: connection, firmware, uptime and the device clock</li>
               <li>Set the PortaPack clock from this server</li>
-              <li>Browse the SD card and copy captures, recordings, logs and screenshots into PipBoy-Cache</li>
+              <li>Browse the SD card and copy captures, recordings, logs and screenshots into Field Cache</li>
               <li>Upload frequency lists</li>
               <li>Send this server's or the mesh radio's GPS position to the PortaPack</li>
             </ul>
-            <p class="muted">Receive only: PipBoy-Cache will never make the PortaPack transmit. Commands that could start a transmitter, change firmware or reset the device are refused.</p>
+            <p class="muted">Receive only: Field Cache will never make the PortaPack transmit. Commands that could start a transmitter, change firmware or reset the device are refused.</p>
           </section>
         </div>
       </div>
@@ -2694,16 +2694,16 @@
       // Radio and Security belong to the vault module; Mesh, Repeaters and Handheld have their own.
       const module = view === "mesh" || view === "repeaters" || view === "handheld" ? view : "vault";
       ["vault", "mesh", "repeaters", "handheld"].forEach((name) => {
-        if (name !== module) window.PipBoyComms?.[name]?.hide();
+        if (name !== module) window.FieldCacheComms?.[name]?.hide();
       });
-      window.PipBoyComms?.[module]?.show(view, document.getElementById("comms-" + view + "-root"), params);
+      window.FieldCacheComms?.[module]?.show(view, document.getElementById("comms-" + view + "-root"), params);
     }
 
     function hideComms() {
-      window.PipBoyComms?.mesh?.hide();
-      window.PipBoyComms?.vault?.hide();
-      window.PipBoyComms?.repeaters?.hide();
-      window.PipBoyComms?.handheld?.hide();
+      window.FieldCacheComms?.mesh?.hide();
+      window.FieldCacheComms?.vault?.hide();
+      window.FieldCacheComms?.repeaters?.hide();
+      window.FieldCacheComms?.handheld?.hide();
     }
 
     function showSigintView() {
@@ -2715,13 +2715,13 @@
       document.querySelectorAll("[data-sigint-view]").forEach((panel) => {
         panel.hidden = panel.dataset.sigintView !== view;
       });
-      window.PipBoySigint?.[view === "frequencies" ? "portapack" : "frequencies"]?.hide();
-      window.PipBoySigint?.[view]?.show(view, document.getElementById("sigint-" + view + "-root"), new URLSearchParams(query || ""));
+      window.FieldCacheSigint?.[view === "frequencies" ? "portapack" : "frequencies"]?.hide();
+      window.FieldCacheSigint?.[view]?.show(view, document.getElementById("sigint-" + view + "-root"), new URLSearchParams(query || ""));
     }
 
     function hideSigint() {
-      window.PipBoySigint?.portapack?.hide();
-      window.PipBoySigint?.frequencies?.hide();
+      window.FieldCacheSigint?.portapack?.hide();
+      window.FieldCacheSigint?.frequencies?.hide();
     }
 
     function renderApplyState(apply) {
@@ -2731,7 +2731,7 @@
       const setupRunning = running && apply.action === "full";
       const setupNote = document.getElementById("content-setup-note");
       setupNote.textContent = setupRunning
-        ? "Installation is still in progress. Keep PipBoy-Cache powered on. The content list and disk usage will appear automatically when setup finishes."
+        ? "Installation is still in progress. Keep Field Cache powered on. The content list and disk usage will appear automatically when setup finishes."
         : failed && apply.action === "full"
           ? "Installation stopped before it finished. See the error and content log below."
           : "";
@@ -2744,7 +2744,7 @@
       const failedDownloads = running ? [] : [...new Set(apply.failed_download_names || [])];
       const rejectedZims = running ? [] : (apply.rejected_zim_names || []);
       setContentActionStatus(
-        running ? (setupRunning ? "Installing PipBoy-Cache" : "Working on your content")
+        running ? (setupRunning ? "Installing Field Cache" : "Working on your content")
           : apply.status === "running" ? "Content download interrupted. You can resume it below."
           : failed ? (apply.error || "The last operation failed.")
           : failedDownloads.length || rejectedZims.length ? "Some content needs attention."
@@ -3158,7 +3158,7 @@
       importButton.disabled = unavailable;
     }
 
-    document.addEventListener("preppercache:usb-presence", ({ detail }) => {
+    document.addEventListener("fieldcache:usb-presence", ({ detail }) => {
       if (usbConnected === detail) return;
       usbConnected = detail;
       updateFileButtons();
@@ -3359,7 +3359,7 @@
         if (request !== filesLoadRequest || currentPanel !== "files") return;
         let mountpoint = volume.mountpoint;
         if (!mountpoint) {
-          if (!volume.can_mount) throw new Error("This drive has no filesystem PipBoy-Cache can mount.");
+          if (!volume.can_mount) throw new Error("This drive has no filesystem Field Cache can mount.");
           status.textContent = `Mounting ${volume.display_name || device}…`;
           const storage = await fileRequest("/api/system/storage/mount", { device_path: device });
           mountpoint = storage.volumes.find((item) => item.path === device)?.mountpoint;
@@ -3993,7 +3993,7 @@
           volume.filesystem !== "swap" && !/^(EFI( SYSTEM( PARTITION)?)?|ESP)$/i.test(volume.label || "")
         );
         const main = readable.sort((a, b) => {
-          const ready = (volume) => Boolean(volume.preppercache_layout?.library && volume.preppercache_layout?.maps);
+          const ready = (volume) => Boolean(volume.fieldcache_layout?.library && volume.fieldcache_layout?.maps);
           return Number(ready(b)) - Number(ready(a)) || b.size_bytes - a.size_bytes;
         })[0];
         return { ...drive, main };
@@ -4005,10 +4005,10 @@
       const disk = storage && storage.disk;
       const summary = document.getElementById("storage-summary");
       const used = document.getElementById("storage-used");
-      const preppercache = document.getElementById("storage-preppercache");
+      const fieldcache = document.getElementById("storage-fieldcache");
       const free = document.getElementById("storage-free");
       const usedLabel = document.getElementById("storage-used-label");
-      const preppercacheLabel = document.getElementById("storage-preppercache-label");
+      const fieldcacheLabel = document.getElementById("storage-fieldcache-label");
       const freeLabel = document.getElementById("storage-free-label");
       const warning = document.getElementById("storage-warning");
       const externalBreakdowns = document.getElementById("external-storage-breakdowns");
@@ -4018,10 +4018,10 @@
       if (!disk) {
         summary.textContent = "Storage details are unavailable right now.";
         used.style.width = "0%";
-        preppercache.style.width = "0%";
+        fieldcache.style.width = "0%";
         free.style.width = "0%";
         usedLabel.textContent = "-";
-        preppercacheLabel.textContent = "-";
+        fieldcacheLabel.textContent = "-";
         freeLabel.textContent = "-";
         warning.className = "content-storage-warning";
         warning.textContent = "";
@@ -4034,18 +4034,18 @@
       const totalBytes = Number(disk.total_bytes || 0);
       const usedBytes = Number(disk.used_bytes || 0);
       const freeBytes = Number(disk.free_bytes || 0);
-      const preppercacheBytes = Math.min(Number(storage.preppercache_bytes || 0), usedBytes);
-      const otherUsedBytes = usedBytes - preppercacheBytes;
+      const fieldcacheBytes = Math.min(Number(storage.fieldcache_bytes || 0), usedBytes);
+      const otherUsedBytes = usedBytes - fieldcacheBytes;
       const displayedBytes = usedBytes + freeBytes;
       const freeSpacePercent = totalBytes > 0 ? (freeBytes / totalBytes) * 100 : 0;
 
       used.style.width = `${displayedBytes ? (otherUsedBytes / displayedBytes) * 100 : 0}%`;
-      preppercache.style.width = `${displayedBytes ? (preppercacheBytes / displayedBytes) * 100 : 0}%`;
+      fieldcache.style.width = `${displayedBytes ? (fieldcacheBytes / displayedBytes) * 100 : 0}%`;
       free.style.width = `${displayedBytes ? (freeBytes / displayedBytes) * 100 : 0}%`;
       usedLabel.textContent = formatBytes(otherUsedBytes);
-      preppercacheLabel.textContent = formatBytes(preppercacheBytes);
+      fieldcacheLabel.textContent = formatBytes(fieldcacheBytes);
       freeLabel.textContent = formatBytes(freeBytes);
-      summary.textContent = `The system drive is using ${formatBytes(usedBytes)}, including ${formatBytes(preppercacheBytes)} of PipBoy-Cache data.`;
+      summary.textContent = `The system drive is using ${formatBytes(usedBytes)}, including ${formatBytes(fieldcacheBytes)} of Field Cache data.`;
 
       warning.className = "content-storage-warning";
       warning.textContent = "";
@@ -4059,7 +4059,7 @@
 
       const targets = Array.isArray(storage.targets) ? storage.targets : [];
       const volumes = Array.isArray(storage.volumes) ? storage.volumes : [];
-      const preppercacheBytesByVolume = new Map();
+      const fieldcacheBytesByVolume = new Map();
       const pathsByVolume = new Map();
       const targetsByPathLength = [...targets].sort(
         (a, b) => String(a?.resolved_path || "").length - String(b?.resolved_path || "").length
@@ -4076,9 +4076,9 @@
         }
         countedPaths.push(resolvedPath);
         pathsByVolume.set(volumeKey, countedPaths);
-        preppercacheBytesByVolume.set(
+        fieldcacheBytesByVolume.set(
           volumeKey,
-          Number(preppercacheBytesByVolume.get(volumeKey) || 0) + Number(target.current_bytes || 0)
+          Number(fieldcacheBytesByVolume.get(volumeKey) || 0) + Number(target.current_bytes || 0)
         );
       });
 
@@ -4094,11 +4094,11 @@
           const totalVolumeBytes = Number(volume.size_bytes || 0);
           const usedVolumeBytes = Number(volume.used_bytes || 0);
           const freeVolumeBytes = Number(volume.free_bytes || 0);
-          const preppercacheVolumeBytes = Math.min(Number(preppercacheBytesByVolume.get(volumeKey) || 0), usedVolumeBytes);
-          const otherVolumeBytes = usedVolumeBytes - preppercacheVolumeBytes;
+          const fieldcacheVolumeBytes = Math.min(Number(fieldcacheBytesByVolume.get(volumeKey) || 0), usedVolumeBytes);
+          const otherVolumeBytes = usedVolumeBytes - fieldcacheVolumeBytes;
           const displayedVolumeBytes = usedVolumeBytes + freeVolumeBytes;
           const otherVolumePercent = displayedVolumeBytes ? (otherVolumeBytes / displayedVolumeBytes) * 100 : 0;
-          const preppercacheVolumePercent = displayedVolumeBytes ? (preppercacheVolumeBytes / displayedVolumeBytes) * 100 : 0;
+          const fieldcacheVolumePercent = displayedVolumeBytes ? (fieldcacheVolumeBytes / displayedVolumeBytes) * 100 : 0;
           const freeVolumePercent = displayedVolumeBytes ? (freeVolumeBytes / displayedVolumeBytes) * 100 : 0;
           const title = volume.display_name || volume.label || volume.model || volume.path || "External Drive";
           const mountpointText = volume.mountpoint ? `Mounted at ${volume.mountpoint}` : "Mounted";
@@ -4110,7 +4110,7 @@
             <p class="external-storage-breakdown-note">${escapeHtml(mountpointText)}</p>
             <div class="content-storage-bar" aria-hidden="true">
               <div class="content-storage-segment other" style="width: ${otherVolumePercent}%"></div>
-              <div class="content-storage-segment content" style="width: ${preppercacheVolumePercent}%"></div>
+              <div class="content-storage-segment content" style="width: ${fieldcacheVolumePercent}%"></div>
               <div class="content-storage-segment free" style="width: ${freeVolumePercent}%"></div>
             </div>
             <div class="content-storage-legend">
@@ -4119,8 +4119,8 @@
                 <span>${escapeHtml(formatBytes(otherVolumeBytes))}</span>
               </div>
               <div class="content-storage-chip">
-                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>PipBoy-Cache Data</strong>
-                <span>${escapeHtml(formatBytes(preppercacheVolumeBytes))}</span>
+                <strong><span class="content-storage-swatch content" aria-hidden="true"></span>Field Cache Data</strong>
+                <span>${escapeHtml(formatBytes(fieldcacheVolumeBytes))}</span>
               </div>
               <div class="content-storage-chip">
                 <strong><span class="content-storage-swatch free" aria-hidden="true"></span>Free</strong>
@@ -4149,7 +4149,7 @@
               <span>${escapeHtml(formatBytes(target.current_bytes || 0))}</span>
             </div>
             <div class="storage-row-meta">${escapeHtml(target.configured_path || "")}</div>
-            <div class="storage-row-note">${escapeHtml(noteText)}${target.exists ? "" : " (missing)"}${volume ? ` • ${escapeHtml(volumeLabel)}` : ""}${isAvailable ? " • Ready as a destination" : " • Current PipBoy-Cache path"}</div>
+            <div class="storage-row-note">${escapeHtml(noteText)}${target.exists ? "" : " (missing)"}${volume ? ` • ${escapeHtml(volumeLabel)}` : ""}${isAvailable ? " • Ready as a destination" : " • Current Field Cache path"}</div>
           </div>`;
         }).join("");
       }
@@ -4160,7 +4160,7 @@
         volumesList.innerHTML = usbDrives.map(({ path, disk, main }) => {
           const title = main?.label || disk?.model || disk?.display_name || "USB drive";
           const mountText = main?.mounted ? "Mounted" : main ? "Not mounted" : "No readable filesystem detected";
-          const ready = main?.preppercache_layout?.maps && main?.preppercache_layout?.library;
+          const ready = main?.fieldcache_layout?.maps && main?.fieldcache_layout?.library;
           const actions = [];
           if (main?.can_mount) {
             actions.push(`<button class="button secondary storage-action-button" data-storage-action="mount" data-device-path="${escapeHtml(main.path)}" type="button">Mount</button>`);
@@ -4172,14 +4172,14 @@
             actions.push(`<button class="button secondary storage-action-button" data-storage-action="unmount" data-device-path="${escapeHtml(main.path)}" type="button">Unmount</button>`);
           }
           if (disk?.can_prepare) {
-            actions.push(`<button class="button secondary storage-action-button" data-storage-action="prepare" data-device-path="${escapeHtml(disk.path)}" data-disk-sequence="${escapeHtml(disk.disk_sequence)}" data-drive-name="${escapeHtml(title)}" type="button">Prepare for PipBoy-Cache…</button>`);
+            actions.push(`<button class="button secondary storage-action-button" data-storage-action="prepare" data-device-path="${escapeHtml(disk.path)}" data-disk-sequence="${escapeHtml(disk.disk_sequence)}" data-drive-name="${escapeHtml(title)}" type="button">Prepare for Field Cache…</button>`);
           }
           return `<div class="storage-row" data-storage-device="${escapeHtml(path)}" tabindex="-1">
             <div class="storage-row-main">
               <strong>${escapeHtml(title)}</strong>
               <span>${escapeHtml(formatBytes(disk?.size_bytes || main?.size_bytes || 0))}</span>
             </div>
-            <div class="storage-row-note">${mountText}${ready ? " • Ready for PipBoy-Cache" : ""}</div>
+            <div class="storage-row-note">${mountText}${ready ? " • Ready for Field Cache" : ""}</div>
             <div class="storage-row-actions">${actions.join("")}</div>
           </div>`;
         }).join("");
@@ -4306,7 +4306,7 @@
     }
 
     function showStorageNotice(device, title, detail, options = {}) {
-      document.dispatchEvent(new CustomEvent("preppercache:notice", {
+      document.dispatchEvent(new CustomEvent("fieldcache:notice", {
         detail: { title, detail, href: `/admin/#storage?device=${encodeURIComponent(device)}`, ...options },
       }));
     }
@@ -4343,7 +4343,7 @@
         if (!response.ok || job?.status !== "running") {
           throw new Error(job?.error || `The Pi did not start preparation (HTTP ${response.status}).`);
         }
-        document.dispatchEvent(new CustomEvent("preppercache:storage-started", { detail: job }));
+        document.dispatchEvent(new CustomEvent("fieldcache:storage-started", { detail: job }));
       } catch (error) {
         showStorageNotice(devicePath, "Could not start USB preparation", error.message, { problem: true });
       } finally {
@@ -4351,7 +4351,7 @@
       }
     }
 
-    document.addEventListener("preppercache:storage-progress", ({ detail }) => {
+    document.addEventListener("fieldcache:storage-progress", ({ detail }) => {
       const wasRunning = storagePreparationRunning;
       storagePreparationRunning = detail.status === "running";
       if (!wasRunning && !storagePreparationRunning) return;
@@ -4426,7 +4426,7 @@
 
     function renderAccessPointState(ap, preserveDirty = true) {
       setAccessPointFormValues(ap, !preserveDirty);
-      document.getElementById("ap-summary-ssid").textContent = ap.ssid || "PipBoy-Cache";
+      document.getElementById("ap-summary-ssid").textContent = ap.ssid || "Field-Cache";
       document.getElementById("ap-summary-address").textContent = ap.address ? `http://${ap.address}` : "Unavailable";
       renderAccessPointIndicator(
         ap.enabled ? "Access Point Enabled" : "Access Point Disabled",
@@ -4455,7 +4455,7 @@
     }
 
     function showAccessPointNotice(detail, options = {}) {
-      document.dispatchEvent(new CustomEvent("preppercache:notice", {
+      document.dispatchEvent(new CustomEvent("fieldcache:notice", {
         detail: { title: "Wireless Access Point", detail, href: "/admin/#wifi", ...options },
       }));
     }
@@ -4686,7 +4686,7 @@
           renderContentState(currentContent);
           if (currentContentCatalog) renderZimCatalog(currentContentCatalog);
         } else if (!currentContent) {
-          document.getElementById("content-local-list").textContent = "Still checking local ZIM files. PipBoy-Cache will retry automatically.";
+          document.getElementById("content-local-list").textContent = "Still checking local ZIM files. Field Cache will retry automatically.";
           document.getElementById("content-set-tile").textContent = "Checking…";
           document.getElementById("content-set-status").textContent = "Waiting for the installed content list.";
         }
@@ -4696,8 +4696,8 @@
       } catch (error) {
         const note = document.getElementById("content-setup-note");
         note.textContent = latestContentApply?.status === "running" && latestContentApply.action === "full"
-          ? "Installation was in progress at the last check. Keep PipBoy-Cache powered on while it reconnects."
-          : "Waiting for PipBoy-Cache to report installation status. This page will retry automatically.";
+          ? "Installation was in progress at the last check. Keep Field Cache powered on while it reconnects."
+          : "Waiting for Field Cache to report installation status. This page will retry automatically.";
         note.classList.remove("hidden");
       } finally {
         contentPanelLoading = false;
@@ -6042,7 +6042,7 @@
           }
           result = await fetchJsonWithTimeout("/api/content/catalog", {}, 6000);
           document.getElementById("zim-catalog-note").textContent =
-            "Fresh Kiwix catalog check took too long, so PipBoy-Cache fell back to the most recent cached catalog.";
+            "Fresh Kiwix catalog check took too long, so Field Cache fell back to the most recent cached catalog.";
         }
         const { payload } = result;
         currentContentCatalog = payload;

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Kiwix content downloader for the PipBoy-Cache project.
+# Kiwix content downloader for the Field Cache project.
 
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 QUICK_TEST_FILE="$REPO_ROOT/config/kiwix-zim-urls.quick-test.txt"
 
 if [[ $EUID -ne 0 ]]; then
@@ -21,20 +21,20 @@ fi
 
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 
-URL_FILE="${PREPPERCACHE_ZIM_URL_FILE:-$REPO_ROOT/config/kiwix-zim-urls.txt}"
-CUSTOM_URL_FILE="${PREPPERCACHE_ZIM_CUSTOM_URL_FILE:-$REPO_ROOT/config/kiwix-zim-urls.custom.txt}"
+URL_FILE="${FIELDCACHE_ZIM_URL_FILE:-$REPO_ROOT/config/kiwix-zim-urls.txt}"
+CUSTOM_URL_FILE="${FIELDCACHE_ZIM_CUSTOM_URL_FILE:-$REPO_ROOT/config/kiwix-zim-urls.custom.txt}"
 
-PROFILE="${PREPPERCACHE_ZIM_PROFILE:-essential}"
-WIKIPEDIA_OPTION="${PREPPERCACHE_WIKIPEDIA_OPTION:-top-mini}"
-ZIM_MODE="${PREPPERCACHE_ZIM_MODE:-full}"
+PROFILE="${FIELDCACHE_ZIM_PROFILE:-essential}"
+WIKIPEDIA_OPTION="${FIELDCACHE_WIKIPEDIA_OPTION:-top-mini}"
+ZIM_MODE="${FIELDCACHE_ZIM_MODE:-full}"
 
-DOWNLOAD_LIBRARY_DIR="${PREPPERCACHE_ZIM_INSTALL_DIR:-$KIWIX_LIBRARY_DIR}"
-DOWNLOAD_WIKIPEDIA_DIR="${PREPPERCACHE_WIKIPEDIA_INSTALL_DIR:-$DOWNLOAD_LIBRARY_DIR}"
+DOWNLOAD_LIBRARY_DIR="${FIELDCACHE_ZIM_INSTALL_DIR:-$KIWIX_LIBRARY_DIR}"
+DOWNLOAD_WIKIPEDIA_DIR="${FIELDCACHE_WIKIPEDIA_INSTALL_DIR:-$DOWNLOAD_LIBRARY_DIR}"
 
-if [[ -n "${PREPPERCACHE_JOB_ZIM_MANIFEST:-}" ]]; then
-  URL_FILE="$PREPPERCACHE_JOB_ZIM_MANIFEST"
+if [[ -n "${FIELDCACHE_JOB_ZIM_MANIFEST:-}" ]]; then
+  URL_FILE="$FIELDCACHE_JOB_ZIM_MANIFEST"
 elif [[ "$ZIM_MODE" == "quick-test" ]]; then
   if [[ ! -f "$QUICK_TEST_FILE" ]]; then
     echo "Missing quick-test manifest: $QUICK_TEST_FILE"
@@ -64,13 +64,13 @@ fi
 install -d -m 0755 "$KIWIX_LIBRARY_DIR"
 install -d -m 0755 "$DOWNLOAD_LIBRARY_DIR"
 install -d -m 0755 "$DOWNLOAD_WIKIPEDIA_DIR"
-install -d -m 0755 "$DOWNLOAD_LIBRARY_DIR/.preppercache-download-tmp"
-install -d -m 0755 "$DOWNLOAD_WIKIPEDIA_DIR/.preppercache-download-tmp"
+install -d -m 0755 "$DOWNLOAD_LIBRARY_DIR/.fieldcache-download-tmp"
+install -d -m 0755 "$DOWNLOAD_WIKIPEDIA_DIR/.fieldcache-download-tmp"
 
 python3 "$REPO_ROOT/scripts/download_zim_batch.py" \
   "$URL_FILE" "$KIWIX_LIBRARY_DIR" "$DOWNLOAD_LIBRARY_DIR" "$DOWNLOAD_WIKIPEDIA_DIR" \
-  "${PREPPERCACHE_ZIM_DOWNLOAD_JOBS:-3}" \
-  --mirror "${PREPPERCACHE_ZIM_CATALOG_URL:-https://cdimage.debian.org/mirror/kiwix.org/zim/}"
+  "${FIELDCACHE_ZIM_DOWNLOAD_JOBS:-3}" \
+  --mirror "${FIELDCACHE_ZIM_CATALOG_URL:-https://cdimage.debian.org/mirror/kiwix.org/zim/}"
 
 link_roots=("$DOWNLOAD_LIBRARY_DIR")
 if [[ "$DOWNLOAD_WIKIPEDIA_DIR" != "$DOWNLOAD_LIBRARY_DIR" ]]; then
@@ -93,8 +93,8 @@ done
 if command -v kiwix-manage >/dev/null 2>&1; then
   "$REPO_ROOT/scripts/rebuild_kiwix_library.sh"
   if command -v systemctl >/dev/null 2>&1 && \
-      systemctl cat preppercache-kiwix.service >/dev/null 2>&1; then
-    systemctl restart preppercache-kiwix.service || true
+      systemctl cat fieldcache-kiwix.service >/dev/null 2>&1; then
+    systemctl restart fieldcache-kiwix.service || true
   fi
 fi
 

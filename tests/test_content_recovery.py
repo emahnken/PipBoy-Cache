@@ -19,7 +19,7 @@ class ContentRecoveryTests(unittest.TestCase):
         state = portal.PortalState.__new__(portal.PortalState)
         state.repo_root = Path(temporary.name)
         state.data_dir = state.repo_root
-        state.preppercache_env = state.data_dir / "preppercache.env"
+        state.fieldcache_env = state.data_dir / "fieldcache.env"
         state.apply_state_file = state.data_dir / "apply.json"
         state.apply_log_file = state.data_dir / "apply.log"
         state.apply_log_file.touch()
@@ -40,7 +40,7 @@ class ContentRecoveryTests(unittest.TestCase):
 
     def test_rejected_zims_survive_log_rotation_and_clear_after_a_clean_rebuild(self):
         library = self.state.data_dir / "custom-library.xml"
-        self.state.preppercache_env.write_text(f"KIWIX_LIBRARY_XML={library}\n")
+        self.state.fieldcache_env.write_text(f"KIWIX_LIBRARY_XML={library}\n")
         report = library.with_suffix(".xml.rejected")
         rejected = [f"archive-{number:02}.zim" for number in range(40)]
         report.write_bytes(b"".join(name.encode() + b"\0" for name in rejected))

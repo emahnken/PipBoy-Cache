@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
-log = logging.getLogger("pipboy-mesh")
+log = logging.getLogger("fieldcache-mesh")
 
 DEFAULT_SETTINGS = {
     "enabled": False,
@@ -356,7 +356,7 @@ class SimInterface:
                       SimpleNamespace(index=1, role=2, settings=SimpleNamespace(name="Ops")),
                       SimpleNamespace(index=2, role=0, settings=SimpleNamespace(name=""))])
         self.nodesByNum = {SIM_LOCAL_NUM: {"num": SIM_LOCAL_NUM, "lastHeard": int(self.started), "user": {
-            "id": node_id(SIM_LOCAL_NUM), "longName": "PipBoy Sim", "shortName": "PBSM", "hwModel": "M5STACK_CARDPUTER_ADV"}}}
+            "id": node_id(SIM_LOCAL_NUM), "longName": "FieldCache Sim", "shortName": "FCSM", "hwModel": "M5STACK_CARDPUTER_ADV"}}}
         for node in SIM_NODES:
             self.nodesByNum[node["num"]] = {"num": node["num"], "user": {
                 "id": node_id(node["num"]), "longName": node["long"], "shortName": node["short"], "hwModel": node["hw"]}}
@@ -1048,7 +1048,7 @@ def _query_int(query, name, default, low, high, clamp_high=False):
 
 
 class MeshHandler(BaseHTTPRequestHandler):
-    server_version = "PipBoyMesh/1"
+    server_version = "FieldCacheMesh/1"
 
     def log_message(self, fmt, *args):
         pass
@@ -1149,8 +1149,8 @@ def make_server(service, host, port):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="PipBoy-Cache Meshtastic radio service.")
-    parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
+    parser = argparse.ArgumentParser(description="Field Cache Meshtastic radio service.")
+    parser.add_argument("--data-dir", default=os.environ.get("FIELDCACHE_DATA_ROOT") or "/srv/fieldcache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8095)
     parser.add_argument("--simulate", action="store_true", help="use fake moving nodes instead of a radio")
@@ -1158,13 +1158,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
     if not is_loopback(args.listen):
-        print("pipboy-mesh: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
+        print("fieldcache-mesh: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
         return 2
     if not 0 <= args.port <= 65535:
-        print("pipboy-mesh: --port must be from 1 to 65535.", file=sys.stderr)
+        print("fieldcache-mesh: --port must be from 1 to 65535.", file=sys.stderr)
         return 2
     if not args.sim_interval > 0:
-        print("pipboy-mesh: --sim-interval must be greater than zero.", file=sys.stderr)
+        print("fieldcache-mesh: --sim-interval must be greater than zero.", file=sys.stderr)
         return 2
     service = MeshService(args.data_dir, simulate=args.simulate, sim_interval=args.sim_interval)
     server = make_server(service, args.listen, args.port)

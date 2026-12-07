@@ -6,8 +6,8 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
-PROFILE_FILE="${PREPPERCACHE_PROFILE_FILE:-$REPO_ROOT/config/install-profile.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
+PROFILE_FILE="${FIELDCACHE_PROFILE_FILE:-$REPO_ROOT/config/install-profile.env}"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Please run as root: sudo $0"
@@ -21,7 +21,7 @@ fi
 
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 
 if [[ -f "$PROFILE_FILE" ]]; then
   # shellcheck disable=SC1090

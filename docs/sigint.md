@@ -3,13 +3,13 @@
 Status: in development, built against the simulator; first tested on a real
 PortaPack H4M (Mayhem v2.4.0) on December 1, 2026.
 
-PipBoy-Cache will work with a HackRF One + PortaPack H4M running the Mayhem
+Field Cache will work with a HackRF One + PortaPack H4M running the Mayhem
 firmware, connected to the server by USB. The PortaPack stays a normal handheld:
-everything it does on its own keeps working. PipBoy-Cache adds a status view,
-an SD card browser that copies captures and recordings into PipBoy-Cache, clock
+everything it does on its own keeps working. Field Cache adds a status view,
+an SD card browser that copies captures and recordings into Field Cache, clock
 and GPS sync, and frequency list management.
 
-**Receive only.** PipBoy-Cache never makes the PortaPack transmit. It only
+**Receive only.** Field Cache never makes the PortaPack transmit. It only
 sends commands from a fixed allowlist (below); anything that could start a
 transmitter, change firmware, or write device memory is refused by the service,
 not just hidden in the page.
@@ -137,7 +137,7 @@ Errors are `{"error": "<plain sentence>"}`. Request bodies above 128 KB get 413.
   from `filesize` for at most 200 files. `path` must be `/` or start with `/`,
   no `..`, no control characters, at most 200 characters; else 400. Default `/`.
 - `POST /copy` with `{"path"}` (a file) -> `{"job": {...}}` and starts a
-  background copy into `$PREPPERCACHE_DATA_ROOT/sigint/copies/<same path>`.
+  background copy into `$FIELDCACHE_DATA_ROOT/sigint/copies/<same path>`.
   409 when another job runs; 404 when the file does not exist; 503 when not
   connected. Read with `fseek 0` and `frb` in 4,096-byte blocks, check that
   `filesize` did not change, then compare `crc32` (CRC-32/BZIP2) with the local
@@ -177,13 +177,13 @@ Errors are `{"error": "<plain sentence>"}`. Request bodies above 128 KB get 413.
 ## Parts
 
 ```
- PortaPack H4M (Mayhem) --USB serial--> pipboy-sigint service
+ PortaPack H4M (Mayhem) --USB serial--> fieldcache-sigint service
                                          |  allowlisted commands only
                                          |  HTTP on 127.0.0.1:8096 (local only)
  browser --HTTPS--> nginx --/api/--> portal --admin check--> /api/sigint/* proxied
 ```
 
-1. **`app/pipboy_sigint.py`** (new service, `pipboy-sigint.service`): holds the
+1. **`app/fieldcache_sigint.py`** (new service, `fieldcache-sigint.service`): holds the
    one serial connection (Debian `python3-serial`), reconnects with backoff,
    serializes commands, and enforces the allowlist. Own unprivileged user in the
    `dialout` group. `--simulate` fakes a PortaPack for development;
@@ -192,7 +192,7 @@ Errors are `{"error": "<plain sentence>"}`. Request bodies above 128 KB get 413.
 2. **Portal routes**: `/api/sigint/*` forwarded only for a signed-in admin, the
    same way as `/api/mesh/*`.
 3. **Settings → Sigint → PortaPack** (`web/admin/sigint-portapack.js`), using the
-   same module contract as the Comms views (`window.PipBoySigint.portapack =
+   same module contract as the Comms views (`window.FieldCacheSigint.portapack =
    { show, hide }`).
 4. **Installer** `scripts/install_sigint_service.sh`.
 
@@ -203,7 +203,7 @@ Errors are `{"error": "<plain sentence>"}`. Request bodies above 128 KB get 413.
 | Status: connected, firmware, uptime, device clock | `help`, `sysinfo`, `rtcget` |
 | Set the PortaPack clock from the server | `rtcset` |
 | SD card browser for `CAPTURES`, `AUDIO`, `LOGS`, `SCREENSHOTS`, `FREQMAN`, `APRS`, `ADSB` | `ls`, `filesize` |
-| Copy a file from the SD card into PipBoy-Cache, verified by CRC32 | `filesize`, `fopen`, `fseek`, `frb`, `fclose`, `crc32` |
+| Copy a file from the SD card into Field Cache, verified by CRC32 | `filesize`, `fopen`, `fseek`, `frb`, `fclose`, `crc32` |
 | Upload frequency lists (`FREQMAN/*.TXT`), verified by size and CRC32 | `ls`, `mkdir /FREQMAN` (only when the folder is missing), `fopen`, `fseek`, `ftruncate`, `fwrite`, `fclose`, `filesize`, `crc32` |
 | Send the mesh radio's GPS position (or typed coordinates) to the PortaPack | `gotgps` |
 | Take a screenshot (saved to the SD card, then copied) | `screenshot` |
@@ -237,9 +237,9 @@ off-by-default feature with its own warning; it is not part of the first version
 
 ## Stored data
 
-- `$PREPPERCACHE_DATA_ROOT/sigint/settings.json` (mode 0600): `enabled`
+- `$FIELDCACHE_DATA_ROOT/sigint/settings.json` (mode 0600): `enabled`
   (default false), `serial_port` (default `auto`).
-- Copied files: `$PREPPERCACHE_DATA_ROOT/sigint/copies/`, mirroring the SD card
+- Copied files: `$FIELDCACHE_DATA_ROOT/sigint/copies/`, mirroring the SD card
   paths, downloadable from the PortaPack page.
 
 ## Legal notes (United States)
@@ -248,7 +248,7 @@ off-by-default feature with its own warning; it is not part of the first version
   forbids intercepting certain communications (for example cellular calls) and
   disclosing or using intercepted contents. Decrypting encrypted traffic is not
   allowed. Users are responsible for what they record.
-- Transmitting requires the right license for the frequency; PipBoy-Cache does
+- Transmitting requires the right license for the frequency; Field Cache does
   not transmit.
 
 ## Testing
@@ -294,7 +294,7 @@ The same file lists the antenna kit in `antennas`: each entry has `id`, `name`,
 `connector`, `prefer`, `looks_like`, `best_for` and `tips`. Frequencies can add
 `lna: true` (weak signal) and `antenna_note`.
 
-`antennaFor(entry, data)` (exported on `window.PipBoySigint.frequencies`) picks
+`antennaFor(entry, data)` (exported on `window.FieldCacheSigint.frequencies`) picks
 the antenna for a frequency: among `kind: "antenna"` entries whose ranges cover
 it, the lowest `prefer` wins; if none covers it, `antenna_fallback` is used and
 marked below its rated range. The details panel shows the result with a picture (for a band, the pick for its middle frequency, noted when it covers only part of the band), and the
@@ -349,7 +349,7 @@ exists). Each aircraft keeps its latest callsign, squawk, altitude, position,
 heading, speed and vertical rate; positions are stored as track points and
 pruned after `aircraft_retention_hours`.
 
-Storage: `$PREPPERCACHE_DATA_ROOT/sigint/aircraft.db` (SQLite):
+Storage: `$FIELDCACHE_DATA_ROOT/sigint/aircraft.db` (SQLite):
 `aircraft(icao PRIMARY KEY, callsign, squawk, alt_ft, lat, lon, heading,
 speed_kt, speed_type, vrate, last_seen, position_time)` and
 `positions(icao, time, lat, lon, alt_ft)`.

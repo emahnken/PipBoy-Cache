@@ -6,14 +6,14 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 
 source /etc/os-release
 
 if [[ -f "$ENV_FILE" ]]; then
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 fi
 
 if [[ $EUID -ne 0 ]]; then
@@ -37,7 +37,7 @@ apt install -y ca-certificates curl dirmngr gnupg
 
 LEGACY_KOLIBRI_LIST="/etc/apt/sources.list.d/learningequality-ubuntu-kolibri.list"
 LEGACY_KOLIBRI_KEYRING="/usr/share/keyrings/learningequality-kolibri.gpg"
-KOLIBRI_PORT="${PREPPERCACHE_KOLIBRI_PORT:-8082}"
+KOLIBRI_PORT="${FIELDCACHE_KOLIBRI_PORT:-8082}"
 
 # Debian trixie (13) rejects the old Launchpad PPA signing path, so clear any
 # stale repo entry first to keep apt healthy.
@@ -86,7 +86,7 @@ else
 fi
 
 install -d -m 0755 /etc/kolibri/conf.d
-cat > /etc/kolibri/conf.d/preppercache.conf <<EOF
+cat > /etc/kolibri/conf.d/fieldcache.conf <<EOF
 KOLIBRI_LISTEN_PORT="$KOLIBRI_PORT"
 EOF
 

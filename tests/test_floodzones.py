@@ -163,7 +163,7 @@ class FloodzoneTests(unittest.TestCase):
     def test_start_source_and_busy(self):
         self.base()
         for source in ('http://example.com/a.zip', '/tmp/a.zip', 'https://u:p@example.com/a.zip'):
-            self.state.maps_env.return_value = {'PREPPERCACHE_MAP_FLOODZONES_SOURCE':source}
+            self.state.maps_env.return_value = {'FIELDCACHE_MAP_FLOODZONES_SOURCE':source}
             with self.assertRaises(RuntimeError):
                 self.state.start_floodzone_builds({'filenames':['test.pmtiles']})
         self.state.maps_env.return_value = {}

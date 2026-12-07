@@ -19,18 +19,18 @@ class TlsTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.state = portal.PortalState.__new__(portal.PortalState)
         self.state.repo_root = self.root
-        self.state.preppercache_env = self.root / 'portal.env'
+        self.state.fieldcache_env = self.root / 'portal.env'
         self.state.tls_lock = threading.Lock()
         self.state.admin_access = portal.AdminAccess(self.root / 'admin.json')
         self.script = self.root / 'tls stand-in.sh'
         self.record = self.root / 'calls'
-        self.script.write_text('''printf '%s|%s|%s\\n' "$1" "$2" "$PREPPERCACHE_ENV_FILE" >> "$TLS_TEST_RECORD"
+        self.script.write_text('''printf '%s|%s|%s\\n' "$1" "$2" "$FIELDCACHE_ENV_FILE" >> "$TLS_TEST_RECORD"
 if [ "$1" = status ]; then
-    printf '%s\\n' '{"present":true,"server":{"names":["pipboy.local"]}}'
+    printf '%s\\n' '{"present":true,"server":{"names":["fieldcache.local"]}}'
 fi
 ''')
         environment = patch.dict(os.environ, {
-            'PREPPERCACHE_TLS_SCRIPT': str(self.script), 'TLS_TEST_RECORD': str(self.record),
+            'FIELDCACHE_TLS_SCRIPT': str(self.script), 'TLS_TEST_RECORD': str(self.record),
         })
         environment.start()
         self.addCleanup(environment.stop)
@@ -42,7 +42,7 @@ fi
         handler.admin_token = Mock(return_value=token)
         handler.send_json = Mock()
         handler.headers = Message()
-        handler.headers['Host'] = 'pipboy.local'
+        handler.headers['Host'] = 'fieldcache.local'
         raw = json.dumps(payload if payload is not None else {}).encode()
         handler.headers['Content-Length'] = str(len(raw))
         handler.rfile = BytesIO(raw)
@@ -55,9 +55,9 @@ fi
     def test_status(self):
         status = self.state.tls_status()
         self.assertTrue(status['present'])
-        self.assertEqual(status['server']['names'], ['pipboy.local'])
+        self.assertEqual(status['server']['names'], ['fieldcache.local'])
         self.assertEqual(status['download_path'], '/trust/authority.crt')
-        self.assertEqual(self.record.read_text(), f'status||{self.state.preppercache_env}\n')
+        self.assertEqual(self.record.read_text(), f'status||{self.state.fieldcache_env}\n')
 
     def test_missing_script(self):
         self.script.unlink()
@@ -78,8 +78,8 @@ fi
             self.record.unlink(missing_ok=True)
             self.assertTrue(self.state.tls_regenerate(kind)['present'])
             self.assertEqual(self.record.read_text().splitlines(), [
-                f'renew-{kind}|--reload|{self.state.preppercache_env}',
-                f'status||{self.state.preppercache_env}',
+                f'renew-{kind}|--reload|{self.state.fieldcache_env}',
+                f'status||{self.state.fieldcache_env}',
             ])
 
     def test_invalid_kind_never_runs(self):

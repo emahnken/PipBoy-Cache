@@ -390,7 +390,7 @@ html:not([data-theme="light"]) body:has(#content_iframe)::after {
 
 /* Link back to the portal home page, added to the library index by theme.js. */
 
-.pipboy-home-link {
+.fieldcache-home-link {
   display: inline-flex;
   align-items: center;
   height: 30px;
@@ -404,20 +404,20 @@ html:not([data-theme="light"]) body:has(#content_iframe)::after {
   text-decoration: none;
 }
 
-.pipboy-home-link:hover,
-.pipboy-home-link:focus-visible {
+.fieldcache-home-link:hover,
+.fieldcache-home-link:focus-visible {
   background: #858585;
 }
 
-html:not([data-theme="light"]) .pipboy-home-link {
+html:not([data-theme="light"]) .fieldcache-home-link {
   background: var(--bg-card);
   color: var(--accent-primary);
   border-color: var(--border-primary);
   border-radius: var(--radius-card);
 }
 
-html:not([data-theme="light"]) .pipboy-home-link:hover,
-html:not([data-theme="light"]) .pipboy-home-link:focus-visible {
+html:not([data-theme="light"]) .fieldcache-home-link:hover,
+html:not([data-theme="light"]) .fieldcache-home-link:focus-visible {
   background: var(--button-primary-hover);
   color: var(--text-on-accent);
 }

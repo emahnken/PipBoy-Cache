@@ -39,7 +39,7 @@ class ObstacleTests(unittest.TestCase):
             opener=opener or (lambda url: io.BytesIO(self.archive() if data is None else data)))
 
     def assert_clean(self):
-        self.assertFalse(any(p.name.startswith('.preppercache') for p in self.state.obstacles_root().iterdir()))
+        self.assertFalse(any(p.name.startswith('.fieldcache') for p in self.state.obstacles_root().iterdir()))
 
     def test_converter_properties(self):
         feature = portal.obstacles_from_csv(iter(CSV.splitlines()), BOUNDS)['features'][0]
@@ -109,7 +109,7 @@ class ObstacleTests(unittest.TestCase):
     def test_start_source_and_busy(self):
         self.base()
         for source in ('http://example.com/a.zip', '/tmp/a.zip', 'https://u:p@example.com/a.zip'):
-            self.state.maps_env.return_value = {'PREPPERCACHE_MAP_OBSTACLES_SOURCE':source}
+            self.state.maps_env.return_value = {'FIELDCACHE_MAP_OBSTACLES_SOURCE':source}
             with self.assertRaises(RuntimeError):
                 self.state.start_obstacle_builds({'filenames':['test.pmtiles']})
         self.state.maps_env.return_value = {}

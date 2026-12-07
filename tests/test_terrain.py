@@ -25,7 +25,7 @@ class TerrainTests(unittest.TestCase):
         self.root = Path(temp.name)
         s = self.state = portal.PortalState.__new__(portal.PortalState)
         s.data_dir = s.repo_root = self.root
-        s.preppercache_env = self.root / 'env'
+        s.fieldcache_env = self.root / 'env'
         s.map_sync_state_file = self.root / 'job.json'
         s.map_sync_log_file = self.root / 'job.log'
         s.map_sync_log_file.touch()
@@ -124,7 +124,7 @@ class TerrainTests(unittest.TestCase):
     def test_source_binary_and_busy_errors(self):
         self.base()
         for source in ('https://user:pass@example.com/a.pmtiles', 'http://example.com/a.pmtiles', '/missing.pmtiles'):
-            self.state.maps_env.return_value = {'PREPPERCACHE_MAP_TERRAIN_SOURCE': source}
+            self.state.maps_env.return_value = {'FIELDCACHE_MAP_TERRAIN_SOURCE': source}
             with self.assertRaises(RuntimeError):
                 self.state.start_terrain_builds({'filenames': ['test.pmtiles']})
         self.state.maps_env.return_value = {}
@@ -162,7 +162,7 @@ class TerrainTests(unittest.TestCase):
     def test_job_local(self):
         self.assertEqual(self.run_job()['status'], 'succeeded')
         self.assertTrue(self.state.terrain_files())
-        self.assertFalse(self.state.preppercache_env.exists())
+        self.assertFalse(self.state.fieldcache_env.exists())
 
     def test_job_external(self):
         self.assertEqual(self.run_job(external=True)['status'], 'succeeded')

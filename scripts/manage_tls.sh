@@ -13,16 +13,16 @@ if [[ $# -lt 1 || $# -gt 2 || ! "$command_name" =~ ^(ensure|renew-server|renew-a
 fi
 [[ ${2-} != --reload ]] || reload=true
 declare -A saved_tls=()
-for name in ${!PREPPERCACHE_TLS_@}; do saved_tls["$name"]="${!name}"; done
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+for name in ${!FIELDCACHE_TLS_@}; do saved_tls["$name"]="${!name}"; done
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 source "$REPO_ROOT/scripts/load_env.sh"
-if [[ -f "$ENV_FILE" ]]; then load_preppercache_env "$ENV_FILE"; fi
+if [[ -f "$ENV_FILE" ]]; then load_fieldcache_env "$ENV_FILE"; fi
 for name in "${!saved_tls[@]}"; do printf -v "$name" '%s' "${saved_tls[$name]}"; done
-TLS_DIR="${PREPPERCACHE_TLS_DIR:-/etc/preppercache/tls}"
-PUBLIC_DIR="${PREPPERCACHE_TLS_PUBLIC_DIR:-/srv/preppercache/tls-public}"
-server_days="${PREPPERCACHE_TLS_SERVER_DAYS:-820}"
-authority_days="${PREPPERCACHE_TLS_AUTHORITY_DAYS:-3650}"
-renew_days="${PREPPERCACHE_TLS_RENEW_DAYS:-60}"
+TLS_DIR="${FIELDCACHE_TLS_DIR:-/etc/fieldcache/tls}"
+PUBLIC_DIR="${FIELDCACHE_TLS_PUBLIC_DIR:-/srv/fieldcache/tls-public}"
+server_days="${FIELDCACHE_TLS_SERVER_DAYS:-820}"
+authority_days="${FIELDCACHE_TLS_AUTHORITY_DAYS:-3650}"
+renew_days="${FIELDCACHE_TLS_RENEW_DAYS:-60}"
 for value in "$server_days" "$authority_days" "$renew_days"; do
   [[ "$value" =~ ^[0-9]+$ ]] || { echo 'Certificate lifetimes must be whole days.' >&2; exit 1; }
 done
@@ -102,11 +102,11 @@ work="$(mktemp -d "$TLS_DIR/.work.XXXXXXXX")"
 public_work="$(mktemp -d "$PUBLIC_DIR/.work.XXXXXXXX")"
 trap 'rm -rf "$work" "$public_work"' EXIT
 
-wanted="${PREPPERCACHE_TLS_NAMES:-}"
+wanted="${FIELDCACHE_TLS_NAMES:-}"
 if [[ -z "$wanted" ]]; then
   host="$(hostname 2>/dev/null || true)"
-  configured="${PREPPERCACHE_HOSTNAME:-}"
-  wanted="localhost,127.0.0.1,$host,${host:+$host.local},$configured,${configured:+$configured.local},${PREPPERCACHE_HOST_IP:-},${PREPPERCACHE_AP_ADDRESS:-},${PREPPERCACHE_HOST_IP_LIST:-},$(hostname -I 2>/dev/null || true),${PREPPERCACHE_TLS_EXTRA_NAMES:-}"
+  configured="${FIELDCACHE_HOSTNAME:-}"
+  wanted="localhost,127.0.0.1,$host,${host:+$host.local},$configured,${configured:+$configured.local},${FIELDCACHE_HOST_IP:-},${FIELDCACHE_AP_ADDRESS:-},${FIELDCACHE_HOST_IP_LIST:-},$(hostname -I 2>/dev/null || true),${FIELDCACHE_TLS_EXTRA_NAMES:-}"
 fi
 mapfile -t entries < <(metadata names "$wanted")
 if [[ ${#entries[@]} -eq 0 ]]; then echo 'No valid certificate names were configured.' >&2; exit 1; fi
@@ -125,7 +125,7 @@ if [[ "$command_name" == renew-authority ]] || ! pair_matches authority; then
   openssl ecparam -name prime256v1 -genkey -noout -out "$work/authority.key"
   suffix="$(openssl rand -hex 4)"; suffix="${suffix^^}"
   openssl req -new -x509 -sha256 -key "$work/authority.key" -out "$work/authority.crt" -days "$authority_days" \
-    -subj "/O=PipBoy-Cache/CN=PipBoy-Cache Authority $suffix" \
+    -subj "/O=Field Cache/CN=Field Cache Authority $suffix" \
     -addext 'basicConstraints=critical,CA:TRUE,pathlen:0' -addext 'keyUsage=critical,keyCertSign,cRLSign' -addext 'subjectKeyIdentifier=hash'
   chmod 0600 "$work/authority.key"; chmod 0644 "$work/authority.crt"
   mv "$work/authority.key" "$TLS_DIR/authority.key"
@@ -140,7 +140,7 @@ if [[ "$changed" == true || "$command_name" == renew-server ]] ||
    ! openssl x509 -in "$TLS_DIR/server.crt" -checkend "$((renew_days * 86400))" -noout >/dev/null 2>&1 ||
    [[ "$(metadata sans "$TLS_DIR/server.crt" 2>/dev/null || true)" != "$wanted_set" ]]; then
   openssl ecparam -name prime256v1 -genkey -noout -out "$work/server.key"
-  openssl req -new -sha256 -key "$work/server.key" -out "$work/server.csr" -subj "/O=PipBoy-Cache/CN=$cn"
+  openssl req -new -sha256 -key "$work/server.key" -out "$work/server.csr" -subj "/O=Field Cache/CN=$cn"
   cat > "$work/extensions" <<EOF
 basicConstraints=CA:FALSE
 keyUsage=critical,digitalSignature

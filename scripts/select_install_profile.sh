@@ -6,7 +6,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PROFILE_FILE="${PREPPERCACHE_PROFILE_FILE:-$REPO_ROOT/config/install-profile.env}"
+PROFILE_FILE="${FIELDCACHE_PROFILE_FILE:-$REPO_ROOT/config/install-profile.env}"
 
 install_kolibri=0
 install_ka_lite=0

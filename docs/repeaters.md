@@ -1,6 +1,6 @@
 # Repeaters (your own lists, free online sources, map layer, PortaPack lists)
 
-PipBoy-Cache keeps a directory of radio repeaters that the admin imports from
+Field Cache keeps a directory of radio repeaters that the admin imports from
 files they are allowed to use (for example their own RepeaterBook export for
 personal use, a club's CSV, or a CHIRP file). Phase 1 works fully offline: no
 internet access and no API keys. Phase 2 adds free online sources
@@ -13,10 +13,10 @@ Phase 4 will add DM-32 programming files.
 
 | Part | File | Notes |
 |---|---|---|
-| Service | `app/pipboy_repeaters.py` | Python standard library only. 127.0.0.1:8097. User `pipboy-repeaters`. |
+| Service | `app/fieldcache_repeaters.py` | Python standard library only. 127.0.0.1:8097. User `fieldcache-repeaters`. |
 | Data | `<data-dir>/repeaters/repeaters.db` | SQLite. Folder 0700, file 0600, owned by the service user. |
-| Installer | `scripts/install_repeaters_service.sh` | Called from `scripts/install_preppercache.sh`. `REPEATERS_PORT=8097` in the env file. |
-| Portal | `app/preppercache_portal.py` | Forwards `/api/repeaters/*` (fixed list, see `REPEATERS_PATH`) for a signed-in admin only. |
+| Installer | `scripts/install_repeaters_service.sh` | Called from `scripts/install_fieldcache.sh`. `REPEATERS_PORT=8097` in the env file. |
+| Portal | `app/fieldcache_portal.py` | Forwards `/api/repeaters/*` (fixed list, see `REPEATERS_PATH`) for a signed-in admin only. |
 | Settings | `web/admin/comms-repeaters.js` | Settings → Comms → Repeaters (`#comms/repeaters`), between Mesh and Security. |
 | Map | `web/maps/index.html` | "Repeaters" overlay, admin only, like the Aircraft overlay. |
 
@@ -102,7 +102,7 @@ trailing `(MHz)`:
 | `lat` | lat, latitude |
 | `lon` | lon, long, lng, longitude |
 | `mode` | mode, modes, type |
-| `color_code` | color code, colour code, cc |
+| `color_code` | color code, cc |
 | `access` | use, access |
 | `notes` | notes, comment, comments, remarks |
 
@@ -293,7 +293,7 @@ The portal forwards these four paths like the others (admin only).
 
 ### Fetcher
 
-`python3 pipboy_repeaters.py fetch --data-dir <dir> [--source ID ...]
+`python3 fieldcache_repeaters.py fetch --data-dir <dir> [--source ID ...]
 [--requested] [--due] [--overpass-url URL] [--brandmeister-url URL]
 [--radioid-url URL] [--timeout SECONDS] [--retry-delay SECONDS]`
 
@@ -305,10 +305,10 @@ The portal forwards these four paths like the others (admin only).
 - URLs default to `https://overpass-api.de/api/interpreter`,
   `https://api.brandmeister.network/v2` and
   `https://radioid.net/api/dmr/repeater/`; the environment variables
-  `PIPBOY_REPEATERS_OVERPASS_URL`, `PIPBOY_REPEATERS_BRANDMEISTER_URL` and
-  `PIPBOY_REPEATERS_RADIOID_URL` override them (for tests). Only `http` and
+  `FIELDCACHE_REPEATERS_OVERPASS_URL`, `FIELDCACHE_REPEATERS_BRANDMEISTER_URL` and
+  `FIELDCACHE_REPEATERS_RADIOID_URL` override them (for tests). Only `http` and
   `https` URLs are accepted. URLs never come from the web API.
-- Requests: `urllib`, `User-Agent: PipBoy-Cache repeater importer (personal
+- Requests: `urllib`, `User-Agent: FieldCache repeater importer (personal
   offline map)`, timeout default 60 s, no cookies. Size limits: BrandMeister
   device list 50 MB, everything else 10 MB; larger is an error.
 - On HTTP 429, 502, 503 or 504 retry up to 2 more times, waiting
@@ -317,7 +317,7 @@ The portal forwards these four paths like the others (admin only).
   `last_count` (rows stored), message like "Updated 44 repeaters."; on failure
   `error` and a short sentence, never a traceback or URL with a query:
   "No internet connection, or the site could not be reached.", "The site is
-  busy. Try again later.", "The site sent data PipBoy-Cache could not read.",
+  busy. Try again later.", "The site sent data Field Cache could not read.",
   "The download was larger than expected.", or the area messages above.
   `last_attempt` is set either way. Exit status 0 unless the arguments are bad.
 - After an update the merged cache is rebuilt by the service on next read
@@ -325,8 +325,8 @@ The portal forwards these four paths like the others (admin only).
 
 #### OpenStreetMap
 
-One Overpass request: `[out:json][timeout:60];(nwr["communication:amateur_radio:repeater"](S,W,N,E);
-nwr["communication:amateur_radio:repeater:frequency_out"](S,W,N,E););out center tags;`
+One Overpass request: `[out:json][timeout:60];(nwr["communication:amateur_radio:repeater"](S, W, N, E);
+nwr["communication:amateur_radio:repeater:frequency_out"](S, W, N, E););out center tags;`
 where the bounding box covers the area circle. Then keep elements within
 `radius_km` of the area center. Per element (node `lat`/`lon`, or `center`):
 
@@ -380,13 +380,13 @@ coordinates, access `unknown`. Items with `status` `off-air` are skipped.
 ### Running fetches (systemd)
 
 The repeater service keeps `IPAddressDeny=any`. Fetches run in
-`pipboy-repeaters-fetch.service` (oneshot, same user, `ExecStart=... fetch
+`fieldcache-repeaters-fetch.service` (oneshot, same user, `ExecStart=... fetch
 --data-dir ... --requested --due`, `ProtectSystem=strict`, `ReadWritePaths`
 the repeaters folder only, `NoNewPrivileges`, `PrivateTmp`, `PrivateDevices`,
 `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `IPAddressDeny=localhost
 169.254.0.0/16`, `TimeoutStartSec=15min`). It is started by
-`pipboy-repeaters-fetch.path` (`PathExistsGlob=<repeaters>/fetch-requests/*`)
-and by `pipboy-repeaters-fetch.timer` (`OnCalendar=hourly`,
+`fieldcache-repeaters-fetch.path` (`PathExistsGlob=<repeaters>/fetch-requests/*`)
+and by `fieldcache-repeaters-fetch.timer` (`OnCalendar=hourly`,
 `RandomizedDelaySec=900`, `Persistent=true`), which only does work for daily
 sources that are due. The installer creates `fetch-requests/` (0700, service
 user) and enables the path and timer units.
@@ -422,7 +422,7 @@ gain `dmr_id`, `network` and `talkgroups`.
 
 RepeaterBook's API needs an approved token (since March 3, 2026 it refuses
 requests without one), and its terms allow approved programming clients to
-keep "only the minimum data reasonably necessary". So PipBoy-Cache uses it as a
+keep "only the minimum data reasonably necessary". So Field Cache uses it as a
 **programming tool**, not as a directory source:
 
 - The admin's own token is stored encrypted in the key vault.
@@ -446,9 +446,9 @@ retry on auth, scope or User-Agent errors.
 
 | Part | File | Notes |
 |---|---|---|
-| Client and parser | `app/pipboy_repeaterbook.py` (new) | Standard library only. Imports helpers from `pipboy_repeaters.py` (same folder). Installed by `scripts/install_portal_service.sh`. |
-| Token storage | `app/preppercache_vault.py` | New "service tokens" in the vault. |
-| API | `app/preppercache_portal.py` | `/api/repeaterbook/*`, handled by the portal itself (it holds the unlocked vault); admin only. |
+| Client and parser | `app/fieldcache_repeaterbook.py` (new) | Standard library only. Imports helpers from `fieldcache_repeaters.py` (same folder). Installed by `scripts/install_portal_service.sh`. |
+| Token storage | `app/fieldcache_vault.py` | New "service tokens" in the vault. |
+| API | `app/fieldcache_portal.py` | `/api/repeaterbook/*`, handled by the portal itself (it holds the unlocked vault); admin only. |
 | Settings | `web/admin/comms-repeaters.js` | "RepeaterBook" card after "Online sources". |
 
 ### Vault: service tokens
@@ -519,7 +519,7 @@ added to `RISKY_POST_PATHS` (35 → 39; update the count in
 Request: `GET <base>?state_id=<id>` plus `&mode=<mode>` unless any, `&city=`,
 `&callsign=`, `&stype=gmrs` for GMRS (URL-encoded). `<base>` is
 `https://www.repeaterbook.com/api/export.php`; the environment variable
-`PIPBOY_REPEATERBOOK_URL` overrides it for tests, and only `https` URLs, or
+`FIELDCACHE_REPEATERBOOK_URL` overrides it for tests, and only `https` URLs, or
 `http` to `127.0.0.1`/`localhost`, are accepted (else 500 "The RepeaterBook
 address is not allowed."). Headers: `X-RB-App-Token`, `User-Agent` (saved),
 `Accept: application/json`. Timeout 30 s, reply at most 5 MB.
@@ -528,7 +528,7 @@ Throttle (in the portal, in memory): at most one RepeaterBook request per
 10 seconds (429 "Wait <n> seconds before asking RepeaterBook again."). After
 RepeaterBook answers 429, refuse further requests until `Retry-After` seconds
 (default 60, at most 3600) have passed, with the same message. Both limits live in
-`pipboy_repeaterbook.py`, which also has `reset_repeaterbook_throttle()` (clears
+`fieldcache_repeaterbook.py`, which also has `reset_repeaterbook_throttle()` (clears
 both; used by tests only).
 
 Errors from RepeaterBook (the reply body may be JSON with `code` or `error`
@@ -542,7 +542,7 @@ holding one of these codes; match the code first, then the HTTP status):
 | `ua_mismatch` | 502 | RepeaterBook says the User-Agent does not match the one registered with this token. |
 | `rate_limited`, 429 | 429 | RepeaterBook asked us to slow down. Try again in <n> seconds. |
 | 3xx | 502 | RepeaterBook redirected the request, so it was stopped. |
-| other 4xx/5xx, unreadable JSON | 502 | RepeaterBook sent a reply PipBoy-Cache could not read. |
+| other 4xx/5xx, unreadable JSON | 502 | RepeaterBook sent a reply Field Cache could not read. |
 | network error, timeout | 502 | No internet connection, or RepeaterBook could not be reached. |
 
 ### Parsing the reply
@@ -605,7 +605,7 @@ After "Online sources":
    Security page link) and no form. Otherwise: "Saved <date>, ends in
    <last4>" and the User-Agent, or "No token saved"; a password field for the
    token (never pre-filled, `autocomplete="off"`), a User-Agent field
-   (pre-filled with the saved one, else `PipBoy-Cache/1.0 (personal radio
+   (pre-filled with the saved one, else `FieldCache/1.0 (personal radio
    programming; <your email>)` as placeholder only), "Save token", "Test
    connection", and "Delete token" (asks first, sends `confirm: "DELETE"`).
    The token field is cleared after every save attempt.
@@ -629,14 +629,14 @@ After "Online sources":
 
 The admin checks repeaters (in the main table, or in RepeaterBook results) and
 downloads a CHIRP CSV file. In CHIRP they read their radio (Radio → Download
-from radio), import the file (File → Import), and write it back. PipBoy-Cache
+from radio), import the file (File → Import), and write it back. Field Cache
 never talks to the radio itself in this phase, and it never transmits.
 
 Channels are **receive only by default** (CHIRP `Duplex` = `off`), because
 the owner is not licensed yet and the Baofeng UV-82 is not certified for
 GMRS. Unchecking "Receive only" writes the repeater's real split and tones.
 
-### Radios (`RADIOS` in `pipboy_repeaters.py`)
+### Radios (`RADIOS` in `fieldcache_repeaters.py`)
 
 | id | label | locations | default start | name length | receives (MHz) | modes | Power |
 |---|---|---|---|---|---|---|---|
@@ -772,7 +772,7 @@ not change.
     - A **"Download CHIRP file"** button, disabled while the request runs.
   - It sends the checked repeaters' ids (the same selection as Save to
     PortaPack) to `POST /api/repeaters/chirp`. The download is
-    `pipboy-<radio id>-<YYYY-MM-DD>.csv` (local date), made with a `Blob` of
+    `fieldcache-<radio id>-<YYYY-MM-DD>.csv` (local date), made with a `Blob` of
     type `text/csv`, an `<a download>` click, and `URL.revokeObjectURL`.
   - Status: "Downloaded <n> repeaters (locations <first> to <last>) as
     <file>.", followed by the skipped reasons, the same way as the PortaPack
@@ -795,7 +795,7 @@ template to the radio (see [handheld.md](handheld.md) "Phase 7"). The repeater
 service only turns repeaters into channel fields; it never talks to the radio
 or the handheld service. Channels are **receive only by default**.
 
-### Radios (`HANDHELD_RADIOS` in `pipboy_repeaters.py`)
+### Radios (`HANDHELD_RADIOS` in `fieldcache_repeaters.py`)
 
 | id | label | name length | receive and transmit (MHz, inclusive) | modes |
 |---|---|---|---|---|

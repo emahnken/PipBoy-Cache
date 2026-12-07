@@ -6,7 +6,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   echo "Missing config file: $ENV_FILE" >&2
@@ -15,7 +15,7 @@ fi
 
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 
 resolve_kiwix_bind_address() {
   if [[ "${KIWIX_BIND_ADDRESS:-auto}" != "auto" ]]; then
@@ -35,7 +35,7 @@ if [[ -s "${KIWIX_LIBRARY_XML:-}" ]]; then
     --library "$KIWIX_LIBRARY_XML"
 fi
 
-PLACEHOLDER_DIR="${PREPPERCACHE_WEB_ROOT:-/srv/preppercache/www}/kiwix-placeholder"
+PLACEHOLDER_DIR="${FIELDCACHE_WEB_ROOT:-/srv/fieldcache/www}/kiwix-placeholder"
 mkdir -p "$PLACEHOLDER_DIR"
 
 if [[ ! -f "$PLACEHOLDER_DIR/index.html" ]]; then

@@ -70,7 +70,7 @@ class AdminAccessTests(unittest.TestCase):
         handler.portal_state = Mock(admin_access=self.access)
         handler.send_json = Mock()
         handler.headers = Message()
-        handler.headers["Host"] = "preppercache.local"
+        handler.headers["Host"] = "fieldcache.local"
         for key, value in headers.items():
             handler.headers[key.replace("_", "-")] = value
         if body is not None:
@@ -110,7 +110,7 @@ class AdminAccessTests(unittest.TestCase):
         self.assertFalse(self.access.status("")["enabled"])
 
         enable = self.handler(endpoint, {"enabled": True, "new_password": self.password},
-                              Origin="http://preppercache.local")
+                              Origin="http://fieldcache.local")
         enable.do_POST()
         cookie = enable.send_json.call_args.kwargs["cookie"]
         self.assertIn("Path=/api/", cookie)

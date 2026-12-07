@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from test_kiwix_catalog import portal
-from preppercache_vault import KeyVault, VaultError
+from fieldcache_vault import KeyVault, VaultError
 
 
 class VaultTests(unittest.TestCase):
@@ -40,7 +40,7 @@ class VaultTests(unittest.TestCase):
         handler.admin_token = Mock(return_value=self.token)
         handler.send_json = Mock()
         handler.headers = Message()
-        handler.headers['Host'] = 'pipboy.local'
+        handler.headers['Host'] = 'fieldcache.local'
         handler.headers['Content-Type'] = 'application/json'
         handler.headers['X-Real-IP'] = '192.0.2.1'
         raw = json.dumps(payload or {}).encode()
@@ -278,8 +278,8 @@ class VaultTests(unittest.TestCase):
         handler.send_header.assert_any_call('Cache-Control', 'no-store')
 
     def test_missing_crypto(self):
-        import preppercache_vault
-        with patch.object(preppercache_vault, '_AVAILABLE', False):
+        import fieldcache_vault
+        with patch.object(fieldcache_vault, '_AVAILABLE', False):
             self.assertFalse(self.vault.status()['available'])
             with self.assertRaises(VaultError) as error:
                 self.create()
@@ -288,7 +288,7 @@ class VaultTests(unittest.TestCase):
     def test_failed_write_rolls_back(self):
         self.create()
         before = self.vault.path.read_bytes()
-        with patch('preppercache_vault.os.replace', side_effect=OSError('storage failure')):
+        with patch('fieldcache_vault.os.replace', side_effect=OSError('storage failure')):
             with self.assertRaises(VaultError):
                 self.vault.generate_radio_key('Radio', 1)
         self.assertEqual(self.vault.status()['radio_keys'], [])
@@ -304,7 +304,7 @@ class VaultTests(unittest.TestCase):
         self.assertTrue(self.vault.unlock('replacement password'))
 
     SERVICE_TOKEN = 'rbuapp_' + 'Vault7test' * 3 + 'Zq4m'
-    SERVICE_UA = 'PipBoy-Cache/1.0 (personal radio programming; owner@example.com)'
+    SERVICE_UA = 'Field Cache/1.0 (personal radio programming; owner@example.com)'
 
     def test_service_token_lifecycle(self):
         self.assertIsNone(self.vault.service_token_info('repeaterbook'))

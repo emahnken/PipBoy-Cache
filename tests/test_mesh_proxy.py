@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Regression checks for the admin-only /api/mesh/* proxy to the pipboy-mesh service.
+# Regression checks for the admin-only /api/mesh/* proxy to the fieldcache-mesh service.
 
 from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -69,7 +69,7 @@ class MeshProxyTests(unittest.TestCase):
         self.upstream = serve(FakeMesh)
         self.addCleanup(self.upstream.server_close)
         self.addCleanup(self.upstream.shutdown)
-        env = patch.dict(os.environ, {"PIPBOY_MESH_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
+        env = patch.dict(os.environ, {"FIELDCACHE_MESH_URL": "http://127.0.0.1:%d/" % self.upstream.server_address[1]})
         env.start()
         self.addCleanup(env.stop)
         self.state = StubState()
@@ -81,7 +81,7 @@ class MeshProxyTests(unittest.TestCase):
     def call(self, method, path, body=None, headers=None):
         connection = HTTPConnection("127.0.0.1", self.portal.server_address[1], timeout=10)
         self.addCleanup(connection.close)
-        sent = {"Content-Type": "application/json", "Cookie": "preppercache_admin=abc", "Authorization": "Bearer x"}
+        sent = {"Content-Type": "application/json", "Cookie": "fieldcache_admin=abc", "Authorization": "Bearer x"}
         sent.update(headers or {})
         if isinstance(body, dict):
             body = json.dumps(body).encode()

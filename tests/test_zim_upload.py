@@ -41,7 +41,7 @@ class ZimUploadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "full file arrived"):
             self.state.upload_zim("partial.zim", len(self.zim) + 1, BytesIO(self.zim))
         self.assertEqual(list(self.library.glob("*.zim")), [])
-        self.assertEqual(list(self.library.glob(".preppercache-upload-tmp/*")), [])
+        self.assertEqual(list(self.library.glob(".fieldcache-upload-tmp/*")), [])
 
     def test_rejects_paths_outside_the_library(self):
         for name in ("../book.zim", "/book.zim", "sub\\book.zim"):

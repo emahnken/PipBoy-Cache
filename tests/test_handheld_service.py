@@ -1,6 +1,6 @@
 # PrepperCache
 # Copyright (c) 2026 Aaron Morris / A2ThreeD.
-# Checks for the pipboy-handheld UV-82 service (runs against the simulated radio, no pyserial needed).
+# Checks for the fieldcache-handheld UV-82 service (runs against the simulated radio, no pyserial needed).
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import importlib.util
 import json
@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 from urllib import error, request
 
-spec = importlib.util.spec_from_file_location('pipboy_handheld', Path(__file__).resolve().parents[1] / 'app/pipboy_handheld.py')
+spec = importlib.util.spec_from_file_location('fieldcache_handheld', Path(__file__).resolve().parents[1] / 'app/fieldcache_handheld.py')
 hh = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hh)
 hh.log.disabled = True
@@ -332,7 +332,7 @@ SEED_SETTINGS = [
     ('Scan and receive', 'Alarm mode', 'Site'),
     ('Display', 'Display mode A', 'Name'), ('Display', 'Display mode B', 'Name'), ('Display', 'Standby LED', 'Purple'),
     ('Display', 'Receive LED', 'Blue'), ('Display', 'Transmit LED', 'Orange'), ('Display', 'Power-on display', 'Message'),
-    ('Display', 'Power-on message', 'PIPBOY / CACHE'), ('Display', 'Factory message', 'SIM0001'),
+    ('Display', 'Power-on message', 'FIELD / CACHE'), ('Display', 'Factory message', 'SIM0001'),
     ('Work mode', 'Active display', 'B'), ('Work mode', 'Work mode', 'Channel'), ('Work mode', 'Channel A', '0'),
     ('Work mode', 'Channel B', '2'),
 ] + vfo('A', '146.520000 MHz', '-', '0.600 MHz', 'Off', '100.0 Hz', 'High', 'Wide', '25.0 kHz') \
@@ -1414,7 +1414,7 @@ class TemplateServiceTests(unittest.TestCase):
         self.call('POST', '/templates/write', {'id': tid})
         job = self.wait_job()
         self.assertEqual((job['state'], job['error']),
-                         ('failed', 'PipBoy-Cache writes only to radios with known UV-82 firmware. This radio reported '
+                         ('failed', 'Field Cache writes only to radios with known UV-82 firmware. This radio reported '
                                     'firmware UV5R-XYZ. Nothing was written.'))
         self.assertTrue(job['before_backup_id'])
         self.assertEqual(self.service.sim_image[8:24], record(14694000, 14634000))
@@ -1726,7 +1726,7 @@ class Dm32ServiceTests(unittest.TestCase):
 
 # Phase 6a: reading the DM-32UV (docs/handheld.md, Phase 6a)
 
-dm32 = hh.pipboy_dm32
+dm32 = hh.fieldcache_dm32
 DM32_READ = dm32.read_codeplug
 FROM_UV82 = 'That backup is from the Baofeng UV-82.'
 FROM_DM32 = 'That backup is from the Baofeng DM-32UV.'
@@ -1848,7 +1848,7 @@ class Dm32ReadServiceTests(unittest.TestCase):
 
         path = self.folder / (bid + '.dm32')
         good = path.read_bytes()
-        for damaged in (b'{', b'[]', good.replace(b'pipboy-dm32-1', b'pipboy-dm32-9')):
+        for damaged in (b'{', b'[]', good.replace(b'fieldcache-dm32-1', b'fieldcache-dm32-9')):
             path.write_bytes(damaged)
             self.assertEqual(self.call('GET', '/backups/dm32?id=' + bid),
                              (500, {'error': 'That backup file is damaged.'}))
@@ -2010,7 +2010,7 @@ class Dm32ReadJobTests(unittest.TestCase):
             finally:
                 hh.log.disabled = True
         text = '\n'.join(logs.output)
-        for secret in ('SIMPLEX 2M', 'PIPBOY', '1234567', 'Home'):
+        for secret in ('SIMPLEX 2M', 'FIELDCACHE', '1234567', 'Home'):
             self.assertNotIn(secret, text)
 
 
@@ -2269,7 +2269,7 @@ class Dm32TemplateTests(unittest.TestCase):
                          (200, 70, 87, ['Big Templa', 'Big Temp 2']))
         zones = {zone['name']: zone['channels'] for zone in view['zones']}
         self.assertEqual((zones['Big Templa'], zones['Big Temp 2']), (list(range(87, 151)), list(range(151, 157))))
-        self.assertEqual(hh.dm32_zone_names('éé  ', 2), ['PipBoy', 'PipBoy 2'])
+        self.assertEqual(hh.dm32_zone_names('éé  ', 2), ['Imported', 'Imported 2'])
         # No room for the zones: nothing changes.
         small = self.uv82_template('Small', [(0, {'rx_mhz': '146.520'})])
         pages = dict(self.service._load_template(self.tid)['pages'])
@@ -2451,7 +2451,7 @@ class Dm32WriteJobTests(unittest.TestCase):
         codeplug = dm32.seed_codeplug()
         codeplug['vframes']['01'] = b'DM32.99.99.999'
         job = self.run_job([RecordingPort(dm32.SimulatedDM32(codeplug), log=self.sent)])
-        self.assertEqual(job['error'], 'PipBoy-Cache writes only to DM-32UV radios with tested firmware '
+        self.assertEqual(job['error'], 'Field Cache writes only to DM-32UV radios with tested firmware '
                                        '(DM32.NRFB.01.050 or DM32.01.01.046). This radio reported firmware '
                                        'DM32.99.99.999. Nothing was written.')
         self.assertTrue(job['before_backup_id'])
@@ -2519,14 +2519,14 @@ class Dm32WriteJobTests(unittest.TestCase):
             finally:
                 hh.log.disabled = True
         text = '\n'.join(logs.output)
-        for secret in ('SIMPLEX 2M', 'PIPBOY', '1234567', 'Home'):
+        for secret in ('SIMPLEX 2M', 'FIELDCACHE', '1234567', 'Home'):
             self.assertNotIn(secret, text)
 
 
 # Phase 7: radio settings, digital channels, talk groups, radio IDs and adding many channels (docs/handheld.md,
 # Phase 7)
 
-uvset = hh.pipboy_uv82_settings
+uvset = hh.fieldcache_uv82_settings
 UV82_WRITE, UV82_DOWNLOAD = hh.write_image, hh.download_image
 BACKUP_FOR_UV82 = 'This backup is from the Baofeng UV-82. Choose it under Radio first.'
 BACKUP_FOR_DM32 = 'This backup is from the Baofeng DM-32UV. Choose it under Radio first.'

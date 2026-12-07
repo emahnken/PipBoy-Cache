@@ -28,7 +28,7 @@ from urllib import error as urlerror
 from urllib import request as urlrequest
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-log = logging.getLogger("pipboy-repeaters")
+log = logging.getLogger("fieldcache-repeaters")
 
 MAX_BODY = 3 * 1024 * 1024
 MAX_TEXT = 2 * 1024 * 1024
@@ -141,11 +141,11 @@ OSM_TAG = "communication:amateur_radio:repeater"
 DEFAULT_URLS = {"osm": "https://overpass-api.de/api/interpreter",
                 "brandmeister": "https://api.brandmeister.network/v2",
                 "radioid": "https://radioid.net/api/dmr/repeater/"}
-URL_ENV = {"osm": "PIPBOY_REPEATERS_OVERPASS_URL", "brandmeister": "PIPBOY_REPEATERS_BRANDMEISTER_URL",
-           "radioid": "PIPBOY_REPEATERS_RADIOID_URL"}
+URL_ENV = {"osm": "FIELDCACHE_REPEATERS_OVERPASS_URL", "brandmeister": "FIELDCACHE_REPEATERS_BRANDMEISTER_URL",
+           "radioid": "FIELDCACHE_REPEATERS_RADIOID_URL"}
 # The request folder name is spelled in parts so it is not mistaken for the third-party HTTP library's name.
 REQUEST_FOLDER = "fetch-" + "request" + "s"
-USER_AGENT ="PipBoy-Cache repeater importer (personal offline map)"
+USER_AGENT ="FieldCache repeater importer (personal offline map)"
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_RETRY_DELAY = 20.0
 RETRY_CODES = frozenset({429, 502, 503, 504})
@@ -156,13 +156,13 @@ NO_STATE = "Choose a state for RadioID.net in the area settings."
 TURNED_OFF = "Turn this source on first."
 NO_CONNECTION = "No internet connection, or the site could not be reached."
 SITE_BUSY = "The site is busy. Try again later."
-BAD_DATA = "The site sent data PipBoy-Cache could not read."
+BAD_DATA = "The site sent data Field Cache could not read."
 TOO_LARGE = "The download was larger than expected."
 BAD_URL = "The download address must start with http:// or https://."
 HTML_TAG_RE = re.compile(r"<[^>]*>")
 DCS_CODE_RE = re.compile(r"^D?([0-7]{1,3})[NI]?$")
 
-# CHIRP export (phase 4). Receive only by default: PipBoy-Cache never talks to the radio and never transmits.
+# CHIRP export (phase 4). Receive only by default: Field Cache never talks to the radio and never transmits.
 RADIOS = {
     "uv82": {"label": "Baofeng UV-82", "first": 0, "last": 127, "default_start": 0, "name_length": 7,
              "receive": ((130.0, 176.0), (400.0, 521.0)), "transmit": ((130.0, 176.0), (400.0, 521.0)),
@@ -1853,7 +1853,7 @@ POST_ROUTES = {"/import/preview", "/import", "/lists/delete", "/repeaters/save",
 
 
 class RepeatersHandler(BaseHTTPRequestHandler):
-    server_version = "PipBoyRepeaters/1"
+    server_version = "FieldCacheRepeaters/1"
 
     def log_message(self, fmt, *args):
         pass
@@ -2148,9 +2148,9 @@ def due_sources(store, now=None):
 
 
 def fetch_main(argv):
-    parser = argparse.ArgumentParser(prog="pipboy_repeaters.py fetch",
+    parser = argparse.ArgumentParser(prog="fieldcache_repeaters.py fetch",
                                      description="Update the online repeater sources (needs internet access).")
-    parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
+    parser.add_argument("--data-dir", default=os.environ.get("FIELDCACHE_DATA_ROOT") or "/srv/fieldcache/data")
     parser.add_argument("--source", action="append", choices=list(SOURCES), default=[],
                         help="update this source now (repeatable)")
     parser.add_argument("--requested", action="store_true", help="update the sources the web service asked for")
@@ -2199,17 +2199,17 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv and argv[0] == "fetch":
         return fetch_main(argv[1:])
-    parser = argparse.ArgumentParser(description="PipBoy-Cache repeater directory service.")
-    parser.add_argument("--data-dir", default=os.environ.get("PREPPERCACHE_DATA_ROOT") or "/srv/preppercache/data")
+    parser = argparse.ArgumentParser(description="Field Cache repeater directory service.")
+    parser.add_argument("--data-dir", default=os.environ.get("FIELDCACHE_DATA_ROOT") or "/srv/fieldcache/data")
     parser.add_argument("--listen", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8097)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, stream=sys.stderr, format="%(asctime)s %(levelname)s %(message)s")
     if not is_loopback(args.listen):
-        print("pipboy-repeaters: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
+        print("fieldcache-repeaters: --listen must be a loopback address (127.x.x.x, ::1 or localhost).", file=sys.stderr)
         return 2
     if not 0 <= args.port <= 65535:
-        print("pipboy-repeaters: --port must be from 1 to 65535.", file=sys.stderr)
+        print("fieldcache-repeaters: --port must be from 1 to 65535.", file=sys.stderr)
         return 2
     store = RepeaterStore(args.data_dir)
     server = make_server(store, args.listen, args.port)

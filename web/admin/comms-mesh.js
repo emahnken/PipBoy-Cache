@@ -5,7 +5,7 @@
   const MAX_BYTES = 200;
   const POLL_MS = 5000;
   const CONNECTED_SECONDS = 2 * 3600;
-  const FILTER_KEY = "pipboy-mesh-node-filters";
+  const FILTER_KEY = "fieldcache-mesh-node-filters";
   const STYLE = `
     #comms-mesh-root h3 { margin: 16px 0 4px; }
     #comms-mesh-root .mesh-error { color: var(--status-error, #b02020); }
@@ -207,7 +207,15 @@
     );
 
     try {
-      const saved = JSON.parse(localStorage.getItem(FILTER_KEY) || "{}");
+      let storedValue = localStorage.getItem(FILTER_KEY);
+      if (storedValue === null) {
+        storedValue = localStorage.getItem("pipboy-mesh-node-filters"); // legacy key from before the Field Cache rename
+        if (storedValue !== null) {
+          localStorage.setItem(FILTER_KEY, storedValue);
+          localStorage.removeItem("pipboy-mesh-node-filters"); // legacy key from before the Field Cache rename
+        }
+      }
+      const saved = JSON.parse(storedValue || "{}");
       ui.filterTracked.checked = saved.tracked === true;
       ui.filterConnected.checked = saved.connected === true;
     } catch { /* Filters start off when browser storage is unavailable. */ }
@@ -635,6 +643,6 @@
     ui.save.disabled = true;
   }
 
-  window.PipBoyComms = window.PipBoyComms || {};
-  window.PipBoyComms.mesh = { show, hide };
+  window.FieldCacheComms = window.FieldCacheComms || {};
+  window.FieldCacheComms.mesh = { show, hide };
 })();

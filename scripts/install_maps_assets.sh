@@ -6,7 +6,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 # Update the checksums together with these versions.
 MAPLIBRE_GL_VERSION="5.17.0"
 PMTILES_JS_VERSION="3.2.0"
@@ -33,16 +33,16 @@ fi
 
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-contour"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT/assets"
-install -d -m 0755 "$PREPPERCACHE_MAP_PMTILES_ROOT"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/vendor"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/vendor/maplibre-contour"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/vendor/maplibre-gl"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/vendor/pmtiles"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/vendor/basemaps"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT/assets"
+install -d -m 0755 "$FIELDCACHE_MAP_PMTILES_ROOT"
 
 download_verified_asset() {
   local url="$1"
@@ -69,16 +69,16 @@ download_verified_asset() {
 }
 
 download_verified_asset "$MAPLIBRE_GL_CSS_URL" "1dae8925ee5906e442f0fd7028dded2884381b9acd7a780e5270025e09fc7c5e" \
-  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.css"
+  "$FIELDCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.css"
 download_verified_asset "$MAPLIBRE_GL_JS_URL" "fa867333d3d7c2493cba9f3601b2b6b918732e70f39510906acbc0c663d7cdee" \
-  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.js"
+  "$FIELDCACHE_MAPS_ROOT/vendor/maplibre-gl/maplibre-gl.js"
 download_verified_asset "$PMTILES_JS_URL" "367c19f8936d1d6c1b1820b0dee053f793fc29277655c3e471f5ed4d37b5f045" \
-  "$PREPPERCACHE_MAPS_ROOT/vendor/pmtiles/pmtiles.js"
+  "$FIELDCACHE_MAPS_ROOT/vendor/pmtiles/pmtiles.js"
 download_verified_asset "$BASEMAPS_JS_URL" "af2cb31f9bd634e3e2719b5619578b769993f6b883cc8974d589ffbfff3bda77" \
-  "$PREPPERCACHE_MAPS_ROOT/vendor/basemaps/basemaps.js"
+  "$FIELDCACHE_MAPS_ROOT/vendor/basemaps/basemaps.js"
 
 download_verified_asset "$MAPLIBRE_CONTOUR_URL" "1d033eb2af0a08da379126c6c7c0b8f3cf56f21eb4a6d85e3551549e4055f407" \
-  "$PREPPERCACHE_MAPS_ROOT/vendor/maplibre-contour/index.min.js"
+  "$FIELDCACHE_MAPS_ROOT/vendor/maplibre-contour/index.min.js"
 
 assets_tmp_dir="$(mktemp -d)"
 assets_zip="$(mktemp)"
@@ -91,45 +91,45 @@ fi
 
 unzip -oq "$assets_zip" -d "$assets_tmp_dir"
 rm -f "$assets_zip"
-rm -rf "$PREPPERCACHE_MAPS_ROOT/assets/fonts" "$PREPPERCACHE_MAPS_ROOT/assets/sprites"
-cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/fonts" "$PREPPERCACHE_MAPS_ROOT/assets/fonts"
-cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/sprites" "$PREPPERCACHE_MAPS_ROOT/assets/sprites"
+rm -rf "$FIELDCACHE_MAPS_ROOT/assets/fonts" "$FIELDCACHE_MAPS_ROOT/assets/sprites"
+cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/fonts" "$FIELDCACHE_MAPS_ROOT/assets/fonts"
+cp -R "$assets_tmp_dir/basemaps-assets-${BASEMAPS_ASSETS_COMMIT}/sprites" "$FIELDCACHE_MAPS_ROOT/assets/sprites"
 rm -rf "$assets_tmp_dir"
 
-cat > "$PREPPERCACHE_MAPS_ROOT/config.json" <<EOF
+cat > "$FIELDCACHE_MAPS_ROOT/config.json" <<EOF
 {
-  "pmtilesUrl": "/pmtiles/${PREPPERCACHE_MAP_PMTILES_FILE}",
-  "pmtilesFile": "${PREPPERCACHE_MAP_PMTILES_FILE}",
-  "flavor": "${PREPPERCACHE_MAP_STYLE_FLAVOR:-light}",
-  "language": "${PREPPERCACHE_MAP_LANGUAGE:-en}",
-  "defaultLat": ${PREPPERCACHE_MAP_DEFAULT_LAT:-39.8283},
-  "defaultLon": ${PREPPERCACHE_MAP_DEFAULT_LON:--98.5795},
-  "defaultZoom": ${PREPPERCACHE_MAP_DEFAULT_ZOOM:-4},
-  "minZoom": ${PREPPERCACHE_MAP_MIN_ZOOM:-2},
-  "maxZoom": ${PREPPERCACHE_MAP_MAX_ZOOM:-20},
+  "pmtilesUrl": "/pmtiles/${FIELDCACHE_MAP_PMTILES_FILE}",
+  "pmtilesFile": "${FIELDCACHE_MAP_PMTILES_FILE}",
+  "flavor": "${FIELDCACHE_MAP_STYLE_FLAVOR:-light}",
+  "language": "${FIELDCACHE_MAP_LANGUAGE:-en}",
+  "defaultLat": ${FIELDCACHE_MAP_DEFAULT_LAT:-39.8283},
+  "defaultLon": ${FIELDCACHE_MAP_DEFAULT_LON:--98.5795},
+  "defaultZoom": ${FIELDCACHE_MAP_DEFAULT_ZOOM:-4},
+  "minZoom": ${FIELDCACHE_MAP_MIN_ZOOM:-2},
+  "maxZoom": ${FIELDCACHE_MAP_MAX_ZOOM:-20},
   "glyphsUrl": "/maps/assets/fonts/{fontstack}/{range}.pbf",
-  "spriteBaseUrl": "/maps/assets/sprites/v4/${PREPPERCACHE_MAP_STYLE_FLAVOR:-light}"
+  "spriteBaseUrl": "/maps/assets/sprites/v4/${FIELDCACHE_MAP_STYLE_FLAVOR:-light}"
 }
 EOF
 
-cat > "$PREPPERCACHE_MAPS_ROOT/state.json" <<EOF
+cat > "$FIELDCACHE_MAPS_ROOT/state.json" <<EOF
 {
-  "root": "${PREPPERCACHE_MAP_PMTILES_ROOT}",
-  "active_file": "${PREPPERCACHE_MAP_PMTILES_FILE}",
-  "active_url": "/pmtiles/${PREPPERCACHE_MAP_PMTILES_FILE}",
+  "root": "${FIELDCACHE_MAP_PMTILES_ROOT}",
+  "active_file": "${FIELDCACHE_MAP_PMTILES_FILE}",
+  "active_url": "/pmtiles/${FIELDCACHE_MAP_PMTILES_FILE}",
   "active_exists": false,
   "active_valid": false,
   "active_error": "Local state has not been refreshed by the portal yet.",
   "active_size_bytes": 0,
   "available_files": [],
   "invalid_files": [],
-  "flavor": "${PREPPERCACHE_MAP_STYLE_FLAVOR:-light}",
-  "language": "${PREPPERCACHE_MAP_LANGUAGE:-en}"
+  "flavor": "${FIELDCACHE_MAP_STYLE_FLAVOR:-light}",
+  "language": "${FIELDCACHE_MAP_LANGUAGE:-en}"
 }
 EOF
 
-echo "MapLibre assets installed to $PREPPERCACHE_MAPS_ROOT/vendor/maplibre-gl"
-echo "PMTiles assets installed to $PREPPERCACHE_MAPS_ROOT/vendor/pmtiles"
-echo "Protomaps basemap assets installed to $PREPPERCACHE_MAPS_ROOT/assets"
-echo "Offline PMTiles archives should be placed under $PREPPERCACHE_MAP_PMTILES_ROOT"
-echo "Current default archive: $PREPPERCACHE_MAP_PMTILES_ROOT/${PREPPERCACHE_MAP_PMTILES_FILE}"
+echo "MapLibre assets installed to $FIELDCACHE_MAPS_ROOT/vendor/maplibre-gl"
+echo "PMTiles assets installed to $FIELDCACHE_MAPS_ROOT/vendor/pmtiles"
+echo "Protomaps basemap assets installed to $FIELDCACHE_MAPS_ROOT/assets"
+echo "Offline PMTiles archives should be placed under $FIELDCACHE_MAP_PMTILES_ROOT"
+echo "Current default archive: $FIELDCACHE_MAP_PMTILES_ROOT/${FIELDCACHE_MAP_PMTILES_FILE}"

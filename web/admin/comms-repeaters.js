@@ -23,7 +23,7 @@
   const RB_LINK = "https://www.repeaterbook.com";
   const RB_CREDIT = "Data courtesy of RepeaterBook.com";
   const RB_TOKEN_REQUEST = "https://www.repeaterbook.com/api/token_request.php";
-  const RB_AGENT_HINT = "PipBoy-Cache/1.0 (personal radio programming; <your email>)";
+  const RB_AGENT_HINT = "Field Cache/1.0 (personal radio programming; <your email>)";
   const RB_SERVICES = { amateur: "Amateur", gmrs: "GMRS" };
   const RB_MODES = { any: "Any mode", analog: "Analog", tetra: "Tetra" };
   const RB_STATUS = { "on-air": "On air", "off-air": "Off air", unknown: "Unknown" };
@@ -1706,7 +1706,7 @@
         parts.status.textContent = "None of the checked repeaters can be exported for this radio." + skippedText;
         return;
       }
-      const file = "pipboy-" + String(radio.id).replace(/[^A-Za-z0-9_-]/g, "") + "-" + localDate() + ".csv";
+      const file = "fieldcache-" + String(radio.id).replace(/[^A-Za-z0-9_-]/g, "") + "-" + localDate() + ".csv";
       saveFile(file, data.text);
       parts.status.textContent = "Downloaded " + plural(exported, "repeater", "repeaters") + " (locations " + data.first + " to " + data.last + ") as " + file + "." + skippedText;
     } catch (error) {
@@ -1869,6 +1869,6 @@
     if (built) ui.rbToken.value = "";
   }
 
-  window.PipBoyComms = window.PipBoyComms || {};
-  window.PipBoyComms.repeaters = { show, hide };
+  window.FieldCacheComms = window.FieldCacheComms || {};
+  window.FieldCacheComms.repeaters = { show, hide };
 })();

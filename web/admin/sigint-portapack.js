@@ -171,7 +171,7 @@
       ]),
       make("div", { className: "actions" }, [ui.setClock, ui.screenshot]),
       ui.actionStatus,
-      make("p", { className: "muted", text: "Receive only: PipBoy-Cache never makes the PortaPack transmit." })
+      make("p", { className: "muted", text: "Receive only: Field Cache never makes the PortaPack transmit." })
     ]);
     ui.sections = [
       make("section", { className: "card" }, [
@@ -199,8 +199,8 @@
         ui.jobStatus
       ]),
       make("section", { className: "card" }, [
-        make("h2", { text: "Copies on PipBoy-Cache" }),
-        make("p", { className: "muted", text: "Files copied from the SD card and checked with CRC32. Deleting a copy only removes PipBoy-Cache's copy, never the file on the PortaPack." }),
+        make("h2", { text: "Copies on Field Cache" }),
+        make("p", { className: "muted", text: "Files copied from the SD card and checked with CRC32. Deleting a copy only removes Field Cache's copy, never the file on the PortaPack." }),
         table(["File", "Size", "Copied", "Actions"], ui.copiesBody),
         ui.copiesStatus
       ]),
@@ -220,7 +220,7 @@
       make("section", { className: "card" }, [
         make("h2", { text: "Aircraft" }),
         make("label", { className: "sp-check" }, [ui.aircraftImport, document.createTextNode("Import aircraft from the ADS-B log")]),
-        make("p", { className: "muted", text: "Run the ADS-B app on the PortaPack; PipBoy-Cache reads /LOGS/ADSB.TXT every few seconds." }),
+        make("p", { className: "muted", text: "Run the ADS-B app on the PortaPack; Field Cache reads /LOGS/ADSB.TXT every few seconds." }),
         make("dl", {}, [
           make("dt", { text: "Aircraft (last 5 minutes)" }), ui.aircraftCount,
           make("dt", { text: "Last import" }), ui.aircraftLast,
@@ -260,7 +260,7 @@
         signal: AbortSignal.timeout(20000)
       });
     } catch {
-      throw new Error("Could not reach PipBoy-Cache. Check the connection and try again.");
+      throw new Error("Could not reach Field Cache. Check the connection and try again.");
     }
     let data = {};
     try { data = (await response.json()) || {}; } catch { data = {}; }
@@ -478,9 +478,9 @@
           make("td")
         );
       } else {
-        const copy = button("Copy to PipBoy-Cache", () => copyFile(path, copy));
+        const copy = button("Copy to Field Cache", () => copyFile(path, copy));
         copy.dataset.copy = "1";
-        copy.setAttribute("aria-label", "Copy " + name + " to PipBoy-Cache");
+        copy.setAttribute("aria-label", "Copy " + name + " to Field Cache");
         row.append(
           make("td", { text: name }),
           make("td", { className: "sp-nowrap", text: formatSize(entry.size) }),
@@ -498,7 +498,7 @@
       if (data.job) job = data.job;
       renderJob();
       schedule();
-      return "Copying " + path + " into PipBoy-Cache. Progress is shown under Transfer.";
+      return "Copying " + path + " into Field Cache. Progress is shown under Transfer.";
     });
   }
 
@@ -568,7 +568,7 @@
       const download = make("a", { className: "button", href: "/api/sigint/copies/download?path=" + encodeURIComponent(path), download: "", text: "Download" });
       download.setAttribute("aria-label", "Download " + path);
       const remove = button("Delete copy", () => deleteCopy(path, remove));
-      remove.setAttribute("aria-label", "Delete PipBoy-Cache's copy of " + path);
+      remove.setAttribute("aria-label", "Delete Field Cache's copy of " + path);
       ui.copiesBody.append(make("tr", {}, [
         make("td", { text: path }),
         make("td", { className: "sp-nowrap", text: formatSize(copy.size) }),
@@ -576,14 +576,14 @@
         make("td", { className: "sp-nowrap" }, [download, remove])
       ]));
     });
-    if (!ui.copiesBody.childElementCount) ui.copiesBody.append(emptyRow("No copies yet. Use \"Copy to PipBoy-Cache\" on a file in the SD card list.", 4));
+    if (!ui.copiesBody.childElementCount) ui.copiesBody.append(emptyRow("No copies yet. Use \"Copy to Field Cache\" on a file in the SD card list.", 4));
   }
   function deleteCopy(path, control) {
-    if (!window.confirm("Delete PipBoy-Cache's copy of " + path + "?\n\nThis only deletes the copy on PipBoy-Cache. The file on the PortaPack's SD card is not touched.")) return;
+    if (!window.confirm("Delete Field Cache's copy of " + path + "?\n\nThis only deletes the copy on Field Cache. The file on the PortaPack's SD card is not touched.")) return;
     run(control, ui.copiesStatus, "Deleting the copy…", async () => {
       const data = await request("/api/sigint/copies/delete", { path });
       renderCopies(Array.isArray(data.copies) ? data.copies : []);
-      return "Deleted PipBoy-Cache's copy of " + path + ". The file on the PortaPack is unchanged.";
+      return "Deleted Field Cache's copy of " + path + ". The file on the PortaPack is unchanged.";
     });
   }
 
@@ -826,6 +826,6 @@
     updateControls();
   }
 
-  window.PipBoySigint = window.PipBoySigint || {};
-  window.PipBoySigint.portapack = { show, hide };
+  window.FieldCacheSigint = window.FieldCacheSigint || {};
+  window.FieldCacheSigint.portapack = { show, hide };
 })();

@@ -59,7 +59,7 @@ class LatestZimTests(unittest.TestCase):
                 self.assertIsNone(downloader.latest_dated_url(self.directory + name, listing))
 
     def run_download(self, root, statuses, listing=None, error=None):
-        staging = root / ".preppercache-download-tmp"
+        staging = root / ".fieldcache-download-tmp"
         staging.mkdir()
         calls = []
 

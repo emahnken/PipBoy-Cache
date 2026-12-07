@@ -1,6 +1,6 @@
 # Release Checklist
 
-Use this checklist when validating PipBoy-Cache on a fresh Raspberry Pi or preparing a new release.
+Use this checklist when validating Field Cache on a fresh Raspberry Pi or preparing a new release.
 
 ## Source Control
 
@@ -27,41 +27,41 @@ The installer check stages web files in a temporary directory. The browser suite
 After a Pi deployment, check the live pages, assets, API responses, and library route with a read-only smoke test.
 
 ```bash
-bash scripts/check.sh --live http://preppercache.local
+bash scripts/check.sh --live http://fieldcache.local
 ```
 
 Use the hardware checklist below to verify OS installation, access-point behavior, and real downloads on a Raspberry Pi.
 
-The internal install paths remain `/opt/preppercache` and `/srv/preppercache`.
+The install paths are `/opt/fieldcache` and `/srv/fieldcache`.
 
 ## Fresh Pi Setup
 
 1. Clone the repository on the Pi:
    ```bash
-   git clone https://github.com/emahnken/PipBoy-Cache.git PipBoy-Cache
-   cd PipBoy-Cache
+   git clone https://github.com/emahnken/PipBoy-Cache.git fieldcache
+   cd fieldcache
    ```
 2. Create the local runtime config:
    ```bash
-   cp config/preppercache.env.example config/preppercache.env
+   cp config/fieldcache.env.example config/fieldcache.env
    ```
-3. Set the important values in `config/preppercache.env`:
-   - `PREPPERCACHE_HOSTNAME`
-   - `PREPPERCACHE_WIKIPEDIA_OPTION`
-   - `PREPPERCACHE_ZIM_MODE`
-   - `PREPPERCACHE_AP_ENABLED`
+3. Set the important values in `config/fieldcache.env`:
+   - `FIELDCACHE_HOSTNAME`
+   - `FIELDCACHE_WIKIPEDIA_OPTION`
+   - `FIELDCACHE_ZIM_MODE`
+   - `FIELDCACHE_AP_ENABLED`
    - AP SSID/passphrase if AP mode will be tested
 
 ## Base Install
 
 1. Run the installer:
    ```bash
-   sudo ./scripts/install_preppercache.sh
+   sudo ./scripts/install_fieldcache.sh
    ```
 2. Confirm core services are healthy:
    ```bash
-   systemctl status preppercache-portal.service --no-pager
-   systemctl status preppercache-kiwix.service --no-pager
+   systemctl status fieldcache-portal.service --no-pager
+   systemctl status fieldcache-kiwix.service --no-pager
    systemctl status nginx --no-pager
    ```
 
@@ -69,7 +69,7 @@ The internal install paths remain `/opt/preppercache` and `/srv/preppercache`.
 
 1. Open the main site:
    - `http://<pi-ip>/`
-   - or `http://preppercache.local/` if mDNS resolves
+   - or `http://fieldcache.local/` if mDNS resolves
 2. Complete setup in the browser.
 3. Click **Complete Setup**.
 4. Confirm the dashboard becomes the default homepage after setup.
@@ -93,7 +93,7 @@ Verify these locations:
    ```
 3. Confirm the Kiwix service is using the expected bind address and port:
    ```bash
-   systemctl status preppercache-kiwix.service --no-pager
+   systemctl status fieldcache-kiwix.service --no-pager
    ```
 
 ## Status And API Checks
@@ -147,7 +147,7 @@ Record these items for each release validation:
 
 Do not commit Pi-local runtime files:
 
-- `config/preppercache.env`
+- `config/fieldcache.env`
 - `config/install-profile.env`
 - `config/kiwix-zim-urls.txt`
 

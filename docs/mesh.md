@@ -3,10 +3,10 @@
 Status: built. Without a radio, it can be tested end to end with the
 service's `--simulate` mode.
 
-PipBoy-Cache talks to an M5Stack Cardputer ADV fitted with the Cap LoRa-1262
+Field Cache talks to an M5Stack Cardputer ADV fitted with the Cap LoRa-1262
 (SX1262 LoRa radio plus GPS) running stock Meshtastic firmware. The Cardputer
 stays a normal Meshtastic node: people can still use it as a handheld, and it
-works with any other Meshtastic radio. PipBoy-Cache adds a map of the mesh, a
+works with any other Meshtastic radio. Field Cache adds a map of the mesh, a
 message log and a browser compose box.
 
 ## Decisions (November 30, 2026)
@@ -22,19 +22,19 @@ message log and a browser compose box.
 ## Parts
 
 ```
- Cardputer ADV (Meshtastic) --Wi-Fi TCP 4403 or USB serial--> pipboy-mesh service
+ Cardputer ADV (Meshtastic) --Wi-Fi TCP 4403 or USB serial--> fieldcache-mesh service
                                                                |  SQLite: nodes, positions, messages
                                                                |  HTTP on 127.0.0.1:8095 (local only)
- browser --HTTPS--> nginx --/api/--> portal --admin check--> /api/mesh/* proxied to pipboy-mesh
+ browser --HTTPS--> nginx --/api/--> portal --admin check--> /api/mesh/* proxied to fieldcache-mesh
 ```
 
-1. **`app/pipboy_mesh.py`** (new service, `pipboy-mesh.service`). Holds the one
+1. **`app/fieldcache_mesh.py`** (new service, `fieldcache-mesh.service`). Holds the one
    connection to the radio through the Debian package `python3-meshtastic`
    (2.6 in Debian 13), reconnects with backoff, and records what it hears.
    Runs as its own unprivileged user in the `dialout` group, never as root.
    `--simulate` replaces the radio with a few fake moving nodes so the rest of
    the system can be built and tested without hardware.
-2. **Portal routes** in `app/preppercache_portal.py`: `/api/mesh/*` is
+2. **Portal routes** in `app/fieldcache_portal.py`: `/api/mesh/*` is
    forwarded to the service only for a signed-in admin. Location history and
    messages are personal data, so nothing under `/api/mesh/` is public until
    user accounts exist.
@@ -51,7 +51,7 @@ message log and a browser compose box.
 5. **Installer** `scripts/install_mesh_service.sh`: installs the package,
    creates the user and data folder, writes the systemd unit.
 
-## Stored data (`$PREPPERCACHE_DATA_ROOT/mesh/`)
+## Stored data (`$FIELDCACHE_DATA_ROOT/mesh/`)
 
 - `settings.json`: `enabled`, `transport` (`tcp` or `serial`), `host`, `port`
   (default 4403), `serial_port` (default `auto`), `retention_days` (default 30),
@@ -135,7 +135,7 @@ library's heartbeat fails with `BrokenPipeError` in the log. The check catches t
 - The service listens on 127.0.0.1 only. The portal enforces the admin check.
 - Message text is stored unencrypted in `mesh.db` on the device, the same as
   on the radio. Retention applies to positions now and can extend to messages.
-- No firmware flashing, region or channel changes from PipBoy-Cache in this
+- No firmware flashing, region or channel changes from Field Cache in this
   first version; those stay on the radio or the Meshtastic app.
 
 ## Radio setup for testing (done by hand on the Cardputer)

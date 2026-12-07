@@ -18,7 +18,7 @@ Radios and other accessories are optional. Add them after the base system works.
 1. Open [Raspberry Pi Imager](https://www.raspberrypi.com/software/).
 2. Choose **Raspberry Pi 4** and **Raspberry Pi OS Lite (64-bit)**.
 3. Choose the microSD card. **Writing erases everything on it.**
-4. In the customization settings, set a username and strong password, the hostname `preppercache`, and **Enable SSH**. Add your Wi-Fi only if you can't use Ethernet.
+4. In the customization settings, set a username and strong password, the hostname `fieldcache`, and **Enable SSH**. Add your Wi-Fi only if you can't use Ethernet.
 5. Write the card, put it in the Pi, connect Ethernet, and power on.
 
 ## 2. Install Field Cache
@@ -26,7 +26,7 @@ Radios and other accessories are optional. Add them after the base system works.
 Wait a few minutes for the first boot, then connect from your computer:
 
 ```bash
-ssh <your-username>@preppercache.local
+ssh <your-username>@fieldcache.local
 ```
 
 If that name doesn't resolve, find the Pi's address in your router's device list and use it instead.
@@ -43,14 +43,14 @@ sudo reboot
 Reconnect with SSH, then install:
 
 ```bash
-git clone https://github.com/emahnken/PipBoy-Cache.git PipBoy-Cache
-cd PipBoy-Cache
-sudo ./scripts/install_preppercache.sh
+git clone https://github.com/emahnken/PipBoy-Cache.git fieldcache
+cd fieldcache
+sudo ./scripts/install_fieldcache.sh
 ```
 
 ## 3. Finish setup in the browser
 
-1. Open `http://preppercache.local/` (or the Pi's address).
+1. Open `http://fieldcache.local/` (or the Pi's address).
 2. Choose a library size, then select **Complete Setup**. The download can take hours on a slow connection. Keep the Pi powered and connected. If a download stops, Field Cache picks it up again on its own.
 3. Open **Settings → System → Admin Access** and set an admin password. Reading content and maps never needs it, but changes to power, storage, Wi-Fi, files, and radios do.
 4. Open **Settings → Maps** to download maps for your country or U.S. region.
@@ -59,7 +59,7 @@ sudo ./scripts/install_preppercache.sh
 
 Field Cache makes its own certificate authority, so it can use HTTPS with no internet. Browsers warn about it until you trust it on each phone or computer:
 
-1. Open `/trust/` on the device, for example `http://preppercache.local/trust/`.
+1. Open `/trust/` on the device, for example `http://fieldcache.local/trust/`.
 2. Compare the fingerprint shown there with **Settings → System → Security**.
 3. Install the certificate as the page describes for your device.
 
@@ -67,7 +67,7 @@ Then use the `https://` address for signing in. See the [security guide](securit
 
 ## 5. Turn on the hotspot (for use away from home)
 
-In **Settings → Wi-Fi**, choose a network name and a passphrase of 12 to 63 characters, then select **Apply Config**. The hotspot has no default passphrase and stays off until you set one. The network name defaults to `PipBoy-Cache`.
+In **Settings → Wi-Fi**, choose a network name and a passphrase of 12 to 63 characters, then select **Apply Config**. The hotspot has no default passphrase and stays off until you set one. The network name defaults to `Field-Cache`.
 
 Once a device joins the hotspot, open `http://10.10.10.10`.
 
@@ -98,5 +98,5 @@ Before programming any radio, read [Radio use and the law](radio-legal.md).
 
 - **A download failed:** **Settings → Content** names the file. Use **Resume Content Download**.
 - **A ZIM won't load:** open **Details** on the error to see the Content Log.
-- **You forgot the admin password:** with SSH, delete `admin-password.json` from `/srv/preppercache/data` and run `sudo systemctl restart preppercache-portal`. Then set a new password.
+- **You forgot the admin password:** with SSH, delete `admin-password.json` from `/srv/fieldcache/data` and run `sudo systemctl restart fieldcache-portal`. Then set a new password.
 - **Anything else:** **Settings → System → Export Troubleshooting Logs** downloads recent logs. Check them for anything private before sharing.

@@ -15,11 +15,11 @@ Use a normally open momentary switch. On a four-leg tactile switch, use contacts
 
 Use a four-wire, 3.3 V-compatible SSD1306 I²C display with a 128×32 panel. Check the module's printed pin labels, because their order varies. Power it from 3.3 V so the signal lines stay at 3.3 V.
 
-After wiring and restoring power, enable I²C in **Interface Options** with `sudo raspi-config` and reboot if prompted. In PipBoy-Cache, enable the OLED and select its address, usually **0x3C**. The screen keeps the active IPv4 address on line one and cycles through content activity, map activity, and free system-drive space on line two.
+After wiring and restoring power, enable I²C in **Interface Options** with `sudo raspi-config` and reboot if prompted. In Field Cache, enable the OLED and select its address, usually **0x3C**. The screen keeps the active IPv4 address on line one and cycles through content activity, map activity, and free system-drive space on line two.
 
 Enable the shutdown button after confirming its wiring and BCM pin. Release it once after enabling, then hold it for two seconds to request a normal Linux power-off. Wait for shutdown to complete before removing power. The switch does not turn the Pi back on.
 
-On an existing installation, install the new service with `sudo bash scripts/install_gpio_service.sh`. See recent hardware messages with `sudo journalctl -u preppercache-gpio -n 30`.
+On an existing installation, install the new service with `sudo bash scripts/install_gpio_service.sh`. See recent hardware messages with `sudo journalctl -u fieldcache-gpio -n 30`.
 
 - [Raspberry Pi pinout](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#gpio)
 - [Raspberry Pi interface configuration](https://www.raspberrypi.com/documentation/computers/configuration.html)

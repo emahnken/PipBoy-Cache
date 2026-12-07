@@ -1,13 +1,13 @@
 /*
  * PrepperCache
  * Copyright (c) 2026 Aaron Morris / A2ThreeD.
- * PrepperCache reader integration for Kiwix.
+ * Field Cache reader integration for Kiwix.
  */
 
 if (window.top === window) {
-  const preppercacheJobStatusScript = document.createElement("script");
-  preppercacheJobStatusScript.src = "/job-status.js";
-  document.head.append(preppercacheJobStatusScript);
+  const fieldcacheJobStatusScript = document.createElement("script");
+  fieldcacheJobStatusScript.src = "/job-status.js";
+  document.head.append(fieldcacheJobStatusScript);
 }
 
 // Terminology

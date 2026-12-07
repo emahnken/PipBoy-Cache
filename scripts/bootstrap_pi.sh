@@ -6,7 +6,7 @@
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ENV_FILE="${PREPPERCACHE_ENV_FILE:-$REPO_ROOT/config/preppercache.env}"
+ENV_FILE="${FIELDCACHE_ENV_FILE:-$REPO_ROOT/config/fieldcache.env}"
 
 if [[ $EUID -ne 0 ]]; then
   echo "Please run as root: sudo $0"
@@ -20,7 +20,7 @@ fi
 
 # shellcheck source=./load_env.sh
 source "$REPO_ROOT/scripts/load_env.sh"
-load_preppercache_env "$ENV_FILE"
+load_fieldcache_env "$ENV_FILE"
 
 PACKAGES=(
   avahi-daemon
@@ -54,23 +54,23 @@ apt full-upgrade -y
 echo "Installing required packages..."
 apt install -y "${PACKAGES[@]}"
 
-if [[ "${PREPPERCACHE_AP_ENABLED:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
+if [[ "${FIELDCACHE_AP_ENABLED:-0}" != "1" ]] && command -v systemctl >/dev/null 2>&1; then
   systemctl disable --now dnsmasq || true
   systemctl disable --now hostapd || true
 fi
 
 echo "Creating project directories..."
-install -d -m 0755 "$PREPPERCACHE_ROOT"
-install -d -m 0755 "$PREPPERCACHE_SRC_DIR"
-install -d -m 0755 "$PREPPERCACHE_WEB_ROOT"
-install -d -m 0755 "$PREPPERCACHE_DATA_ROOT"
-install -d -m 0755 "$PREPPERCACHE_ADMIN_ROOT"
-install -d -m 0755 "$PREPPERCACHE_MAPS_ROOT"
+install -d -m 0755 "$FIELDCACHE_ROOT"
+install -d -m 0755 "$FIELDCACHE_SRC_DIR"
+install -d -m 0755 "$FIELDCACHE_WEB_ROOT"
+install -d -m 0755 "$FIELDCACHE_DATA_ROOT"
+install -d -m 0755 "$FIELDCACHE_ADMIN_ROOT"
+install -d -m 0755 "$FIELDCACHE_MAPS_ROOT"
 install -d -m 0755 "$KIWIX_LIBRARY_DIR"
 
 echo "Configuring hostname..."
-if [[ -n "${PREPPERCACHE_HOSTNAME:-}" ]]; then
-  hostnamectl set-hostname "$PREPPERCACHE_HOSTNAME"
+if [[ -n "${FIELDCACHE_HOSTNAME:-}" ]]; then
+  hostnamectl set-hostname "$FIELDCACHE_HOSTNAME"
 fi
 
 echo "Enabling core services..."
