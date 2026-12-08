@@ -55,7 +55,10 @@ message log and a browser compose box.
 
 - `settings.json`: `enabled`, `transport` (`tcp` or `serial`), `host`, `port`
   (default 4403), `serial_port` (default `auto`), `retention_days` (default 30),
-  `show_untracked` (default false).
+  `show_untracked` (default false). With `auto`, the service picks the one USB
+  serial port that may be a radio and never picks a PortaPack, which belongs to
+  the sigint service. If more than one port could be the radio, it asks for the
+  port instead of guessing.
 - `mesh.db` (SQLite):
   - `nodes`: number, id, long and short name, hardware model, last heard,
     SNR, RSSI, hops, battery, latest position, `tracked`, `messaging`.
