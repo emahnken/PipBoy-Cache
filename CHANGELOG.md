@@ -2,6 +2,11 @@
 
 Field Cache is based on [PrepperCache v1.0.1](https://github.com/A2ThreeD/PrepperCache/releases/tag/v1.0.1). This file lists what Field Cache adds on top of it.
 
+## Unreleased
+
+### Library
+- The Essential library now includes the Ham Radio Technician Exam study guide: lessons, all 409 pool questions, and a practice exam. It downloads from the Field Cache manuals release on GitHub.
+
 ## v2.0.0 (December 7, 2026)
 
 The first Field Cache release. Existing PrepperCache and PipBoy-Cache devices must run the migration script to move to the new names; see the [migration guide](docs/migrating.md).
