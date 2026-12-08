@@ -102,6 +102,39 @@ class SettingsTests(ServiceCase):
         self.assertNotEqual(mesh.main(['--listen', '0.0.0.0', '--data-dir', self.tmp.name]), 0)
 
 
+class FindPortTests(unittest.TestCase):
+    LIKELY = [0x239A, 0x303A]
+    NEVER = [0x1366, 0x1915, 0x0483, 0x04B4, 0x0925]
+
+    @staticmethod
+    def port(device, vid):
+        return SimpleNamespace(device=device, vid=vid)
+
+    def find(self, *ports):
+        return mesh.find_mesh_port(list(ports), self.LIKELY, self.NEVER)
+
+    def test_portapack_alone_is_not_a_radio(self):
+        with self.assertRaisesRegex(RuntimeError, 'No Meshtastic radio'):
+            self.find(self.port('/dev/ttyACM0', mesh.PORTAPACK_VID))
+
+    def test_radio_found_next_to_portapack(self):
+        portapack = self.port('/dev/ttyACM0', mesh.PORTAPACK_VID)
+        self.assertEqual(self.find(portapack, self.port('/dev/ttyACM1', 0x303A)), '/dev/ttyACM1')
+        # A radio from a maker the library does not know is still found when it is the only other port.
+        self.assertEqual(self.find(portapack, self.port('/dev/ttyUSB0', 0x10C4)), '/dev/ttyUSB0')
+
+    def test_known_radio_maker_wins(self):
+        self.assertEqual(self.find(self.port('/dev/ttyUSB0', 0x1A86), self.port('/dev/ttyACM1', 0x303A)), '/dev/ttyACM1')
+
+    def test_ruled_out_and_non_usb_ports_are_skipped(self):
+        with self.assertRaisesRegex(RuntimeError, 'No Meshtastic radio'):
+            self.find(self.port('/dev/ttyACM0', 0x0483), self.port('/dev/ttyS0', None))
+
+    def test_several_candidates_ask_for_the_port(self):
+        with self.assertRaisesRegex(RuntimeError, r'/dev/ttyUSB0, /dev/ttyUSB1.*USB port setting'):
+            self.find(self.port('/dev/ttyUSB1', 0x1A86), self.port('/dev/ttyUSB0', 0x10C4))
+
+
 class PacketTests(ServiceCase):
     def test_text_message(self):
         self.service.handle_packet(packet(REMOTE, {'portnum': 'TEXT_MESSAGE_APP', 'text': 'hello there'}, channel=1))

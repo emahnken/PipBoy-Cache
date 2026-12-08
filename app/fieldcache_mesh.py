@@ -56,6 +56,10 @@ HOST_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-
 SERIAL_RE = re.compile(r"^/dev/[A-Za-z0-9._/-]+$")
 NODE_ID_RE = re.compile(r"^![0-9a-f]{8}$")
 
+# USB vendor of the HackRF and PortaPack (Great Scott Gadgets). The sigint service owns those
+# ports, and opening one as a mesh radio disconnects the PortaPack.
+PORTAPACK_VID = 0x1D50
+
 SIM_LOCAL_NUM = 0x0CA7F00D
 SIM_CENTER = (38.8977, -77.0365)
 SIM_NODES = (
@@ -439,6 +443,31 @@ def _guard_reads(iface):
         return data
 
     iface._readBytes = guarded
+
+
+def find_mesh_port(ports=None, likely_vids=None, never_vids=None):
+    """Device path of the one USB serial port that may hold the mesh radio, for USB port "auto".
+
+    Chooses like the meshtastic library does (ports from known radio makers first, then any
+    other USB serial port it does not rule out) but never picks a PortaPack. The library's own
+    search takes the PortaPack when it is the only serial device, which fights the sigint service
+    for the port. The arguments are for tests; by default the system's ports and the library's
+    vendor lists are used.
+    """
+    if ports is None:
+        from serial.tools import list_ports
+        import meshtastic.util
+        ports = list_ports.comports()
+        likely_vids, never_vids = meshtastic.util.whitelistVids, meshtastic.util.blacklistVids
+    usb = [port for port in ports if port.vid is not None and port.vid != PORTAPACK_VID]
+    devices = (sorted({port.device for port in usb if port.vid in likely_vids})
+               or sorted({port.device for port in usb if port.vid not in never_vids}))
+    if not devices:
+        raise RuntimeError("No Meshtastic radio was found.")
+    if len(devices) > 1:
+        raise RuntimeError("More than one USB serial device was found (%s). Enter the radio's port "
+                           "in the mesh radio's USB port setting." % ", ".join(devices))
+    return devices[0]
 
 
 class MeshService:
@@ -884,7 +913,7 @@ class MeshService:
             self._subscribed = True
         try:
             if settings["transport"] == "serial":
-                dev = None if settings["serial_port"] == "auto" else settings["serial_port"]
+                dev = find_mesh_port() if settings["serial_port"] == "auto" else settings["serial_port"]
                 return meshtastic.serial_interface.SerialInterface(devPath=dev)
             if not settings["host"]:
                 raise RuntimeError("Enter the radio's IP address in the mesh radio settings.")
