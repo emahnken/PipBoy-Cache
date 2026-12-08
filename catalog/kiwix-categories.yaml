@@ -77,9 +77,15 @@ categories:
   tiers:
   - name: Essential
     slug: survival-essential
-    description: Core survival concepts and winter preparedness videos. Start here for emergency basics.
+    description: Core survival concepts, winter preparedness videos, and a ham radio license study guide. Start here for emergency basics.
     recommended: true
     resources:
+    - id: fieldcache_ham-technician-2026_en
+      version: 2026-12
+      title: Ham Radio Technician Exam
+      description: 'FCC Element 2 study guide: lessons, 409 pool questions, practice exam'
+      url: https://github.com/emahnken/PipBoy-Cache/releases/download/manuals-2026-12/fieldcache_ham-technician-2026_en_2026-12.zim
+      size_mb: 1
     - id: canadian_prepper_winterprepping_en
       version: 2026-08
       title: 'Canadian Prepper: Winter Prepping'
