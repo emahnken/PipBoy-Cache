@@ -2218,6 +2218,42 @@
             <p class="substatus" id="maps-status-note" role="status">Loading map package status.</p>
           </details>
         </section>
+        <section class="card hidden" id="add-maps-card">
+          <h2>Add Maps</h2>
+          <div class="field">
+            <label for="maps-install-target">Install New Maps To</label>
+            <select id="maps-install-target"></select>
+          </div>
+          <details class="map-download-source" id="country-map-picker" name="map-download-source" open>
+            <summary>Available Countries</summary>
+            <p class="muted">Install countries from the configured basemap, one at a time. Estimates vary with the source and coverage.</p>
+            <div class="field">
+              <label>Quick-pick bundles</label>
+              <div class="actions" id="country-map-bundles"></div>
+            </div>
+            <p class="status" id="country-map-summary" aria-live="polite">Loading country catalog.</p>
+            <div class="field">
+              <label for="country-map-filter">Filter by country or ISO code</label>
+              <input id="country-map-filter" type="search" placeholder="Canada or CA">
+              <div id="country-map-list" class="log-panel muted" tabindex="0" role="region" aria-label="Available countries"></div>
+            </div>
+            <div class="actions">
+              <button class="button" id="install-country-maps" type="button" disabled>Download Selected Countries</button>
+              <button class="button" id="clear-country-maps" type="button">Clear</button>
+            </div>
+            <p class="substatus" id="country-map-note" aria-live="polite"></p>
+          </details>
+          <details class="map-download-source" name="map-download-source">
+            <summary>U.S. Regions</summary>
+            <p class="muted">Download the states in each region directly from the configured Protomaps basemap.</p>
+            <div id="maps-catalog-list" class="log-panel muted">Loading U.S. regions…</div>
+            <p class="status" id="regional-map-summary" aria-live="polite"></p>
+            <div class="actions">
+              <button class="button" id="select-all-maps-button" type="button" disabled>Select All</button>
+              <button class="button" id="sync-maps-button" type="button" disabled>Download Selected Regions</button>
+            </div>
+          </details>
+        </section>
         <section class="card hidden" id="terrain-card" aria-labelledby="terrain-heading">
           <h2 id="terrain-heading">Terrain</h2>
           <p class="muted">Terrain adds hillshade and contour lines to the offline map. It is downloaded once from <a href="https://mapterhorn.com/attribution">Mapterhorn (open elevation data)</a> and needs an internet connection during the download. A terrain file is often somewhat larger than the map it belongs to (Arizona is about 650 MB), so check free space first.</p>
@@ -2257,42 +2293,6 @@
             <button class="button" id="floodzones-remove-button" type="button" disabled>Remove flood zones</button>
           </div>
           <p class="status" id="floodzones-status" role="status"></p>
-        </section>
-        <section class="card hidden" id="add-maps-card">
-          <h2>Add Maps</h2>
-          <div class="field">
-            <label for="maps-install-target">Install New Maps To</label>
-            <select id="maps-install-target"></select>
-          </div>
-          <details class="map-download-source" id="country-map-picker" name="map-download-source" open>
-            <summary>Available Countries</summary>
-            <p class="muted">Install countries from the configured basemap, one at a time. Estimates vary with the source and coverage.</p>
-            <div class="field">
-              <label>Quick-pick bundles</label>
-              <div class="actions" id="country-map-bundles"></div>
-            </div>
-            <p class="status" id="country-map-summary" aria-live="polite">Loading country catalog.</p>
-            <div class="field">
-              <label for="country-map-filter">Filter by country or ISO code</label>
-              <input id="country-map-filter" type="search" placeholder="Canada or CA">
-              <div id="country-map-list" class="log-panel muted" tabindex="0" role="region" aria-label="Available countries"></div>
-            </div>
-            <div class="actions">
-              <button class="button" id="install-country-maps" type="button" disabled>Review Countries</button>
-              <button class="button" id="clear-country-maps" type="button">Clear</button>
-            </div>
-            <p class="substatus" id="country-map-note" aria-live="polite"></p>
-          </details>
-          <details class="map-download-source" name="map-download-source">
-            <summary>U.S. Regions</summary>
-            <p class="muted">Download the states in each region directly from the configured Protomaps basemap.</p>
-            <div id="maps-catalog-list" class="log-panel muted">Loading U.S. regions…</div>
-            <p class="status" id="regional-map-summary" aria-live="polite"></p>
-            <div class="actions">
-              <button class="button" id="select-all-maps-button" type="button" disabled>Select All</button>
-              <button class="button" id="sync-maps-button" type="button" disabled>Review Regions</button>
-            </div>
-          </details>
         </section>
         <section class="card">
           <h2>Map Jobs</h2>
@@ -6537,6 +6537,7 @@
       const hidden = document.getElementById("add-maps-card").classList.toggle("hidden");
       event.currentTarget.setAttribute("aria-expanded", String(!hidden));
       event.currentTarget.textContent = hidden ? "Add Maps" : "Hide Map Catalog";
+      if (!hidden) document.getElementById("add-maps-card").scrollIntoView({ behavior: "smooth", block: "start" });
     });
 
     document.getElementById("retry-map-downloads").addEventListener("click", () => {
